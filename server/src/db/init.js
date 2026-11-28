@@ -434,6 +434,12 @@ export function initDatabase() {
 
   db.exec(ddl);
 
+  // import_batches.file_hash trước đây chỉ được thêm khi nạp module nhập Excel; tiến trình không nạp
+  // module đó (VD: xuất bản sao lưu theo ngày) sẽ thiếu cột và từ chối snapshot (29/11/2026).
+  if (!db.prepare('PRAGMA table_info(import_batches)').all().some(c => c.name === 'file_hash')) {
+    db.exec('ALTER TABLE import_batches ADD COLUMN file_hash TEXT');
+  }
+
   // Tự động kiểm tra và nâng cấp schema bảng trips nếu thiếu các trường chi phí chi tiết
   try {
     const existingCols = db.prepare("PRAGMA table_info(trips)").all().map(c => c.name);

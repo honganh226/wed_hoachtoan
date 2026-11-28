@@ -124,4 +124,8 @@ await check('Excel: chọn sheet bằng tên đã bỏ khoảng trắng cuối v
   assert.throws(() => ExcelImportService.parseAndPreview({ buffer, filename: 'thu.xlsx', sheetName: 'T12-2026' }), /Không tìm thấy sheet/);
 });
 
-console.log(`PASS write flows 28/11: ${passed}/7`);
+await check('DB mới tạo có đủ cột import_batches.file_hash (để xuất bản sao lưu theo ngày được)', () => {
+  assert.ok(db.prepare('PRAGMA table_info(import_batches)').all().some(c => c.name === 'file_hash'));
+});
+
+console.log(`PASS write flows 28/11: ${passed}/8`);
