@@ -17,7 +17,25 @@ Kiểm tra việc 1: logic **7/7 PASS** bằng Node 22.23.5 (`node server/src/te
 
 ## Việc 2 — làm tròn theo cuốc
 
-Đang thực hiện sau commit việc 1; kết quả sẽ được cập nhật trong commit việc 2.
+Việc 1 đã commit `f049c3c` trước khi bắt đầu việc 2.
+
+Đã kiểm tra `/business/debts`: `excelMonthService.getDebtsData` cộng sẵn `vat_amount`, `cuoc_co_vat`, `khoan_tru_17`, `cuoc_sau_tru_17` theo dòng rồi cộng khách hàng; không cần đổi server/API.
+
+Các chỗ đã đổi (dòng trước sửa thuộc main `5072414`; dòng sau có thể dịch khi thêm import):
+
+| File, dòng trước | Trước | Sau |
+| --- | --- | --- |
+| `client/src/components/DirectorDebtsView.jsx:357` | VAT dự phòng = round(tổng cước khách × 0,08) | `customerFareTotals(c)`: ưu tiên tổng API; thiếu thì cộng VAT từ `calculateFareBreakdown` từng cuốc |
+| Cùng file:358 | Có VAT dự phòng = round(tổng cước khách × 1,08) | Cộng có VAT từng cuốc bằng cùng helper |
+| Cùng file:359 | Sau trừ thiếu API thì 0 | Helper cộng sau trừ từng cuốc, giữ ưu tiên API |
+| Cùng file:542–546 | VAT dự phòng trên tổng phải thu; các tổng còn lại thiếu API thì 0 | `receivableFareTotals`: ưu tiên từng tổng API, còn thiếu thì cộng kết quả khách hàng đã tính theo dòng |
+| Cùng file:1097 | Một cuốc: round(cước gốc × 1,08) | `calculateFareBreakdown(cuocGoc).cuoc_co_vat` (dùng hàm chung) |
+
+File mới `client/src/utils/debtFareTotals.js` chỉ tổng hợp/đọc trường API, không sửa công thức chuẩn. Rà toàn bộ `client/src` các hệ số `0.08`, `1.08`, `0.17`, `0.83`, `0.8964`: không còn phép nhân trực tiếp ngoài file công thức chuẩn (giữ nguyên cả client/server).
+
+Test mới `server/src/tests/debtFareRounding.test.mjs`: **7 assertion PASS**. Ba cuốc 7đ: VAT từng cuốc 1đ → tổng 3đ (làm tròn trên tổng chỉ 2đ); khoản trừ tổng theo dòng 3đ (làm tròn trên tổng có VAT sẽ 4đ). Có kiểm tra ưu tiên API và số 0 thật.
+
+`server/src/tests/baseFareDebts.integration.test.mjs`: bổ sung đủ 77 cuốc, VAT **27.056.000**, có VAT **365.256.000**, trừ 17% **62.093.520**, sau trừ **303.162.480** với helper `seedJanuaryIfMissing`; thêm ca cước lẻ/API tổng và nợ theo cước gốc. **Chưa chạy được integration này vì thiếu xlsx/file Excel nguồn**, không gọi số chuẩn đã được kiểm chứng trong phiên này. Build client PASS; không thay schema/DB vận hành.
 
 ## Việc 3 — tìm cuốc và phân loại chi phí
 

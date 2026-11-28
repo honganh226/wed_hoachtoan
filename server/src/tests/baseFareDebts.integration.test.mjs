@@ -27,6 +27,9 @@ after(() => { db.close(); fs.rmSync(temp, { recursive: true, force: true }); });
 
 test('January source payments settle base fares without a VAT debt', () => {
   const r = excelMonthService.getDebtsData({ start_date: '2026-01-01', end_date: '2026-01-31' }).receivables;
+  assert.equal(r.customers.reduce((total, customer) => total + customer.trip_count, 0), 77);
+  assert.equal(r.total_vat_8, 27056000);
+  assert.equal(r.total_deduction_17, 62093520);
   assert.equal(r.total_receivable, 338200000);
   assert.equal(r.total_paid, 334600000);
   assert.equal(r.total_offset, 3600000);
@@ -35,6 +38,16 @@ test('January source payments settle base fares without a VAT debt', () => {
   assert.equal(r.total_receivable_with_vat, 365256000);
   assert.equal(r.total_after_deduction_17, 303162480);
 });
+test('debt VAT and deduction sum rounded trips, never aggregate fares', () => {
+  for (let i = 0; i < 3; i++) createTrip({ tripData: { trip_date: '2099-04-10', customer_name: 'TEST ODD FARES', base_revenue: 7 }, user });
+  const r = excelMonthService.getDebtsData({ start_date: '2099-04-10', end_date: '2099-04-10' }).receivables;
+  assert.equal(r.total_vat_8, 3);
+  assert.equal(r.total_receivable_with_vat, 24);
+  assert.equal(r.total_deduction_17, 3);
+  assert.equal(r.total_after_deduction_17, 21);
+  assert.equal(r.total_due, 21, 'Customer debt remains base fare.');
+});
+
 test('partial collection, offset and input limit use base fare with no partial write on rejection', () => {
   const created = createTrip({ tripData: { trip_date: '2099-05-10', customer_name: 'TEST PARTIAL BASE', base_revenue: 1000000 }, user });
   let row = listEntity('trips').find(t => t.id === created.id);

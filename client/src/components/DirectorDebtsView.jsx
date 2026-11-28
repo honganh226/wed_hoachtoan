@@ -22,6 +22,8 @@ import {
 import { formatVnd } from '../data/unifiedBusinessData';
 import { fetchBusinessDebtsApi, fetchEirRemindersApi } from '../services/api.js';
 import PhoiRefundModal from './PhoiRefundModal.jsx';
+import { calculateFareBreakdown } from '../utils/tripFinancials.js';
+import { customerFareTotals, receivableFareTotals } from '../utils/debtFareTotals.js';
 import TripDetailDrawer from './TripDetailDrawer.jsx';
 
 const MONTHS_LIST = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
@@ -353,10 +355,7 @@ export default function DirectorDebtsView({
         id: c.customer_id || c.customer_name,
         name: c.customer_name || 'Khách vãng lai',
         trip_count: c.trip_count || (c.trips ? c.trips.length : 0),
-        total_cuoc_goc: c.total_revenue ?? c.total_revenue_pre_vat ?? 0,
-        total_vat_8: c.total_vat_8 ?? c.total_vat ?? Math.round((c.total_revenue || 0) * 0.08),
-        total_cuoc_co_vat: c.total_revenue_with_vat ?? c.total_cuoc_co_vat ?? Math.round((c.total_revenue || 0) * 1.08),
-        total_sau_tru_17: c.total_revenue_after_deduction ?? 0,
+        ...customerFareTotals(c),
         total_received: c.total_paid ?? c.total_received ?? 0,
         total_offset: c.total_offset ?? 0,
         fare_remaining: fareDue,
@@ -539,11 +538,7 @@ export default function DirectorDebtsView({
 
   // Công nợ khách hàng theo cước gốc; VAT chỉ dùng đối chiếu.
   const recSummary = {
-    total_cuoc_goc: receivables.total_receivable ?? receivables.total_receivable_pre_vat ?? 0,
-    total_cuoc_co_vat: receivables.total_receivable_with_vat ?? (receivables.total_cuoc_co_vat ?? 0),
-    total_vat_8: receivables.total_vat_8 ?? Math.round((receivables.total_receivable || 0) * 0.08),
-    total_sau_tru_17: receivables.total_after_deduction_17 ?? 0,
-    total_deduction_17: receivables.total_deduction_17 ?? 0,
+    ...receivableFareTotals(receivables),
     total_received: receivables.total_paid ?? 0,
     total_offset: receivables.total_offset ?? 0,
     fare_remaining: receivables.total_due ?? 0,
@@ -1094,7 +1089,7 @@ export default function DirectorDebtsView({
                               <tbody className="divide-y divide-slate-100">
                                 {cust.trips.map((t, idx) => {
                                   const cuocGoc = t.cuoc_goc ?? t.cuoc_vao ?? 0;
-                                  const cuocCoVat = t.cuoc_co_vat ?? Math.round(cuocGoc * 1.08);
+                                  const cuocCoVat = t.cuoc_co_vat ?? calculateFareBreakdown(cuocGoc).cuoc_co_vat;
                                   const isOffset = Boolean(t.is_offset);
                                   const isPaid = Boolean(t.is_paid);
 
