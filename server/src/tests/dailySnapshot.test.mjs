@@ -94,6 +94,9 @@ const scheduler = (rows, time = now) => {
       return { stop() { state.stopped = true; } }; },
     delay: (callback, ms) => { assert.equal(ms, 120000); state.catchUp = callback; return { unref() {} }; },
     cancel() { state.cancelled = true; },
+    repeat: (callback, ms) => { assert.equal(ms, 1800000); state.periodic = callback;
+      return { unref() { state.periodicUnref = true; } }; },
+    cancelRepeat() { state.periodicCancelled = true; },
   });
   return state;
 };
@@ -193,11 +196,22 @@ try {
     }
     const s = scheduler([]); await s.catchUp(); assert.equal(s.captures, 1); s.task.stop();
   });
+  await check('Periodic wake-up: 25h triggers once; 2h does not; fresh metadata prevents another capture', async () => {
+    const rows = [{ updated_at: new Date(now.getTime() - 25 * 3600000).toISOString() }];
+    const s = scheduler(rows);
+    await s.periodic(); assert.equal(s.captures, 1);
+    rows[0].updated_at = now.toISOString();
+    await s.periodic(); assert.equal(s.captures, 1);
+    assert.ok(s.periodicUnref); s.task.stop();
+    const fresh = scheduler([{ updated_at: new Date(now.getTime() - 2 * 3600000).toISOString() }]);
+    await fresh.periodic(); assert.equal(fresh.captures, 0); fresh.task.stop();
+  });
   await check('Cron and catch-up respect readiness and stop cancels the startup timer', async () => {
     const s = scheduler([]); await s.cron(); assert.equal(s.captures, 1);
     s.ready = false; await s.catchUp(); await s.cron(); assert.equal(s.captures, 1);
     s.task.stop(); s.ready = true; await s.catchUp(); await s.cron(); assert.equal(s.captures, 1);
-    assert.ok(s.stopped && s.cancelled);
+    await s.periodic(); assert.equal(s.captures, 1);
+    assert.ok(s.stopped && s.cancelled && s.periodicCancelled);
     process.env.DAILY_SNAPSHOT_CRON = 'invalid'; assert.equal(scheduler([]).task, null); delete process.env.DAILY_SNAPSHOT_CRON;
   });
   await check('Daily API requires DIRECTOR and returns metadata only', async () => {
