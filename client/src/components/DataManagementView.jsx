@@ -1,5 +1,7 @@
+import { shouldAutoRefresh } from '../services/bandwidthState.js';
+import { clearBusinessReadCache } from '../services/api.js';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { getAuthToken } from '../services/api.js';
+import { getAuthToken, apiFetch, cachedBusinessJson } from '../services/api.js';
 import { calculateTripFinancials } from '../utils/tripFinancials.js';
 
 const paymentLabels = {
@@ -17,7 +19,12 @@ async function request(path, method = 'GET', body, requestId = null) {
     'Content-Type': 'application/json'
   };
   if (requestId) headers['Idempotency-Key'] = requestId;
-  const response = await fetch('/api/v1/manage' + path, {
+  if (method === 'GET') {
+    const result = await cachedBusinessJson('/api/v1/manage' + path);
+    if (!result.success) throw Error(result.error || 'Khong tai duoc du lieu');
+    return result.data;
+  }
+  const response = await apiFetch('/api/v1/manage' + path, {
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined
@@ -46,7 +53,7 @@ export default function DataManagementView({ assistantFocus, onAssistantFocusCon
 
   useEffect(() => {
     load();
-    const refresh = () => { if (document.visibilityState === 'visible') load(); };
+    const refresh = (event) => { if (document.visibilityState === 'visible' && shouldAutoRefresh(event)) load(); };
     window.addEventListener('business-data-changed', refresh);
     const timer = setInterval(refresh, 30000);
     return () => {
@@ -258,7 +265,7 @@ export default function DataManagementView({ assistantFocus, onAssistantFocusCon
           </p>
         )}
         <div className="flex flex-wrap gap-2">
-          <button className="border rounded-lg px-3 py-2 text-sm hover:bg-slate-50" onClick={load}>Tải lại</button>
+          <button className="border rounded-lg px-3 py-2 text-sm hover:bg-slate-50" onClick={() => { clearBusinessReadCache(); load(); }}>Tải lại</button>
           <button className="border rounded-lg px-3 py-2 text-sm hover:bg-slate-50" onClick={async () => {
             try { setHistory(await request('/history')); } catch (e) { setError(e.message); }
           }}>Lịch sử thay đổi</button>

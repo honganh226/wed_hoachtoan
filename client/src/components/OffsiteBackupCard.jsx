@@ -1,3 +1,4 @@
+import BandwidthCard from './BandwidthCard.jsx';
 import React, { useState, useEffect } from 'react';
 import DailySnapshotCard from './DailySnapshotCard.jsx';
 import { 
@@ -73,6 +74,7 @@ export default function OffsiteBackupCard({ currentUser }) {
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-white space-y-5 shadow-xl">
+      {currentUser?.role === 'DIRECTOR' && <BandwidthCard />}
       {currentUser?.role === 'DIRECTOR' && <DailySnapshotCard />}
       {/* Tiêu đề card */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">

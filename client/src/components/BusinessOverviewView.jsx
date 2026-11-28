@@ -1,3 +1,5 @@
+import { shouldAutoRefresh } from '../services/bandwidthState.js';
+import { clearBusinessReadCache } from '../services/api.js';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
@@ -203,7 +205,8 @@ export default function BusinessOverviewView({
 
   // Lắng nghe thay đổi dữ liệu từ các cửa sổ khác
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event) => {
+      if (!shouldAutoRefresh(event)) return;
       if (document.visibilityState === 'visible') loadData();
     };
     window.addEventListener('business-data-changed', refresh);
@@ -779,7 +782,7 @@ export default function BusinessOverviewView({
         <h3 className="text-base font-bold text-slate-900">Không thể tải dữ liệu kinh doanh</h3>
         <p className="text-xs text-slate-600">{loadError}</p>
         <button
-          onClick={loadData}
+          onClick={() => { clearBusinessReadCache(); loadData(); }}
           className="inline-flex items-center space-x-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer"
         >
           <RefreshCw className="w-3.5 h-3.5" />
@@ -838,7 +841,7 @@ export default function BusinessOverviewView({
           </button>
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => { clearBusinessReadCache(); loadData(); }}
             className="inline-flex items-center justify-center p-1.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 rounded-lg text-xs shadow-2xs transition-colors cursor-pointer"
             title="Làm mới dữ liệu từ máy chủ"
             aria-label="Làm mới dữ liệu"

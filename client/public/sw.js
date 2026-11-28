@@ -7,7 +7,7 @@
  * - API POST/PUT: Bỏ qua SW, xử lý hàng đợi qua IndexedDB Sync Engine
  */
 
-const CACHE_NAME = 'wed-hoachtoan-cache-v4';
+const CACHE_NAME = 'wed-hoachtoan-cache-v5';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -61,6 +61,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.origin !== self.location.origin) return;
+
+  // Let the browser manage authenticated API HTTP revalidation.
+  if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
 
   // Always request the current HTML so a saved app shell cannot hide a deployment.
   if (req.mode === 'navigate') {

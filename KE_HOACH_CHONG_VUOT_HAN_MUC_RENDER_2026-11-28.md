@@ -45,6 +45,8 @@ Kiểm thử: đo lại một vòng 5 tab, mục tiêu dưới 0,5 MB khi dữ l
 
 ## 4. Ngày Render chạy lại: các bước chuyển (theo đúng thứ tự)
 
+Bổ sung Codex 29/11: trước bước 1, hợp nhất cả phiếu sao lưu và giảm băng thông sau khi đã cài dependency đầy đủ/chạy hồi quy tại máy hiện tại. Đối chiếu `CODEX_SAO_LUU_THEO_NGAY_2026-11-28.md` và `CODEX_GIAM_BANG_THONG_2026-11-29.md`. Nhánh `codex/bandwidth-2026-11-29` chứa các commit theo đúng thứ tự; chưa coi Git push là đã triển khai. Không bật Render khi bản máy/Tunnel vẫn còn ghi. Sau bước 5, kiểm tra thêm thẻ băng thông và lịch daily; bộ đếm mới không có số đã dùng trước khi cài, vẫn phải xem Render Usage.
+
 1. Vào dashboard Render, kiểm tra dịch vụ `cong-ty-van-tai` không còn ghi "Suspended". Việc này chủ dự án làm, hoặc Claude làm qua trình duyệt sau khi chủ dự án đã đăng nhập.
 2. **Tắt bản trên máy**: dừng tab terminal `web local 5055`, rồi dừng tab `cloudflare tunnel`.
 3. Gộp dữ liệu về bản đầy đủ: `cd server; npm run durable:compact`. Kết quả phải ghi "Đã gộp" hoặc "Không cần gộp".

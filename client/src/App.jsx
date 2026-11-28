@@ -1,3 +1,4 @@
+import BandwidthBanner from './components/BandwidthBanner.jsx';
 import React, { useState, useEffect } from 'react';
 import { 
   Server, 
@@ -589,6 +590,7 @@ export default function App() {
       <main className="ha-main space-y-5">
         {/* PWA Mobile Offline & Sync Banner (Chỉ hiện khi ngoại tuyến hoặc có hàng đợi chờ) */}
         <PwaOfflineBanner onDataSynced={loadData} />
+        <BandwidthBanner currentUser={currentUser} />
 
         {/* Banner Alert Message */}
         {msg && (

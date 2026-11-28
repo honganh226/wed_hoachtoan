@@ -6,8 +6,15 @@ import { Router } from 'express';
 import { successResponse } from '../utils/response.js';
 import db from '../db/database.js';
 import { durabilityStatus } from '../services/durableState.service.js';
+import { bandwidthStatus } from '../services/bandwidth.service.js';
+import { authenticateToken } from '../middlewares/auth.middleware.js';
+import { requireRole } from '../middlewares/rbac.middleware.js';
 
 const router = Router();
+router.get('/bandwidth', authenticateToken, requireRole('DIRECTOR'), (_req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  return successResponse(res, bandwidthStatus(), 'Bang thong thang nay');
+});
 
 /**
  * GET /api/v1/health

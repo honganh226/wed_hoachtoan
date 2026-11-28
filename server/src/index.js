@@ -42,11 +42,17 @@ import { durableWrites, durabilityStatus } from './services/durableState.service
 import { durableReadiness, startDurableRecovery } from './services/durableRecovery.service.js';
 import { initOffsiteBackupScheduler } from './services/offsiteBackup.service.js';
 import { initDailySnapshotScheduler } from './services/dailySnapshot.service.js';
+import { measureHttpBandwidth } from './middlewares/bandwidth.middleware.js';
+import { apiCachePolicy, staticCacheHeaders } from './middlewares/apiCache.middleware.js';
+import { initBandwidthPersistence } from './services/bandwidth.service.js';
+import { enqueueDurableMaintenance, syncBandwidthBatch } from './services/durableState.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Serve the shell immediately; private APIs stay locked until cloud restore succeeds.
 if (process.env.ONLINE_EDITING === 'true') process.env.RENDER_READ_ONLY = 'true';
 const app = express();
+app.use(measureHttpBandwidth);
+app.use(apiCachePolicy);
 app.disable('x-powered-by');
 const diagnostics = process.env.NODE_ENV === 'production' ? startRuntimeDiagnostics({ app, getStatus: durabilityStatus }) : null;
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
@@ -177,7 +183,7 @@ app.use((req, res, next) => {
 
 if (hasClientDist) {
   console.log('[STATIC] Phục vụ Frontend PWA từ thư mục client/dist...');
-  app.use(express.static(CLIENT_DIST));
+  app.use(express.static(CLIENT_DIST, { setHeaders: staticCacheHeaders }));
 }
 
 // Route gốc - thông tin server hoặc SPA fallback
@@ -272,12 +278,18 @@ if (process.env.NODE_ENV !== 'test' || process.env.SERVE_TEST === 'true') {
   });
   let backupTask = null;
   let dailyTask = null;
+  let bandwidthTask = null;
   const recovery = startDurableRecovery({ onReady(success) {
     if (process.env.ONLINE_EDITING === 'true') process.env.RENDER_READ_ONLY = success ? 'false' : 'true';
     if ((success || !durabilityStatus().configured) && process.env.RENDER_READ_ONLY !== 'true' && !backupTask) backupTask = initOffsiteBackupScheduler();
     if (success && !dailyTask) dailyTask = initDailySnapshotScheduler();
+    if ((success || !durabilityStatus().configured) && !bandwidthTask) bandwidthTask = initBandwidthPersistence({
+      runSerialized: enqueueDurableMaintenance,
+      ready: () => !durabilityStatus().configured || durabilityStatus().ready,
+      sync: syncBandwidthBatch,
+    });
   }});
-  server.once('close', () => { recovery.stop(); backupTask?.stop?.(); dailyTask?.stop?.(); diagnostics?.stop(); });
+  server.once('close', () => { recovery.stop(); backupTask?.stop?.(); dailyTask?.stop?.(); bandwidthTask?.stop?.(); diagnostics?.stop(); });
 }
 
 export default app;

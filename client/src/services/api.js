@@ -6,13 +6,49 @@
  * - Trả về format { success, data, message, error }
  */
 
+import { createBusinessReadCache } from './businessReadCache.js';
+import { observeBandwidthHeaders, resetBandwidthMode } from './bandwidthState.js';
+
 const API_BASE = '/api/v1';
+const readCache = createBusinessReadCache();
+let cacheWindow = null;
+export function clearBusinessReadCache() { readCache.clear(); }
+function installCacheInvalidation() {
+  if (typeof window === 'undefined' || window === cacheWindow) return;
+  cacheWindow?.removeEventListener('business-data-changed', clearBusinessReadCache, true);
+  cacheWindow = window;
+  window.addEventListener('business-data-changed', clearBusinessReadCache, true);
+}
+export async function apiFetch(url, options = {}) {
+  installCacheInvalidation();
+  const res = await fetch(url, options);
+  observeBandwidthHeaders(res.headers);
+  if (!['GET', 'HEAD'].includes((options.method || 'GET').toUpperCase()) && res.ok) clearBusinessReadCache();
+  return res;
+}
+export async function cachedBusinessJson(url) {
+  installCacheInvalidation();
+  const target = new URL(url, 'http://local.invalid'); target.searchParams.sort();
+  const token = getAuthToken();
+  const headers = authHeaders();
+  return readCache.read(`${token || ''}\0${target.pathname}${target.search}`, async () => {
+    const res = await apiFetch(url, { headers });
+    const data = await res.json();
+    return res.ok ? data : { ...data, success: false };
+  });
+}
+export async function fetchBandwidthUsage() {
+  return (await apiFetch(`${API_BASE}/health/bandwidth`, { headers: authHeaders() })).json();
+}
+
 
 export function getAuthToken() {
   return typeof localStorage !== 'undefined' ? localStorage.getItem('hoachtoan_auth_token') : null;
 }
 
 export function setAuthToken(token) {
+  installCacheInvalidation();
+  if (token !== getAuthToken()) { clearBusinessReadCache(); resetBandwidthMode(); }
   if (token) {
     localStorage.setItem('hoachtoan_auth_token', token);
   } else {
@@ -30,6 +66,8 @@ export function getStoredUser() {
 }
 
 export function setStoredUser(user) {
+  const previous = getStoredUser();
+  if (['id', 'username', 'role'].some(key => user?.[key] !== previous?.[key])) { clearBusinessReadCache(); resetBandwidthMode(); }
   if (user) {
     localStorage.setItem('hoachtoan_auth_user', JSON.stringify(user));
   } else {
@@ -55,7 +93,7 @@ async function authRequest(path, options = {}, {signal, timeoutMs=20000} = {}) {
   signal?.addEventListener('abort', abort, {once:true});
   const timer = setTimeout(abort, timeoutMs);
   try {
-    const response = await fetch(`${API_BASE}${path}`, {...options, signal:controller.signal});
+    const response = await apiFetch(`${API_BASE}${path}`, {...options, signal:controller.signal});
     const payload = await response.json().catch(() => null);
     const temporary = [502,503,504].includes(response.status);
     if (!payload || typeof payload.success !== 'boolean') {
@@ -101,7 +139,7 @@ export function expireAuthSession(requestToken) {
 
 export async function logoutApi() {
   try {
-    const res = await fetch(`${API_BASE}/auth/logout`, {
+    const res = await apiFetch(`${API_BASE}/auth/logout`, {
       method: 'POST',
       headers: authHeaders()
     });
@@ -120,25 +158,25 @@ export async function fetchMeApi() {
 }
 
 export async function fetchDemoAccounts() {
-  const res = await fetch(`${API_BASE}/auth/demo-accounts`);
+  const res = await apiFetch(`${API_BASE}/auth/demo-accounts`);
   return res.json();
 }
 
 // ================= SYSTEM & DATA APIS =================
 export async function fetchHealth() {
-  const res = await fetch(`${API_BASE}/health`);
+  const res = await apiFetch(`${API_BASE}/health`);
   return res.json();
 }
 
 export async function fetchBackupStats() {
-  const res = await fetch(`${API_BASE}/backup/stats`, {
+  const res = await apiFetch(`${API_BASE}/backup/stats`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchBackupList() {
-  const res = await fetch(`${API_BASE}/backup/list`, {
+  const res = await apiFetch(`${API_BASE}/backup/list`, {
     headers: authHeaders()
   });
   return res.json();
@@ -150,7 +188,7 @@ export function getBackupDownloadUrl(filename) {
 }
 
 export async function triggerBackup() {
-  const res = await fetch(`${API_BASE}/backup/create`, {
+  const res = await apiFetch(`${API_BASE}/backup/create`, {
     method: 'POST',
     headers: authHeaders(),
   });
@@ -158,7 +196,7 @@ export async function triggerBackup() {
 }
 
 export async function resetDatabase(confirmPhrase) {
-  const res = await fetch(`${API_BASE}/backup/reset`, {
+  const res = await apiFetch(`${API_BASE}/backup/reset`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ confirmPhrase }),
@@ -167,14 +205,14 @@ export async function resetDatabase(confirmPhrase) {
 }
 
 export async function fetchDataSummary() {
-  const res = await fetch(`${API_BASE}/data/summary`, {
+  const res = await apiFetch(`${API_BASE}/data/summary`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function triggerSeed() {
-  const res = await fetch(`${API_BASE}/data/seed`, {
+  const res = await apiFetch(`${API_BASE}/data/seed`, {
     method: 'POST',
     headers: authHeaders(),
   });
@@ -182,28 +220,28 @@ export async function triggerSeed() {
 }
 
 export async function fetchVehicles() {
-  const res = await fetch(`${API_BASE}/data/vehicles`, {
+  const res = await apiFetch(`${API_BASE}/data/vehicles`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchDrivers() {
-  const res = await fetch(`${API_BASE}/data/drivers`, {
+  const res = await apiFetch(`${API_BASE}/data/drivers`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchTrips(limit = 10) {
-  const res = await fetch(`${API_BASE}/data/trips?limit=${limit}`, {
+  const res = await apiFetch(`${API_BASE}/data/trips?limit=${limit}`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchEport() {
-  const res = await fetch(`${API_BASE}/data/eport`, {
+  const res = await apiFetch(`${API_BASE}/data/eport`, {
     headers: authHeaders()
   });
   return res.json();
@@ -211,14 +249,14 @@ export async function fetchEport() {
 
 // ================= PERIOD LOCK APIS (TASK 2.3) =================
 export async function fetchPeriodLockStatus() {
-  const res = await fetch(`${API_BASE}/period-lock/status`, {
+  const res = await apiFetch(`${API_BASE}/period-lock/status`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function lockPeriodApi(periodMonth, notes = '') {
-  const res = await fetch(`${API_BASE}/period-lock/lock`, {
+  const res = await apiFetch(`${API_BASE}/period-lock/lock`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ period_month: periodMonth, notes })
@@ -227,7 +265,7 @@ export async function lockPeriodApi(periodMonth, notes = '') {
 }
 
 export async function unlockPeriodApi(periodMonth, notes = '') {
-  const res = await fetch(`${API_BASE}/period-lock/unlock`, {
+  const res = await apiFetch(`${API_BASE}/period-lock/unlock`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ period_month: periodMonth, notes })
@@ -239,7 +277,7 @@ export async function unlockPeriodApi(periodMonth, notes = '') {
 export async function fetchAuditLogs(limit = 50, tableName = null) {
   let url = `${API_BASE}/audit-logs?limit=${limit}`;
   if (tableName) url += `&tableName=${encodeURIComponent(tableName)}`;
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     headers: authHeaders()
   });
   return res.json();
@@ -247,21 +285,21 @@ export async function fetchAuditLogs(limit = 50, tableName = null) {
 
 // ================= TRIP MANAGEMENT APIS (TASK 3.1) =================
 export async function fetchRoutes() {
-  const res = await fetch(`${API_BASE}/trips/routes`, {
+  const res = await apiFetch(`${API_BASE}/trips/routes`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchRouteDefaultPrice(routeId) {
-  const res = await fetch(`${API_BASE}/trips/default-price?routeId=${encodeURIComponent(routeId)}`, {
+  const res = await apiFetch(`${API_BASE}/trips/default-price?routeId=${encodeURIComponent(routeId)}`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function createTripApi(tripData, requestId) {
-  const res = await fetch(`${API_BASE}/trips`, {
+  const res = await apiFetch(`${API_BASE}/trips`, {
     method: 'POST',
     headers: {...authHeaders(), ...(requestId ? {'Idempotency-Key':requestId} : {})},
     body: JSON.stringify(tripData)
@@ -272,7 +310,7 @@ export async function createTripApi(tripData, requestId) {
 }
 
 export async function createBatchTripsApi(trips, requestId) {
-  const res = await fetch(`${API_BASE}/trips/batch`, {
+  const res = await apiFetch(`${API_BASE}/trips/batch`, {
     method: 'POST',
     headers: {...authHeaders(), ...(requestId ? {'Idempotency-Key':requestId} : {})},
     body: JSON.stringify({ trips })
@@ -283,14 +321,14 @@ export async function createBatchTripsApi(trips, requestId) {
 }
 
 export async function fetchCustomersApi() {
-  const res = await fetch(`${API_BASE}/data/customers`, {
+  const res = await apiFetch(`${API_BASE}/data/customers`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function createCustomerApi(data) {
-  const res = await fetch(`${API_BASE}/data/customers`, {
+  const res = await apiFetch(`${API_BASE}/data/customers`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(data)
@@ -299,14 +337,14 @@ export async function createCustomerApi(data) {
 }
 
 export async function fetchSubcontractorsApi() {
-  const res = await fetch(`${API_BASE}/data/subcontractors`, {
+  const res = await apiFetch(`${API_BASE}/data/subcontractors`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function createSubcontractorApi(data) {
-  const res = await fetch(`${API_BASE}/data/subcontractors`, {
+  const res = await apiFetch(`${API_BASE}/data/subcontractors`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(data)
@@ -315,7 +353,7 @@ export async function createSubcontractorApi(data) {
 }
 
 export async function createVehicleApi(data) {
-  const res = await fetch(`${API_BASE}/data/vehicles`, {
+  const res = await apiFetch(`${API_BASE}/data/vehicles`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(data)
@@ -324,7 +362,7 @@ export async function createVehicleApi(data) {
 }
 
 export async function createDriverApi(data) {
-  const res = await fetch(`${API_BASE}/data/drivers`, {
+  const res = await apiFetch(`${API_BASE}/data/drivers`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(data)
@@ -333,7 +371,7 @@ export async function createDriverApi(data) {
 }
 
 export async function createRouteApi(data) {
-  const res = await fetch(`${API_BASE}/data/routes`, {
+  const res = await apiFetch(`${API_BASE}/data/routes`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(data)
@@ -342,14 +380,14 @@ export async function createRouteApi(data) {
 }
 
 export async function fetchPortsApi() {
-  const res = await fetch(`${API_BASE}/data/ports`, {
+  const res = await apiFetch(`${API_BASE}/data/ports`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function createPortApi(data) {
-  const res = await fetch(`${API_BASE}/data/ports`, {
+  const res = await apiFetch(`${API_BASE}/data/ports`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(data)
@@ -358,7 +396,7 @@ export async function createPortApi(data) {
 }
 
 export async function duplicateTripApi(tripId, targetDate) {
-  const res = await fetch(`${API_BASE}/trips/${tripId}/duplicate`, {
+  const res = await apiFetch(`${API_BASE}/trips/${tripId}/duplicate`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ target_date: targetDate })
@@ -369,7 +407,7 @@ export async function duplicateTripApi(tripId, targetDate) {
 }
 
 export async function updateTripApi(tripId, updateData, reason = '', requestId = null) {
-  const res = await fetch(`${API_BASE}/trips/${tripId}`, {
+  const res = await apiFetch(`${API_BASE}/trips/${tripId}`, {
     method: 'PUT',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) },
     body: JSON.stringify({ ...updateData, reason })
@@ -381,21 +419,21 @@ export async function updateTripApi(tripId, updateData, reason = '', requestId =
 
 // ================= CONTAINER & ISO 6346 APIS (TASK 3.2) =================
 export async function validateIso6346Api(containerNumber) {
-  const res = await fetch(`${API_BASE}/trips/validate-container?containerNumber=${encodeURIComponent(containerNumber)}`, {
+  const res = await apiFetch(`${API_BASE}/trips/validate-container?containerNumber=${encodeURIComponent(containerNumber)}`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchTripContainersApi(tripId) {
-  const res = await fetch(`${API_BASE}/trips/${tripId}/containers`, {
+  const res = await apiFetch(`${API_BASE}/trips/${tripId}/containers`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function addTripContainerApi(tripId, containerData) {
-  const res = await fetch(`${API_BASE}/trips/${tripId}/containers`, {
+  const res = await apiFetch(`${API_BASE}/trips/${tripId}/containers`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(containerData)
@@ -404,7 +442,7 @@ export async function addTripContainerApi(tripId, containerData) {
 }
 
 export async function removeTripContainerApi(tripId, containerId) {
-  const res = await fetch(`${API_BASE}/trips/${tripId}/containers/${containerId}`, {
+  const res = await apiFetch(`${API_BASE}/trips/${tripId}/containers/${containerId}`, {
     method: 'DELETE',
     headers: authHeaders()
   });
@@ -420,28 +458,28 @@ export async function fetchAdvances(params = {}) {
   if (params.limit) query.append('limit', params.limit);
   if (params.offset) query.append('offset', params.offset);
 
-  const res = await fetch(`${API_BASE}/advances?${query.toString()}`, {
+  const res = await apiFetch(`${API_BASE}/advances?${query.toString()}`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchAdvanceSummary() {
-  const res = await fetch(`${API_BASE}/advances/summary`, {
+  const res = await apiFetch(`${API_BASE}/advances/summary`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchTripAdvances(tripId) {
-  const res = await fetch(`${API_BASE}/advances/trip/${tripId}`, {
+  const res = await apiFetch(`${API_BASE}/advances/trip/${tripId}`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function createAdvanceApi(advanceData) {
-  const res = await fetch(`${API_BASE}/advances`, {
+  const res = await apiFetch(`${API_BASE}/advances`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(advanceData)
@@ -450,7 +488,7 @@ export async function createAdvanceApi(advanceData) {
 }
 
 export async function settleAdvanceApi(advanceId, settledAmount, notes = '') {
-  const res = await fetch(`${API_BASE}/advances/${advanceId}/settle`, {
+  const res = await apiFetch(`${API_BASE}/advances/${advanceId}/settle`, {
     method: 'PUT',
     headers: authHeaders(),
     body: JSON.stringify({ settled_amount: settledAmount, notes })
@@ -459,7 +497,7 @@ export async function settleAdvanceApi(advanceId, settledAmount, notes = '') {
 }
 
 export async function updateAdvanceApi(advanceId, updateData) {
-  const res = await fetch(`${API_BASE}/advances/${advanceId}`, {
+  const res = await apiFetch(`${API_BASE}/advances/${advanceId}`, {
     method: 'PUT',
     headers: authHeaders(),
     body: JSON.stringify(updateData)
@@ -468,7 +506,7 @@ export async function updateAdvanceApi(advanceId, updateData) {
 }
 
 export async function deleteAdvanceApi(advanceId) {
-  const res = await fetch(`${API_BASE}/advances/${advanceId}`, {
+  const res = await apiFetch(`${API_BASE}/advances/${advanceId}`, {
     method: 'DELETE',
     headers: authHeaders()
   });
@@ -477,7 +515,7 @@ export async function deleteAdvanceApi(advanceId) {
 
 // ================= EXPENSE APIS (TASK 3.4) =================
 export async function fetchExpenseTypes() {
-  const res = await fetch(`${API_BASE}/expenses/types`, {
+  const res = await apiFetch(`${API_BASE}/expenses/types`, {
     headers: authHeaders()
   });
   return res.json();
@@ -493,21 +531,21 @@ export async function fetchExpenses(params = {}) {
   if (params.limit) query.append('limit', params.limit);
   if (params.offset) query.append('offset', params.offset);
 
-  const res = await fetch(`${API_BASE}/expenses?${query.toString()}`, {
+  const res = await apiFetch(`${API_BASE}/expenses?${query.toString()}`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchTripExpenses(tripId) {
-  const res = await fetch(`${API_BASE}/expenses/trip/${tripId}`, {
+  const res = await apiFetch(`${API_BASE}/expenses/trip/${tripId}`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function evaluateExpenseAnomalyApi({ expenseType, amount, tripId, routeId }) {
-  const res = await fetch(`${API_BASE}/expenses/evaluate`, {
+  const res = await apiFetch(`${API_BASE}/expenses/evaluate`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ expenseType, amount, tripId, routeId })
@@ -516,7 +554,7 @@ export async function evaluateExpenseAnomalyApi({ expenseType, amount, tripId, r
 }
 
 export async function createExpenseApi(expenseData) {
-  const res = await fetch(`${API_BASE}/expenses`, {
+  const res = await apiFetch(`${API_BASE}/expenses`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(expenseData)
@@ -525,7 +563,7 @@ export async function createExpenseApi(expenseData) {
 }
 
 export async function updateExpenseApi(expenseId, updateData) {
-  const res = await fetch(`${API_BASE}/expenses/${expenseId}`, {
+  const res = await apiFetch(`${API_BASE}/expenses/${expenseId}`, {
     method: 'PUT',
     headers: authHeaders(),
     body: JSON.stringify(updateData)
@@ -534,7 +572,7 @@ export async function updateExpenseApi(expenseId, updateData) {
 }
 
 export async function deleteExpenseApi(expenseId) {
-  const res = await fetch(`${API_BASE}/expenses/${expenseId}`, {
+  const res = await apiFetch(`${API_BASE}/expenses/${expenseId}`, {
     method: 'DELETE',
     headers: authHeaders()
   });
@@ -542,7 +580,7 @@ export async function deleteExpenseApi(expenseId) {
 }
 
 export async function batchSaveTripExpensesApi(tripId, expenses) {
-  const res = await fetch(`${API_BASE}/expenses/trip/${tripId}/batch`, {
+  const res = await apiFetch(`${API_BASE}/expenses/trip/${tripId}/batch`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ expenses })
@@ -555,7 +593,7 @@ export async function fetchExpenseAnalytics(params = {}) {
   if (params.month) query.append('month', params.month);
   if (params.year) query.append('year', params.year);
 
-  const res = await fetch(`${API_BASE}/expenses/analytics?${query.toString()}`, {
+  const res = await apiFetch(`${API_BASE}/expenses/analytics?${query.toString()}`, {
     headers: authHeaders()
   });
   return res.json();
@@ -563,7 +601,7 @@ export async function fetchExpenseAnalytics(params = {}) {
 
 // ================= EIR PHOTO & CONTAINER EIR APIS (TASK 3.5) =================
 export async function fetchPendingEirTrips(minDays = 3) {
-  const res = await fetch(`${API_BASE}/trips/pending-eir?minDays=${minDays}`, {
+  const res = await apiFetch(`${API_BASE}/trips/pending-eir?minDays=${minDays}`, {
     headers: authHeaders()
   });
   return res.json();
@@ -578,14 +616,14 @@ export async function uploadEirPhotoApi(tripId, { photoFile = null, photoBase64 
     const headers = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const res = await fetch(`${API_BASE}/trips/${tripId}/eir-photo`, {
+    const res = await apiFetch(`${API_BASE}/trips/${tripId}/eir-photo`, {
       method: 'POST',
       headers,
       body: formData
     });
     return res.json();
   } else if (photoBase64) {
-    const res = await fetch(`${API_BASE}/trips/${tripId}/eir-photo`, {
+    const res = await apiFetch(`${API_BASE}/trips/${tripId}/eir-photo`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify({ photo_base64: photoBase64 })
@@ -597,7 +635,7 @@ export async function uploadEirPhotoApi(tripId, { photoFile = null, photoBase64 
 }
 
 export async function updateEirStatusApi(tripId, { eir_status, eir_paid_status, notes }) {
-  const res = await fetch(`${API_BASE}/trips/${tripId}/eir-status`, {
+  const res = await apiFetch(`${API_BASE}/trips/${tripId}/eir-status`, {
     method: 'PUT',
     headers: authHeaders(),
     body: JSON.stringify({ eir_status, eir_paid_status, notes })
@@ -606,7 +644,7 @@ export async function updateEirStatusApi(tripId, { eir_status, eir_paid_status, 
 }
 
 export async function deleteEirPhotoApi(tripId) {
-  const res = await fetch(`${API_BASE}/trips/${tripId}/eir-photo`, {
+  const res = await apiFetch(`${API_BASE}/trips/${tripId}/eir-photo`, {
     method: 'DELETE',
     headers: authHeaders()
   });
@@ -623,14 +661,14 @@ export async function fetchPLSummary(params = {}) {
   if (params.startDate) query.append('startDate', params.startDate);
   if (params.endDate) query.append('endDate', params.endDate);
 
-  const res = await fetch(`${API_BASE}/pl/summary?${query.toString()}`, {
+  const res = await apiFetch(`${API_BASE}/pl/summary?${query.toString()}`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function triggerPLBroadcastApi(event = 'MANUAL_REFRESH', reason = 'Người dùng làm mới') {
-  const res = await fetch(`${API_BASE}/pl/trigger`, {
+  const res = await apiFetch(`${API_BASE}/pl/trigger`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ event, reason })
@@ -639,7 +677,7 @@ export async function triggerPLBroadcastApi(event = 'MANUAL_REFRESH', reason = '
 }
 
 export async function markTripPaidApi(tripId, isPaid = true) {
-  const res = await fetch(`${API_BASE}/pl/mark-paid`, {
+  const res = await apiFetch(`${API_BASE}/pl/mark-paid`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ tripId, isPaid })
@@ -697,7 +735,7 @@ export async function fetchKpiProgress(params = {}) {
   if (params.month) query.append('month', params.month);
   if (params.year) query.append('year', params.year);
 
-  const res = await fetch(`${API_BASE}/kpi/progress?${query.toString()}`, {
+  const res = await apiFetch(`${API_BASE}/kpi/progress?${query.toString()}`, {
     headers: authHeaders()
   });
   return res.json();
@@ -715,7 +753,7 @@ export async function fetchDriverKpiDrilldown(driverId, params = {}) {
   if (params.month) query.append('month', params.month);
   if (params.year) query.append('year', params.year);
 
-  const res = await fetch(`${API_BASE}/kpi/driver/${driverId}?${query.toString()}`, {
+  const res = await apiFetch(`${API_BASE}/kpi/driver/${driverId}?${query.toString()}`, {
     headers: authHeaders()
   });
   return res.json();
@@ -728,7 +766,7 @@ export async function fetchDriverKpiDrilldown(driverId, params = {}) {
  * @param {string} reason - Lý do điều chỉnh
  */
 export async function updateDriverKpiApi(driverId, newKpiTarget, reason = '') {
-  const res = await fetch(`${API_BASE}/kpi/driver/${driverId}`, {
+  const res = await apiFetch(`${API_BASE}/kpi/driver/${driverId}`, {
     method: 'PUT',
     headers: authHeaders(),
     body: JSON.stringify({
@@ -747,7 +785,7 @@ export async function updateDriverKpiApi(driverId, newKpiTarget, reason = '') {
  */
 export async function fetchUnpaidTripsByCustomerApi(customerName = '') {
   const query = customerName ? `?customerName=${encodeURIComponent(customerName)}` : '';
-  const res = await fetch(`${API_BASE}/trips/unpaid-summary${query}`, {
+  const res = await apiFetch(`${API_BASE}/trips/unpaid-summary${query}`, {
     headers: authHeaders()
   });
   return res.json();
@@ -764,7 +802,7 @@ export async function batchPayTripsApi({
   paymentNote = '',
   paymentMethod = 'BANK_TRANSFER'
 }) {
-  const res = await fetch(`${API_BASE}/trips/batch-pay`, {
+  const res = await apiFetch(`${API_BASE}/trips/batch-pay`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({
@@ -786,7 +824,7 @@ export async function batchPayTripsApi({
  */
 export async function fetchPayrollSummaryApi(month = '') {
   const query = month ? `?month=${encodeURIComponent(month)}` : '';
-  const res = await fetch(`${API_BASE}/payroll/summary${query}`, {
+  const res = await apiFetch(`${API_BASE}/payroll/summary${query}`, {
     headers: authHeaders()
   });
   return res.json();
@@ -797,7 +835,7 @@ export async function fetchPayrollSummaryApi(month = '') {
  * @param {object} payload - { driver_id, period_month, incentive_amount, incentive_note, base_salary_override }
  */
 export async function updateDriverIncentiveApi(payload) {
-  const res = await fetch(`${API_BASE}/payroll/incentive`, {
+  const res = await apiFetch(`${API_BASE}/payroll/incentive`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(payload)
@@ -811,7 +849,7 @@ export async function updateDriverIncentiveApi(payload) {
  * Lấy danh sách đội xe, tài xế phụ trách và hạn đăng kiểm/bảo hiểm (Chỉ đọc)
  */
 export async function fetchFleetVehiclesApi() {
-  const res = await fetch(`${API_BASE}/data/fleet-vehicles`, {
+  const res = await apiFetch(`${API_BASE}/data/fleet-vehicles`, {
     headers: authHeaders()
   });
   return safeJson(res);
@@ -826,7 +864,7 @@ export async function fetchFleetVehiclesApi() {
  */
 export async function askAiChatApi(message, conversationHistory = [], options = {}) {
   const {signal,...context}=options;
-  const res = await fetch(`${API_BASE}/ai/chat`, {
+  const res = await apiFetch(`${API_BASE}/ai/chat`, {
     method: 'POST',
     headers: authHeaders(),
     signal,
@@ -839,7 +877,7 @@ export async function askAiChatApi(message, conversationHistory = [], options = 
  * Lấy danh sách câu hỏi gợi ý nhanh theo vai trò
  */
 export async function fetchAiSuggestionsApi() {
-  const res = await fetch(`${API_BASE}/ai/suggestions`, {
+  const res = await apiFetch(`${API_BASE}/ai/suggestions`, {
     headers: authHeaders()
   });
   return res.json();
@@ -851,7 +889,7 @@ export async function fetchAiSuggestionsApi() {
  * @param {object} params - { routeId, customerName, tripDate, pickupLocation, dropoffLocation, isMultiContainer }
  */
 export async function fetchAiDispatchSuggestionsApi(params = {}) {
-  const res = await fetch(`${API_BASE}/ai/dispatch-suggestion`, {
+  const res = await apiFetch(`${API_BASE}/ai/dispatch-suggestion`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(params)
@@ -865,7 +903,7 @@ export async function fetchAiDispatchSuggestionsApi(params = {}) {
  * Lấy toàn bộ cẩm nang hướng dẫn sử dụng và từ điển ký hiệu
  */
 export async function fetchHandbookApi() {
-  const res = await fetch(`${API_BASE}/help/handbook`, {
+  const res = await apiFetch(`${API_BASE}/help/handbook`, {
     headers: authHeaders()
   });
   return res.json();
@@ -876,7 +914,7 @@ export async function fetchHandbookApi() {
  */
 export async function fetchGlossaryApi(category = '') {
   const url = category ? `${API_BASE}/help/glossary?category=${encodeURIComponent(category)}` : `${API_BASE}/help/glossary`;
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     headers: authHeaders()
   });
   return res.json();
@@ -886,7 +924,7 @@ export async function fetchGlossaryApi(category = '') {
  * Lấy quy trình tác nghiệp chuẩn 7 bước (SOP)
  */
 export async function fetchSopStepsApi() {
-  const res = await fetch(`${API_BASE}/help/sop`, {
+  const res = await apiFetch(`${API_BASE}/help/sop`, {
     headers: authHeaders()
   });
   return res.json();
@@ -896,7 +934,7 @@ export async function fetchSopStepsApi() {
  * Lấy ma trận phân quyền 4 vai trò (RBAC Matrix)
  */
 export async function fetchRbacMatrixApi() {
-  const res = await fetch(`${API_BASE}/help/rbac`, {
+  const res = await apiFetch(`${API_BASE}/help/rbac`, {
     headers: authHeaders()
   });
   return res.json();
@@ -906,7 +944,7 @@ export async function fetchRbacMatrixApi() {
  * Lấy danh sách câu hỏi thường gặp (FAQ)
  */
 export async function fetchFaqApi() {
-  const res = await fetch(`${API_BASE}/help/faq`, {
+  const res = await apiFetch(`${API_BASE}/help/faq`, {
     headers: authHeaders()
   });
   return res.json();
@@ -918,14 +956,14 @@ export async function fetchFaqApi() {
  * Lấy trạng thái và cấu hình sao lưu offsite hàng đêm (Telegram / Cloud)
  */
 export async function fetchOffsiteBackupStatus() {
-  const res = await fetch(`${API_BASE}/backup/offsite/status`, {
+  const res = await apiFetch(`${API_BASE}/backup/offsite/status`, {
     headers: authHeaders()
   });
   return res.json();
 }
 
 export async function fetchDailySnapshotStatus() {
-  const res = await fetch(`${API_BASE}/backup/daily`, { headers: authHeaders() });
+  const res = await apiFetch(`${API_BASE}/backup/daily`, { headers: authHeaders() });
   return res.json();
 }
 
@@ -933,7 +971,7 @@ export async function fetchDailySnapshotStatus() {
  * Lấy lịch sử các lần sao lưu offsite gần nhất
  */
 export async function fetchOffsiteBackupHistory() {
-  const res = await fetch(`${API_BASE}/backup/offsite/history`, {
+  const res = await apiFetch(`${API_BASE}/backup/offsite/history`, {
     headers: authHeaders()
   });
   return res.json();
@@ -943,7 +981,7 @@ export async function fetchOffsiteBackupHistory() {
  * Kích hoạt gửi ngay bản sao lưu sang Telegram của Giám Đốc (Chỉ DIRECTOR)
  */
 export async function triggerOffsiteBackupApi(channel = 'TELEGRAM') {
-  const res = await fetch(`${API_BASE}/backup/offsite/trigger`, {
+  const res = await apiFetch(`${API_BASE}/backup/offsite/trigger`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ channel })
@@ -959,10 +997,7 @@ export async function triggerOffsiteBackupApi(channel = 'TELEGRAM') {
 export async function fetchBusinessOverviewApi(params = {}) {
   const query = new URLSearchParams(params).toString();
   const url = query ? `${API_BASE}/business/overview?${query}` : `${API_BASE}/business/overview`;
-  const res = await fetch(url, {
-    headers: authHeaders()
-  });
-  return res.json();
+  return cachedBusinessJson(url);
 }
 
 /**
@@ -971,17 +1006,14 @@ export async function fetchBusinessOverviewApi(params = {}) {
 export async function fetchBusinessTripsApi(params = {}) {
   const query = new URLSearchParams(params).toString();
   const url = query ? `${API_BASE}/business/trips?${query}` : `${API_BASE}/business/trips`;
-  const res = await fetch(url, {
-    headers: authHeaders()
-  });
-  return res.json();
+  return cachedBusinessJson(url);
 }
 
 /**
  * Lấy Chi tiết một cuốc xe kèm nhóm dùng chung
  */
 export async function fetchBusinessTripDetailApi(tripId) {
-  const res = await fetch(`${API_BASE}/business/trip/${encodeURIComponent(tripId)}`, {
+  const res = await apiFetch(`${API_BASE}/business/trip/${encodeURIComponent(tripId)}`, {
     headers: authHeaders()
   });
   return res.json();
@@ -991,17 +1023,14 @@ export async function fetchBusinessTripDetailApi(tripId) {
  * Lấy Danh sách nhóm chi phí dùng chung / nhóm ô gộp
  */
 export async function fetchBusinessGroupsApi() {
-  const res = await fetch(`${API_BASE}/business/groups`, {
-    headers: authHeaders()
-  });
-  return res.json();
+  return cachedBusinessJson(`${API_BASE}/business/groups`);
 }
 
 /**
  * Lưu cấu hình phân bổ chi phí cho một nhóm cuốc
  */
 export async function saveBusinessGroupAllocationApi(groupKey, mode, allocations = {}) {
-  const res = await fetch(`${API_BASE}/business/group/${encodeURIComponent(groupKey)}/allocate`, {
+  const res = await apiFetch(`${API_BASE}/business/group/${encodeURIComponent(groupKey)}/allocate`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({ mode, allocations })
@@ -1013,11 +1042,8 @@ export async function saveBusinessGroupAllocationApi(groupKey, mode, allocations
  * Lấy Dữ liệu Công nợ Phải thu khách hàng và Phải trả nhà xe
  */
 export async function fetchBusinessDebtsApi(params = {}) {
-  const query=new URLSearchParams(params).toString();
-  const res = await fetch(`${API_BASE}/business/debts${query ? '?'+query : ''}`, {
-    headers: authHeaders()
-  });
-  return res.json();
+  const query = new URLSearchParams(params).toString();
+  return cachedBusinessJson(`${API_BASE}/business/debts${query ? '?'+query : ''}`);
 }
 
 async function safeJson(res) {
@@ -1041,7 +1067,7 @@ export async function fetchFuelPricesApi(month = '') {
   const url = month
     ? `${API_BASE}/business/fuel-prices?month=${encodeURIComponent(month)}`
     : `${API_BASE}/business/fuel-prices`;
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     headers: authHeaders()
   });
   return safeJson(res);
@@ -1051,7 +1077,7 @@ export async function fetchFuelPricesApi(month = '') {
  * Lưu / cập nhật giá dầu theo ngày
  */
 export async function saveFuelPriceApi(payload, requestId = null) {
-  const res = await fetch(`${API_BASE}/business/fuel-prices`, {
+  const res = await apiFetch(`${API_BASE}/business/fuel-prices`, {
     method: 'POST',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) },
     body: JSON.stringify(payload)
@@ -1065,7 +1091,7 @@ export async function saveFuelPriceApi(payload, requestId = null) {
  * Xóa giá dầu theo ngày
  */
 export async function deleteFuelPriceApi(applyDate, reason = '', requestId = null) {
-  const res = await fetch(`${API_BASE}/business/fuel-prices/${encodeURIComponent(applyDate)}`, {
+  const res = await apiFetch(`${API_BASE}/business/fuel-prices/${encodeURIComponent(applyDate)}`, {
     method: 'DELETE',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) },
     body: JSON.stringify({ reason })
@@ -1082,7 +1108,7 @@ export async function fetchEirRemindersApi(date = '') {
   const url = date
     ? `${API_BASE}/business/eir-reminders?date=${encodeURIComponent(date)}`
     : `${API_BASE}/business/eir-reminders`;
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     headers: authHeaders()
   });
   return safeJson(res);
@@ -1094,7 +1120,7 @@ export async function fetchEirRemindersApi(date = '') {
 export async function fetchEirAdvancesApi(params = {}) {
   const query = new URLSearchParams(params).toString();
   const url = query ? `${API_BASE}/business/eir-advances?${query}` : `${API_BASE}/business/eir-advances`;
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     headers: authHeaders()
   });
   return safeJson(res);
@@ -1104,7 +1130,7 @@ export async function fetchEirAdvancesApi(params = {}) {
  * Lấy chi tiết 1 khoản tiền phơi trả hộ kèm lịch sử hoàn tiền
  */
 export async function fetchEirAdvanceDetailApi(id) {
-  const res = await fetch(`${API_BASE}/business/eir-advances/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`${API_BASE}/business/eir-advances/${encodeURIComponent(id)}`, {
     headers: authHeaders()
   });
   return safeJson(res);
@@ -1114,7 +1140,7 @@ export async function fetchEirAdvanceDetailApi(id) {
  * Tạo mới khoản tiền phơi trả hộ
  */
 export async function createEirAdvanceApi(payload, requestId = null) {
-  const res = await fetch(`${API_BASE}/business/eir-advances`, {
+  const res = await apiFetch(`${API_BASE}/business/eir-advances`, {
     method: 'POST',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) },
     body: JSON.stringify(payload)
@@ -1128,7 +1154,7 @@ export async function createEirAdvanceApi(payload, requestId = null) {
  * Cập nhật khoản tiền phơi trả hộ (số tiền, ngày hẹn hoàn, ghi chú...)
  */
 export async function updateEirAdvanceApi(id, payload, requestId = null) {
-  const res = await fetch(`${API_BASE}/business/eir-advances/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`${API_BASE}/business/eir-advances/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) },
     body: JSON.stringify(payload)
@@ -1142,7 +1168,7 @@ export async function updateEirAdvanceApi(id, payload, requestId = null) {
  * Ghi nhận hoàn tiền phơi (một phần hoặc toàn bộ)
  */
 export async function recordEirRefundApi(advanceId, payload, requestId = null) {
-  const res = await fetch(`${API_BASE}/business/eir-advances/${encodeURIComponent(advanceId)}/refund`, {
+  const res = await apiFetch(`${API_BASE}/business/eir-advances/${encodeURIComponent(advanceId)}/refund`, {
     method: 'POST',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) },
     body: JSON.stringify(payload)
@@ -1156,7 +1182,7 @@ export async function recordEirRefundApi(advanceId, payload, requestId = null) {
  * Hủy giao dịch hoàn tiền phơi
  */
 export async function cancelEirRefundApi(refundId, payload = {}, requestId = null) {
-  const res = await fetch(`${API_BASE}/business/eir-refunds/${encodeURIComponent(refundId)}/cancel`, {
+  const res = await apiFetch(`${API_BASE}/business/eir-refunds/${encodeURIComponent(refundId)}/cancel`, {
     method: 'POST',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) },
     body: JSON.stringify(payload)
@@ -1170,7 +1196,7 @@ export async function cancelEirRefundApi(refundId, payload = {}, requestId = nul
  * Lấy danh sách các khoản lịch sử chưa phân loại rõ (port_fee cũ, ghi chú K MẤT...)
  */
 export async function fetchUnclassifiedItemsApi() {
-  const res = await fetch(`${API_BASE}/business/unclassified-items`, {
+  const res = await apiFetch(`${API_BASE}/business/unclassified-items`, {
     headers: authHeaders()
   });
   return safeJson(res);
@@ -1191,7 +1217,7 @@ export async function previewExcelImportApi(file, mapping, sheetName = null) {
   const headers = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const res = await fetch(`${API_BASE}/excel/preview`, {
+  const res = await apiFetch(`${API_BASE}/excel/preview`, {
     method: 'POST',
     headers,
     body: formData
@@ -1203,7 +1229,7 @@ export async function previewExcelImportApi(file, mapping, sheetName = null) {
  * Xác nhận nhập các dòng đã kiểm tra vào cơ sở dữ liệu
  */
 export async function commitExcelImportApi(payload, requestId = null) {
-  const res = await fetch(`${API_BASE}/excel/commit`, {
+  const res = await apiFetch(`${API_BASE}/excel/commit`, {
     method: 'POST',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) },
     body: JSON.stringify(payload)
@@ -1217,7 +1243,7 @@ export async function commitExcelImportApi(payload, requestId = null) {
  * Lấy lịch sử các đợt nhập Excel
  */
 export async function fetchExcelBatchesApi() {
-  const res = await fetch(`${API_BASE}/excel/batches`, {
+  const res = await apiFetch(`${API_BASE}/excel/batches`, {
     headers: authHeaders()
   });
   return safeJson(res);
@@ -1227,7 +1253,7 @@ export async function fetchExcelBatchesApi() {
  * Hoàn tác một đợt nhập
  */
 export async function rollbackExcelBatchApi(batchId, requestId = null) {
-  const res = await fetch(`${API_BASE}/excel/batches/${encodeURIComponent(batchId)}/rollback`, {
+  const res = await apiFetch(`${API_BASE}/excel/batches/${encodeURIComponent(batchId)}/rollback`, {
     method: 'POST',
     headers: { ...authHeaders(), ...(requestId ? { 'Idempotency-Key': requestId } : {}) }
   });
@@ -1239,7 +1265,7 @@ export async function rollbackExcelBatchApi(batchId, requestId = null) {
  */
 export async function resetAllBusinessDataApi(reason) {
   const token = getAuthToken();
-  const res = await fetch('/api/v1/manage/reset-business-data', {
+  const res = await apiFetch('/api/v1/manage/reset-business-data', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

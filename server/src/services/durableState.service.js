@@ -6,6 +6,7 @@ import { excelMonthService, invalidateExcelMonthCache } from './excelMonthServic
 import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
 import { durableWriteContext } from './durableWriteContext.js';
+import { recordBandwidth, bandwidthStatus, markBandwidthSynced, readPersistedBandwidth, preserveLocalBandwidth } from './bandwidth.service.js';
 import { getVietnamTodayIso, isValidCalendarDate } from '../utils/tripFinancials.js';
 
 let revision = null;
@@ -123,10 +124,12 @@ async function remote(method, suffix = '', body, extraHeaders = {}) {
   if (keyStr.startsWith('ey')) {
     headers.Authorization = 'Bearer ' + keyStr;
   }
+  const jsonBody = body ? JSON.stringify(body) : undefined;
+  if (jsonBody) recordBandwidth('supabase', Buffer.byteLength(jsonBody));
   const response = await fetch(url, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: jsonBody,
     signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS)
   });
   if (!response.ok) {
@@ -151,7 +154,7 @@ async function remote(method, suffix = '', body, extraHeaders = {}) {
 const DELTA_PREFIX = 'delta:';
 const deltaMaxCount = () => {
   const n = Number(process.env.DURABLE_DELTA_MAX_COUNT ?? 200);
-  return Number.isFinite(n) && n >= 0 ? n : 200;
+  return (Number.isFinite(n) && n >= 0 ? n : 200) * (bandwidthStatus().savingMode ? 2 : 1);
 };
 const deltaMaxBytes = () => {
   const n = Number(process.env.DURABLE_DELTA_MAX_KB ?? 3072);
@@ -349,6 +352,7 @@ async function compactState() {
     rowIndex = buildRowIndex(state);
     compactionPending = false;
     lastCompactionError = null;
+    markBandwidthSynced();
     console.log(`[DURABLE STATE] Đã gộp snapshot đầy đủ ở r${target}: gửi ${Math.round(payload.length / 1024)} KB (${Date.now() - startedAt} ms)`);
     try {
       await remote('DELETE', `?id=like.${encodeURIComponent(DELTA_PREFIX)}*&revision=lte.${target}&select=id`);
@@ -373,6 +377,7 @@ async function initializeState() {
     return false;
   }
   try {
+    const localBandwidth = readPersistedBandwidth();
     const rows = await remote('GET', '?id=eq.main&select=id,revision,payload');
     if (rows && rows.length > 0) {
       const decrypted = decrypt(rows[0].payload);
@@ -394,6 +399,7 @@ async function initializeState() {
       }
       if (deltaCount) initDatabase();
       rowIndex = buildRowIndex(captureState());
+      preserveLocalBandwidth(localBandwidth);
       compactionPending = deltaCount > 0 && (deltaCount >= deltaMaxCount() || deltaBytes >= deltaMaxBytes());
       ready = true;
       console.log(`[DURABLE STATE] Khôi phục thành công từ Supabase snapshot (revision: ${revision}; gốc r${baseRevision} + ${deltaCount} delta).`);
@@ -434,6 +440,7 @@ async function flushState() {
   if (!rowIndex) rowIndex = buildRowIndex(state); // an toàn: không nên xảy ra sau khi khôi phục
   const { delta, index, changes } = diffState(rowIndex, state);
   if (!changes) {
+    markBandwidthSynced();
     console.log('[DURABLE STATE] Không có dữ liệu thay đổi, bỏ qua lần gửi Supabase.');
     return;
   }
@@ -445,6 +452,7 @@ async function flushState() {
   const next = revision + 1;
   await postDelta(next, payload, payloadHash);
   revision = next;
+  markBandwidthSynced();
   rowIndex = index;
   deltaCount += 1;
   deltaBytes += payload.length;
@@ -456,6 +464,7 @@ export function durabilityStatus() {
   return {
     configured: configured(), ready, revision, initializing: Boolean(initializationInFlight),
     baseRevision, deltaCount, deltaKB: Math.round(deltaBytes / 1024), compactionPending, lastCompactionError,
+    deltaMaxCount: deltaMaxCount(),
   };
 }
 
@@ -648,3 +657,17 @@ export const __durableTest = {
   compactState: () => compactState(),
   status: () => ({ revision, baseRevision, deltaCount, deltaBytes, ready, compactionPending }),
 };
+
+// Infrastructure-only work uses the existing queue without causing a business write.
+export function enqueueDurableMaintenance(operation) {
+  const task = queue.then(operation);
+  queue = task.catch(() => {});
+  return task;
+}
+export async function syncBandwidthBatch() {
+  if (!configured()) { markBandwidthSynced(); return; }
+  if (ready) {
+    await flushState();
+    if (compactionPending) await compactState();
+  }
+}

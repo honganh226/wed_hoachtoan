@@ -18,6 +18,8 @@
     "test:auth": "node src/tests/authRecovery.test.mjs && node src/tests/authClient.test.mjs",
     "test:snapshot": "node src/tests/snapshotCodec.test.mjs && node src/tests/durableDelta.test.mjs && node --experimental-test-module-mocks src/tests/dailySnapshot.test.mjs",
     "durable:compact": "node src/scripts/compactDurableState.js",
+    "test:bandwidth": "node src/tests/bandwidth.test.mjs && node src/tests/bandwidthClient.test.mjs",
+    "test:bandwidth:browser": "node src/tests/bandwidthBrowser.test.mjs",
     "durable:export-day": "node src/scripts/exportDailySnapshot.js",
     "test:fixes": "node src/tests/fixes20261125.test.mjs && node src/tests/containerBlankFix.test.mjs && node src/tests/writeFlows20261128.test.mjs"
   },

@@ -12,6 +12,7 @@
  */
 import { db } from '../db/database.js';
 import { durableWriteContext } from './durableWriteContext.js';
+import { bandwidthStatus } from './bandwidth.service.js';
 import { EXPENSE_CATEGORIES, TRIP_STATUSES, USER_ROLES } from '../db/schema.js';
 
 // Danh sách client SSE đang kết nối
@@ -463,6 +464,7 @@ export function registerSSEClient(req, res) {
   const initialData = calculatePL();
   const initPayload = {
     event: 'INIT_CONNECTED',
+    bandwidth: { savingMode: bandwidthStatus().savingMode, critical: bandwidthStatus().critical },
     timestamp: new Date().toISOString(),
     message: 'Kết nối SSE Real-time P&L Engine thành công',
     activeClients: sseClients.size + 1,
@@ -534,6 +536,7 @@ export function broadcastPLUpdate(eventType = 'PL_UPDATED', meta = {}) {
     const freshPL = calculatePL();
     const payload = {
       event: eventType,
+      bandwidth: { savingMode: bandwidthStatus().savingMode, critical: bandwidthStatus().critical },
       timestamp: new Date().toISOString(),
       trigger: meta.trigger || 'SYSTEM',
       reason: meta.reason || 'Dữ liệu cước/chi phí thay đổi',

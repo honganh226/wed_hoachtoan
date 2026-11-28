@@ -1,3 +1,5 @@
+import { shouldAutoRefresh } from '../services/bandwidthState.js';
+import { clearBusinessReadCache } from '../services/api.js';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Building2,
@@ -294,7 +296,8 @@ export default function DirectorDebtsView({
   }, [loadDebts]);
 
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event) => {
+      if (!shouldAutoRefresh(event)) return;
       if (document.visibilityState === 'visible') loadDebts();
     };
     window.addEventListener('business-data-changed', refresh);
@@ -600,7 +603,7 @@ export default function DirectorDebtsView({
               </button>
             )}
             <button
-              onClick={loadDebts}
+              onClick={() => { clearBusinessReadCache(); loadDebts(); }}
               disabled={loading || eirLoading}
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-all active:scale-95 disabled:opacity-50"
               title="Tải lại dữ liệu công nợ"
@@ -872,7 +875,7 @@ export default function DirectorDebtsView({
               Trạng thái: Chưa xác định — chưa tải được công nợ từ máy chủ. Số dư không được tự mặc định thành 0 đ.
             </p>
             <button
-              onClick={loadDebts}
+              onClick={() => { clearBusinessReadCache(); loadDebts(); }}
               className="mt-2 inline-flex items-center space-x-1 px-3 py-1 bg-red-100 hover:bg-red-200 text-red-900 rounded-lg font-semibold transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5" />

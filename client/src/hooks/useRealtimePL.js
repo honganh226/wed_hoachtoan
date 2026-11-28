@@ -1,3 +1,4 @@
+import { shouldAutoRefresh, notifyBusinessUpdate, applyBandwidthMode, getBandwidthMode } from '../services/bandwidthState.js';
 /**
  * ============================================================
  * HOOK LẮNG NGHE REAL-TIME P&L QUA SSE (TASK 4.1 & TASK 4.3)
@@ -147,7 +148,7 @@ export function useRealtimePL(dateFilter = {}, currentUser = null) {
       if (pollInterval) return;
       console.log('[Realtime] Chuyển sang chế độ cập nhật định kỳ (Polling 60s) để tối ưu đường truyền từ xa.');
       pollInterval = setInterval(() => {
-        if (sessionKeyRef.current && !isExpiredRef.current && typeof document !== 'undefined' && !document.hidden) {
+        if (shouldAutoRefresh() && sessionKeyRef.current && !isExpiredRef.current && typeof document !== 'undefined' && !document.hidden) {
           refresh(dateFilterRef.current);
           window.dispatchEvent(new CustomEvent('business-data-changed', { detail: { source: 'polling_fallback' } }));
         }
@@ -156,12 +157,16 @@ export function useRealtimePL(dateFilter = {}, currentUser = null) {
 
     // Khi người dùng quay lại tab trình duyệt (visibilitychange): kiểm tra và làm mới tức thì
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && sessionKeyRef.current && !isExpiredRef.current) {
+      if (shouldAutoRefresh() && document.visibilityState === 'visible' && sessionKeyRef.current && !isExpiredRef.current) {
         refresh(dateFilterRef.current);
         window.dispatchEvent(new CustomEvent('business-data-changed', { detail: { source: 'tab_visible' } }));
       }
     };
     window.addEventListener('visibilitychange', handleVisibilityChange);
+    const manualRefresh = event => {
+      if (event.detail?.manual && sessionKeyRef.current && !isExpiredRef.current) refresh(dateFilterRef.current);
+    };
+    window.addEventListener('business-data-changed', manualRefresh);
 
     // Tự động nhận diện nếu đang chạy qua trycloudflare.com thì dùng ngay polling, không mở SSE
     const isCloudflareTunnel = typeof window !== 'undefined' && window.location.hostname.includes('trycloudflare.com');
@@ -175,6 +180,11 @@ export function useRealtimePL(dateFilter = {}, currentUser = null) {
           (payload) => {
             if (sessionKey !== sessionKeyRef.current || isExpiredRef.current) return;
 
+            if (payload.bandwidth) applyBandwidthMode(payload.bandwidth);
+            if (getBandwidthMode().savingMode) {
+              if (payload.event !== 'INIT_CONNECTED') notifyBusinessUpdate(payload);
+              return;
+            }
             setIsConnected(true);
             setLastPulseTime(new Date());
             setEventCount((prev) => prev + 1);
@@ -249,6 +259,7 @@ export function useRealtimePL(dateFilter = {}, currentUser = null) {
 
     return () => {
       window.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('business-data-changed', manualRefresh);
       if (es) {
         es.close();
       }

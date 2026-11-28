@@ -1,3 +1,5 @@
+import { shouldAutoRefresh } from '../services/bandwidthState.js';
+import { clearBusinessReadCache } from '../services/api.js';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Printer,
@@ -25,7 +27,6 @@ import {
 import { formatVnd, formatTrieuDong } from '../data/unifiedBusinessData';
 import {
   fetchBusinessTripsApi,
-  fetchBusinessDebtsApi,
   fetchBusinessGroupsApi
 } from '../services/api.js';
 import {
@@ -322,7 +323,6 @@ export default function CorporateFinancialReportView({
   embedded = false
 }) {
   const [tripsData, setTripsData] = useState(initialTripsData || []);
-  const [debtsData, setDebtsData] = useState(null);
   const [loading, setLoading] = useState(!initialTripsData);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(null);
@@ -387,17 +387,11 @@ export default function CorporateFinancialReportView({
         setRefreshing(true);
       }
       setLoadError(null);
-      const [trRes, debtsRes] = await Promise.all([
-        fetchBusinessTripsApi(),
-        fetchBusinessDebtsApi({}).catch(() => ({ success: false }))
-      ]);
+      const trRes = await fetchBusinessTripsApi();
       if (seq !== requestSeqRef.current) return;
       if (trRes && trRes.success) {
         setTripsData(trRes.data?.trips || []);
         hasLoadedRef.current = true;
-        if (debtsRes && debtsRes.success) {
-          setDebtsData(debtsRes.data);
-        }
         setLoadError(null);
       } else {
         setLoadError(trRes?.error || 'Không thể tải dữ liệu báo cáo tài chính.');
@@ -417,12 +411,6 @@ export default function CorporateFinancialReportView({
   useEffect(() => {
     if (!initialTripsData) {
       loadFinancialData();
-    } else {
-      fetchBusinessDebtsApi({})
-        .then((res) => {
-          if (res?.success) setDebtsData(res.data);
-        })
-        .catch(() => {});
     }
     return () => {
       requestSeqRef.current++;
@@ -430,16 +418,11 @@ export default function CorporateFinancialReportView({
   }, [initialTripsData, loadFinancialData]);
 
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event) => {
+      if (!shouldAutoRefresh(event)) return;
       if (document.visibilityState !== 'visible') return;
       if (!initialTripsData) {
         loadFinancialData();
-      } else {
-        fetchBusinessDebtsApi({})
-          .then((res) => {
-            if (res?.success) setDebtsData(res.data);
-          })
-          .catch(() => {});
       }
     };
     window.addEventListener('business-data-changed', refresh);
@@ -1041,7 +1024,7 @@ export default function CorporateFinancialReportView({
         <p className="text-xs text-slate-600">{loadError}</p>
         <button
           type="button"
-          onClick={loadFinancialData}
+          onClick={() => { clearBusinessReadCache(); loadFinancialData(); }}
           className="px-4 py-2 bg-[#1B365D] text-white text-xs font-semibold rounded-lg"
         >
           Thử lại
@@ -1097,7 +1080,7 @@ export default function CorporateFinancialReportView({
           {!initialTripsData && (
             <button
               type="button"
-              onClick={loadFinancialData}
+              onClick={() => { clearBusinessReadCache(); loadFinancialData(); }}
               disabled={refreshing}
               className="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded font-semibold shrink-0 cursor-pointer"
             >

@@ -1,3 +1,5 @@
+import { shouldAutoRefresh } from '../services/bandwidthState.js';
+import { clearBusinessReadCache } from '../services/api.js';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Search,
@@ -198,7 +200,8 @@ export default function TripsListView({
 
   // Lắng nghe sự kiện dữ liệu nghiệp vụ thay đổi
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event) => {
+      if (!shouldAutoRefresh(event)) return;
       if (document.visibilityState === 'visible') loadTrips();
     };
     window.addEventListener('business-data-changed', refresh);
@@ -721,7 +724,7 @@ export default function TripsListView({
               </button>
             )}
             <button
-              onClick={loadTrips}
+              onClick={() => { clearBusinessReadCache(); loadTrips(); }}
               disabled={loading}
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-all active:scale-95 disabled:opacity-50"
               title="Tải lại dữ liệu chuyến xe"
@@ -977,7 +980,7 @@ export default function TripsListView({
             <p className="font-bold text-red-900">Không thể nạp danh sách chuyến xe:</p>
             <p className="mt-0.5">{error}</p>
             <button
-              onClick={loadTrips}
+              onClick={() => { clearBusinessReadCache(); loadTrips(); }}
               className="mt-2 inline-flex items-center space-x-1 px-2.5 py-1 bg-red-100 hover:bg-red-200 text-red-900 rounded font-semibold transition-colors"
             >
               <RefreshCw className="w-3 h-3" />
