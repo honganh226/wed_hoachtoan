@@ -6,6 +6,7 @@ import { excelMonthService, invalidateExcelMonthCache } from './excelMonthServic
 import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
 import { durableWriteContext } from './durableWriteContext.js';
+import { getVietnamTodayIso, isValidCalendarDate } from '../utils/tripFinancials.js';
 
 let revision = null;
 let ready = false;
@@ -108,13 +109,14 @@ export function restoreState(state) {
   invalidateExcelMonthCache();
 }
 
-async function remote(method, suffix = '', body) {
+async function remote(method, suffix = '', body, extraHeaders = {}) {
   const keyStr = getSupabaseKey();
   const url = process.env.SUPABASE_URL.replace(/\/+$/, '') + '/rest/v1/hoachtoan_state' + suffix;
   const headers = {
     apikey: keyStr,
     'Content-Type': 'application/json',
-    Prefer: 'return=representation'
+    Prefer: 'return=representation',
+    ...extraHeaders
   };
   // Chỉ gửi Authorization Bearer nếu key là JWT (bắt đầu bằng ey).
   // Với Secret key mới của Supabase (sb_secret_...), gửi apikey header để PostgREST xác thực service_role.
@@ -550,6 +552,94 @@ export async function forceCompaction() {
   await compactState();
   if (compactionPending) throw Error(lastCompactionError || 'Gộp snapshot chưa thành công');
   return { revision, compacted: true };
+}
+
+// Daily copies are independent of the main/delta restore and compaction protocol.
+const DAILY_PREFIX = 'daily:';
+const dailySizes = new Map();
+let dailyInFlight = null;
+const inTest = () => process.env.NODE_ENV === 'test' || process.env.IS_TEST === 'true';
+export const dailySnapshotKeepDays = () => {
+  const n = Number(process.env.DAILY_SNAPSHOT_KEEP_DAYS ?? 30);
+  return Number.isSafeInteger(n) && n > 0 ? n : 30;
+};
+function dailyDate(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !isValidCalendarDate(day)) {
+    throw Error('Ngày sao lưu phải có dạng YYYY-MM-DD và là ngày hợp lệ.');
+  }
+  return day;
+}
+export async function listDailySnapshots() {
+  if (!configured()) return [];
+  // Never select payload here: listing 30 daily copies must not download 30 full databases.
+  const rows = await remote('GET', '?id=like.daily%3A*&select=id,revision,updated_at&order=id.desc');
+  return rows.filter(r => /^daily:\d{4}-\d{2}-\d{2}$/.test(r.id) && isValidCalendarDate(r.id.slice(6)))
+    .map(r => {
+      const size = dailySizes.get(r.id);
+      return { id: r.id, date: r.id.slice(6), revision: r.revision, updated_at: r.updated_at,
+        sizeKB: size?.updated_at === r.updated_at && size?.revision === r.revision ? size.sizeKB : null };
+    }).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function createDailySnapshot({ now } = {}) {
+  if (inTest() || !configured() || !ready || initializationInFlight) {
+    return Promise.resolve({ saved: false, reason: 'not_ready_or_disabled' });
+  }
+  if (dailyInFlight) return dailyInFlight;
+  const run = async () => {
+    // Capture only after any in-flight mutation has committed or rolled back. Release the
+    // write queue before the network upload; the immutable snapshot can upload independently.
+    const capture = queue.then(() => {
+      if (inTest() || !configured() || !ready || initializationInFlight) return null;
+      const time = now ?? new Date(); // choose the day when the queue is clear, including midnight crossings
+      const date = dailyDate(getVietnamTodayIso(time));
+      const json = JSON.stringify(captureState());
+      return { id: DAILY_PREFIX + date, revision, payload: encryptJson(json),
+        payload_hash: createHash('sha256').update(json).digest('hex'),
+        write_id: randomUUID(), updated_at: time.toISOString() };
+    });
+    queue = capture.then(() => {}, () => {});
+    const body = await capture;
+    if (!body) return { saved: false, reason: 'not_ready_or_disabled' };
+    await remote('POST', '?on_conflict=id&select=id,revision,updated_at', body,
+      { Prefer: 'resolution=merge-duplicates,return=representation' });
+    const sizeKB = Math.round(Buffer.byteLength(body.payload) / 1024);
+    dailySizes.set(body.id, { updated_at: body.updated_at, revision: body.revision, sizeKB });
+    const keepDays = dailySnapshotKeepDays();
+    const cutoff = new Date(body.id.slice(6) + 'T00:00:00Z');
+    cutoff.setUTCDate(cutoff.getUTCDate() - (keepDays - 1));
+    const oldest = cutoff.toISOString().slice(0, 10);
+    let deleted = 0, retentionError = null;
+    try {
+      const removed = await remote('DELETE', `?id=like.daily%3A*&id=lt.${encodeURIComponent(DAILY_PREFIX + oldest)}&select=id`);
+      deleted = removed.length;
+      for (const r of removed) dailySizes.delete(r.id);
+    } catch (err) {
+      retentionError = sanitizeError(err.message);
+      console.warn('[DAILY SNAPSHOT] Đã lưu nhưng chưa dọn được bản cũ:', retentionError);
+    }
+    console.log(`[DAILY SNAPSHOT] ${body.id} r${body.revision} ${sizeKB} KB (giữ ${keepDays} ngày, đã xóa ${deleted} bản cũ)`);
+    return { saved: true, id: body.id, date: body.id.slice(6), revision: body.revision,
+      sizeKB, updated_at: body.updated_at, keepDays, deleted, retentionError };
+  };
+  dailyInFlight = run().finally(() => { dailyInFlight = null; });
+  return dailyInFlight;
+}
+
+// Export uses only this read operation. In particular it must never call initializeState,
+// which can create a main row when no cloud database exists.
+export async function readDailySnapshot(day) {
+  dailyDate(day);
+  if (!configured()) throw Error('Chưa cấu hình Supabase cho sao lưu theo ngày.');
+  const id = DAILY_PREFIX + day;
+  const rows = await remote('GET', `?id=eq.${encodeURIComponent(id)}&select=id,revision,payload,payload_hash,updated_at`);
+  const row = rows.find(r => r.id === id);
+  if (!row) throw Error('Không tìm thấy bản sao lưu của ngày đã chọn.');
+  const state = decrypt(row.payload);
+  const hash = createHash('sha256').update(JSON.stringify(state)).digest('hex');
+  if (row.payload_hash !== hash) throw Error('Checksum bản sao lưu không khớp; không xuất dữ liệu.');
+  if (state?.format !== 1 || !state.tables) throw Error('Bản sao lưu không phải snapshot đầy đủ.');
+  return { state, revision: row.revision, updated_at: row.updated_at };
 }
 
 // Chỉ dùng cho test (src/tests/durableDelta.test.mjs).

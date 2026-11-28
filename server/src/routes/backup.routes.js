@@ -19,12 +19,21 @@ import { successResponse, errorResponse, serverErrorResponse } from '../utils/re
 import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/rbac.middleware.js';
 import { USER_ROLES } from '../db/schema.js';
+import { getDailySnapshotStatus } from '../services/dailySnapshot.service.js';
 
 const router = Router();
 
 // Toàn bộ API sao lưu và quản lý backup bắt buộc đăng nhập với vai trò Giám Đốc hoặc Kế Toán
 router.use(authenticateToken);
 router.use(requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT));
+
+// Only metadata is returned; payloads and restore operations are never exposed here.
+router.get('/daily', requireRole(USER_ROLES.DIRECTOR), async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return successResponse(res, await getDailySnapshotStatus(), 'Danh sách bản sao lưu theo ngày');
+  } catch (err) { return serverErrorResponse(res, err); }
+});
 
 // =============================================
 // GET /api/v1/backup/stats

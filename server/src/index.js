@@ -41,6 +41,7 @@ import directorDataRoutes from './routes/directorData.routes.js';
 import { durableWrites, durabilityStatus } from './services/durableState.service.js';
 import { durableReadiness, startDurableRecovery } from './services/durableRecovery.service.js';
 import { initOffsiteBackupScheduler } from './services/offsiteBackup.service.js';
+import { initDailySnapshotScheduler } from './services/dailySnapshot.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Serve the shell immediately; private APIs stay locked until cloud restore succeeds.
@@ -270,11 +271,13 @@ if (process.env.NODE_ENV !== 'test' || process.env.SERVE_TEST === 'true') {
     // Backups start only after restored business data is ready.
   });
   let backupTask = null;
+  let dailyTask = null;
   const recovery = startDurableRecovery({ onReady(success) {
     if (process.env.ONLINE_EDITING === 'true') process.env.RENDER_READ_ONLY = success ? 'false' : 'true';
     if ((success || !durabilityStatus().configured) && process.env.RENDER_READ_ONLY !== 'true' && !backupTask) backupTask = initOffsiteBackupScheduler();
+    if (success && !dailyTask) dailyTask = initDailySnapshotScheduler();
   }});
-  server.once('close', () => { recovery.stop(); backupTask?.stop?.(); diagnostics?.stop(); });
+  server.once('close', () => { recovery.stop(); backupTask?.stop?.(); dailyTask?.stop?.(); diagnostics?.stop(); });
 }
 
 export default app;

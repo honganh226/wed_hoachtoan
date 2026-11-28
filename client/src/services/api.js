@@ -924,6 +924,11 @@ export async function fetchOffsiteBackupStatus() {
   return res.json();
 }
 
+export async function fetchDailySnapshotStatus() {
+  const res = await fetch(`${API_BASE}/backup/daily`, { headers: authHeaders() });
+  return res.json();
+}
+
 /**
  * Lấy lịch sử các lần sao lưu offsite gần nhất
  */

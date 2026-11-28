@@ -11,3 +11,4 @@ scratch/
 
 # Bản sao lưu do test tạo ra
 server/test_backups/
+**/.daily-export-*/
