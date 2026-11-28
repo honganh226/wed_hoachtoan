@@ -678,6 +678,13 @@ export default function ExcelImportModal({
                 )}
               </div>
 
+              {previewData.warnings?.length > 0 && (
+                <div role="alert" data-testid="excel-preview-warnings" className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-900 space-y-1">
+                  {previewData.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+                  <p>Cảnh báo không chặn nhập. Hãy kiểm tra ngày trong file nguồn trước khi xác nhận.</p>
+                </div>
+              )}
+
               {/* CẢNH BÁO TRÙNG LẶP */}
               {previewData.duplicate_count > 0 && (
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start space-x-2.5">
@@ -727,10 +734,13 @@ export default function ExcelImportModal({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
-                      {previewData.rows.slice(0, 40).map((r, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/80">
+                      {previewData.rows.filter((row, index) => index < 40 || row.date_warning).map((r, idx) => (
+                        <tr key={idx} data-date-warning={r.date_warning ? 'true' : undefined} className={r.date_warning ? 'bg-amber-50 hover:bg-amber-100' : 'hover:bg-slate-50/80'}>
                           <td className="py-1.5 px-2 text-center text-slate-400">{r.stt || idx + 1}</td>
-                          <td className="py-1.5 px-2 text-slate-700">{r.trip_date}</td>
+                          <td className="py-1.5 px-2 text-slate-700">
+                            {r.trip_date}
+                            {r.date_warning && <p className="text-amber-800 font-semibold whitespace-normal min-w-40">Dòng {r.source_row}: {r.date_warning}</p>}
+                          </td>
                           <td className="py-1.5 px-2 font-bold text-slate-800 font-sans">{r.customer_name}</td>
                           <td className="py-1.5 px-2 text-slate-600 font-sans">{r.route_name || '-'}</td>
                           <td className="py-1.5 px-2 text-slate-800 font-bold">{r.container_number || '-'}</td>

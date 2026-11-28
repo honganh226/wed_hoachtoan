@@ -23,6 +23,7 @@ import { createTrip } from './trip.service.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
 import { calculateFareBreakdown, calculateFuelCost, normalizeContainerType, toIntVnd } from '../utils/tripFinancials.js';
 import { getFuelPriceMap } from './fuelPrice.service.js';
+import { excelSheetDateWarning } from '../utils/excelSheetDateWarning.js';
 
 if(!db.prepare('PRAGMA table_info(import_batches)').all().some(c=>c.name==='file_hash'))db.exec('ALTER TABLE import_batches ADD COLUMN file_hash TEXT');
 
@@ -563,6 +564,9 @@ export class ExcelImportService {
         stt_source: sttSource || stt,
         raw_date: rawDate,
         trip_date: normalizedDate,
+        // Compare the source calendar date before the existing January-2025
+        // normalization; warning detection must not rewrite any dates.
+        date_warning: excelSheetDateWarning(this.normalizeDateString(rawDate), selectedSheetName),
         customer_name: customer,
         route_name: route,
         container_number: cont,
@@ -626,6 +630,8 @@ export class ExcelImportService {
     }
     // Chỉ đánh dấu trùng lặp nếu thực sự có chuyến tương ứng đã tồn tại trong database
     const warnings = [];
+    const dateWarningRows = rows.filter(row => row.date_warning).map(row => row.source_row);
+    if (dateWarningRows.length) warnings.push(`${dateWarningRows.length} dòng có ngày lệch năm/tháng so với tên sheet: dòng ${dateWarningRows.join(', ')} — kiểm tra lại file trước khi nhập.`);
     if (skippedEmptyRows.length) warnings.push(`Bỏ qua ${skippedEmptyRows.length} dòng mẫu chỉ có STT, không có dữ liệu chuyến xe.`);
 
     // TỔNG HỢP CÁC CHỈ TIÊU BẢNG KÊ (Ô GỘP CHỈ TÍNH 1 LẦN)
