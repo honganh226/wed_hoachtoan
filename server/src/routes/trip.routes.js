@@ -19,6 +19,7 @@ import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import { eirUploadsDirectory } from '../utils/uploadPaths.js';
 import { db } from '../db/database.js';
 import { 
   createTrip, 
@@ -47,7 +48,7 @@ import { USER_ROLES } from '../db/schema.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const eirUploadDir = path.join(__dirname, '../../uploads/eir');
+const eirUploadDir = eirUploadsDirectory;
 if (!fs.existsSync(eirUploadDir)) {
   fs.mkdirSync(eirUploadDir, { recursive: true });
 }
@@ -324,13 +325,17 @@ router.post(
   '/:id/eir-photo',
   authenticateToken,
   (req, res, next) => {
+    if (!db.prepare('SELECT id FROM trips WHERE id=?').get(req.params.id)) return errorResponse(res, 'Không tìm thấy cuốc xe.', 404);
+    next();
+  },
+  checkPeriodLock({ tableName: 'trips' }),
+  (req, res, next) => {
     const contentType = req.headers['content-type'] || '';
     if (contentType.includes('multipart/form-data')) {
       return uploadEir.single('photo')(req, res, next);
     }
     next();
   },
-  checkPeriodLock({ tableName: 'trips' }),
   (req, res) => {
     try {
       const tripId = req.params.id;
@@ -361,6 +366,8 @@ router.post(
 
       return successResponse(res, result, 'Đã lưu và cập nhật ảnh phiếu phơi thành công!');
     } catch (err) {
+      if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      if (err.status && err.status < 500) return errorResponse(res, err.message, err.status);
       return serverErrorResponse(res, err);
     }
   }
@@ -414,6 +421,7 @@ router.delete(
       });
       return successResponse(res, updated, 'Đã gỡ bỏ ảnh phiếu phơi thành công');
     } catch (err) {
+      if (err.status && err.status < 500) return errorResponse(res, err.message, err.status);
       return serverErrorResponse(res, err);
     }
   }

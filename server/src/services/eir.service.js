@@ -13,6 +13,8 @@
  * ============================================================
  */
 import fs from 'fs';
+import { eirUploadsDirectory } from '../utils/uploadPaths.js';
+import { randomUUID } from 'node:crypto';
 import { imageExtension } from '../utils/uploadSecurity.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -23,7 +25,7 @@ import { EIR_STATUSES, EIR_PAID_STATUSES, TRIP_STATUSES } from '../db/schema.js'
 import { broadcastPLUpdate } from './plEngine.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const UPLOADS_EIR_DIR = path.join(__dirname, '../../uploads/eir');
+const UPLOADS_EIR_DIR = eirUploadsDirectory;
 
 // Đảm bảo thư mục lưu ảnh tồn tại
 if (!fs.existsSync(UPLOADS_EIR_DIR)) {
@@ -113,7 +115,7 @@ export function getPendingEirTrips({ minDaysOverdue = 3, user = null } = {}) {
 export function saveTripEirPhoto({ tripId, filename, base64Data = null, user = null, ipAddress = null }) {
   const trip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
   if (!trip) {
-    throw new Error(`Không tìm thấy cuốc xe với ID: ${tripId}`);
+    const error = new Error('Không tìm thấy cuốc xe.'); error.status = 404; throw error;
   }
 
   // Kiểm tra Khóa Sổ Kỳ
@@ -148,7 +150,7 @@ export function saveTripEirPhoto({ tripId, filename, base64Data = null, user = n
     }
     ext = detectedExtension;
     const safeTripCode = trip.trip_code.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const safeFilename = `eir_${safeTripCode}_${Date.now()}.${ext}`;
+    const safeFilename = `eir_${safeTripCode}_${randomUUID()}.${ext}`;
     const filePath = path.join(UPLOADS_EIR_DIR, safeFilename);
 
     fs.writeFileSync(filePath, buffer);
@@ -213,7 +215,7 @@ export function saveTripEirPhoto({ tripId, filename, base64Data = null, user = n
 export function updateTripEirStatus({ tripId, eirStatus, eirPaidStatus, notes, user = null, ipAddress = null }) {
   const trip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
   if (!trip) {
-    throw new Error(`Không tìm thấy cuốc xe với ID: ${tripId}`);
+    const error = new Error('Không tìm thấy cuốc xe.'); error.status = 404; throw error;
   }
 
   if (isPeriodLocked(trip.trip_date)) {
@@ -300,7 +302,7 @@ export function updateTripEirStatus({ tripId, eirStatus, eirPaidStatus, notes, u
 export function removeTripEirPhoto({ tripId, user = null, ipAddress = null }) {
   const trip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
   if (!trip) {
-    throw new Error(`Không tìm thấy cuốc xe với ID: ${tripId}`);
+    const error = new Error('Không tìm thấy cuốc xe.'); error.status = 404; throw error;
   }
 
   if (isPeriodLocked(trip.trip_date)) {

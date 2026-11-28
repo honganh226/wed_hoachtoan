@@ -11,7 +11,16 @@ Kiểm thử: **18/18 PASS** bằng Node 22.23.5 với SQLite/crypto/router/queu
 
 ## Việc 5 — test khu vực và ảnh EIR
 
-Sẽ cập nhật sau khi hoàn thành và commit việc 6.
+Việc 6 đã commit `bf6d306` trước khi bắt đầu việc 5.
+
+- Test mới `server/src/tests/areaManagerEir20261129.test.mjs`, gộp cuối `test:security`: DB, tài khoản/khu A/B và uploads tạm; kiểm tra danh sách/search/chi tiết, chi phí, tạm ứng, EIR, tài khoản chưa có khu, đường giám đốc, ảnh PNG/JPEG thật qua multipart/base64, xem/xóa file thật, lỗi/khóa sổ/no-store.
+- Lỗi tái hiện trực tiếp trước sửa: quản lý A sửa `trip_id` của chi phí cũ NULL sang cuốc B nhận 200. Sửa `security.middleware.js`: kiểm tra cả bản ghi cũ và tham chiếu cuốc/tài xế đích trên các thao tác expense/advance, kể cả evaluate; thêm guard tạm ứng theo id. Không nới quyền business/manage.
+- `index.js`: ảnh trực tiếp `/uploads/eir/...` bổ sung kiểm tra khu của cuốc sở hữu, chặn quản lý chưa gán khu. Giữ private/no-store kể cả lỗi đăng nhập. Ca JSON quá dung lượng phát hiện lỗi xảy ra trước protectApi thiếu no-store; handler lỗi toàn cục nay giữ no-store đúng chính sách hiện có.
+- `trip.routes.js`: kiểm tra cuốc tồn tại và khóa sổ **trước** multer; tránh file rác khi upload vào cuốc thiếu/đã khóa. File giả bị xóa; catch lỗi dịch vụ dọn file vừa tải và trả đúng 4xx.
+- `eir.service.js`: cuốc không tồn tại trả 404, ảnh sai trả 400 thay vì 500 ở route; tên ảnh base64 dùng UUID tránh trùng trong cùng mili giây. PNG/JPEG upload/xem/xóa đều qua app thật.
+- `utils/uploadPaths.js`: dùng chung đường dẫn cho service, multer và static; env tùy chọn `UPLOADS_DIR` để test ở thư mục tạm, mặc định vẫn `server/uploads`. Không thêm schema/migration.
+
+Kết quả: **8/8 nhóm kiểm thử PASS**, auth/RBAC/HTTP/SQLite và file ảnh thật; chỉ cô lập parser SheetJS không sử dụng bằng loader test hiện có (`node --import ./server/src/tests/helpers/isolateUnusedExcelParser.mjs server/src/tests/areaManagerEir20261129.test.mjs`). Suite nguyên bản không loader vẫn cần xlsx; chưa kiểm chứng hệ thống vận hành.
 
 ## Việc 4 — thu gọn lịch sử
 

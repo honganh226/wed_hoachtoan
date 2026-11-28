@@ -12,6 +12,8 @@ import { readOnlyTest } from './middlewares/readOnlyTest.middleware.js';
 import express from 'express';
 import { startRuntimeDiagnostics } from './services/runtimeDiagnostics.service.js';
 import fs from 'fs';
+import { uploadsRoot } from './utils/uploadPaths.js';
+import { db } from './db/database.js';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
@@ -128,12 +130,16 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // Serve file upload (ảnh phơi container, chứng từ): Bắt buộc người dùng có phiên đăng nhập hợp lệ
-app.use('/uploads', authenticateToken, (req, res, next) => {
+app.use('/uploads', (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); }, authenticateToken, (req, res, next) => {
   if (!/^\/eir\/[^/]+\.(?:jpg|jpeg|png|webp)$/i.test(req.path)) return res.status(404).end();
   res.setHeader('Cache-Control', 'private, no-store');
+  if (req.user.role === 'AREA_MANAGER') {
+    const photo = db.prepare('SELECT area_id FROM trips WHERE eir_photo_url=?').get('/uploads' + req.path);
+    if (!req.user.areaId || !photo || photo.area_id !== req.user.areaId) return res.status(403).end();
+  }
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   next();
-}, express.static(path.join(__dirname, '../uploads'), { dotfiles: 'deny', index: false }));
+}, express.static(uploadsRoot, { dotfiles: 'deny', index: false }));
 
 // =============================================
 // ĐĂNG KÝ CÁC ROUTE API
@@ -253,6 +259,7 @@ app.use((req, res) => {
 
 // 500 - Lỗi nội bộ server
 app.use((err, req, res, _next) => {
+  res.setHeader('Cache-Control', 'no-store');
   console.error('[UNHANDLED ERROR]', err);
   const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : (Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500);
   res.status(status).json({

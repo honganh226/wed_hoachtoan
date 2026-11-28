@@ -57,16 +57,22 @@ export function protectApi(req, res, next) {
         for (const trip of req.body.trips) { if (trip && typeof trip === 'object') trip.area_id = req.user.areaId; }
       }
       const expenseMatch = route.match(/^\/expenses\/([^/]+)$/);
-      if (expenseMatch && req.method !== 'GET' && !['evaluate','analytics','types'].includes(expenseMatch[1])) {
+      if (expenseMatch && !['evaluate','analytics','types'].includes(expenseMatch[1])) {
         const expense = db.prepare('SELECT t.area_id FROM expenses e JOIN trips t ON t.id=e.trip_id WHERE e.id=?').get(expenseMatch[1]);
         if (!expense || expense.area_id !== req.user.areaId) return res.status(403).json({success:false,error:'Chi phí ngoài khu vực được phép.'});
       }
-      if (req.method !== 'GET' && (route === '/expenses' || route === '/advances')) {
+      const advanceMatch = route.match(/^\/advances\/([^/]+)(?:\/settle)?$/);
+      if (advanceMatch && !['summary', 'trip'].includes(advanceMatch[1])) {
+        const advance = db.prepare('SELECT t.area_id FROM trip_advances a JOIN trips t ON t.id=a.trip_id WHERE a.id=?').get(advanceMatch[1]);
+        if (!advance || advance.area_id !== req.user.areaId) return res.status(403).json({success:false,error:'Tạm ứng ngoài khu vực được phép.'});
+      }
+      if (!['GET','HEAD'].includes(req.method) && /^\/(expenses|advances)(?:\/|$)/.test(route)) {
         const tripId = req.body?.trip_id || req.body?.tripId;
         const driverId = req.body?.driver_id || req.body?.driverId;
         const trip = tripId ? db.prepare('SELECT area_id FROM trips WHERE id=?').get(tripId) : null;
         const driver = driverId ? db.prepare('SELECT area_id FROM drivers WHERE id=?').get(driverId) : null;
-        if ((!trip && !driver) || (trip && trip.area_id !== req.user.areaId) || (driver && driver.area_id !== req.user.areaId)) {
+        const needsReference = route === '/expenses' || route === '/advances';
+        if ((needsReference && !trip && !driver) || (tripId && !trip) || (driverId && !driver) || (trip && trip.area_id !== req.user.areaId) || (driver && driver.area_id !== req.user.areaId)) {
           return res.status(403).json({success:false,error:'Phát sinh ngoài khu vực được phép.'});
         }
       }

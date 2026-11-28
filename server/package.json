@@ -14,7 +14,7 @@
     "test:cross-excel:py": "python src/scripts/test_cross_excel.py",
     "test:tasks72-74": "node src/scripts/verifyTasks72_73_74.js",
     "test": "node src/tests/math.test.js && node src/tests/snapshotCodec.test.mjs && node src/tests/durableDelta.test.mjs && node --experimental-test-module-mocks src/tests/dailySnapshot.test.mjs && node src/scripts/verifyTask45.js && node src/scripts/verifyTasks72_73_74.js",
-    "test:security": "node src/tests/securityBoundaries.test.mjs",
+    "test:security": "node src/tests/securityBoundaries.test.mjs && node src/tests/areaManagerEir20261129.test.mjs",
     "test:auth": "node src/tests/authRecovery.test.mjs && node src/tests/authClient.test.mjs",
     "test:snapshot": "node src/tests/snapshotCodec.test.mjs && node src/tests/durableDelta.test.mjs && node --experimental-test-module-mocks src/tests/dailySnapshot.test.mjs",
     "durable:compact": "node src/scripts/compactDurableState.js",
