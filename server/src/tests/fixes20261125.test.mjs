@@ -234,7 +234,9 @@ check('Sửa hàng loạt TƯƠI: một lần, chỉ đổi cuốc Chưa TT, b�
     { id: paid.id, version: paid._version },
   ], 'TUOI', director, 'kiểm thử hàng loạt');
   assert.equal(res.ok, 2);
-  assert.equal(res.failed, 2);
+  // 28/11/2026: cuốc đã thu là "bỏ qua", không phải lỗi (failed > 0 làm lớp chống trùng hoàn tác cả lô)
+  assert.equal(res.failed, 1);
+  assert.equal(res.skipped, 1);
   assert.equal(cur(a.id).customer_payment_status, 'TUOI');
   assert.equal(cur(a.id).received_amount, a.cuoc_goc);
   assert.equal(cur(b.id).customer_payment_status, 'TUOI');

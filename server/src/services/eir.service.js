@@ -225,6 +225,17 @@ export function updateTripEirStatus({ tripId, eirStatus, eirPaidStatus, notes, u
   const nowIso = new Date().toISOString();
   const newEirStatus = eirStatus || trip.eir_status;
   const newEirPaid = eirPaidStatus || trip.eir_paid_status;
+  // Chỉ nhận giá trị hợp lệ (28/11/2026: trước đây ghi được cả giá trị tùy ý)
+  if (!Object.values(EIR_STATUSES).includes(newEirStatus)) {
+    const err = new Error(`Trạng thái trả phơi không hợp lệ: ${newEirStatus} (chỉ nhận ${Object.values(EIR_STATUSES).join(', ')}).`);
+    err.status = 400;
+    throw err;
+  }
+  if (!Object.values(EIR_PAID_STATUSES).includes(newEirPaid)) {
+    const err = new Error(`Trạng thái thanh toán phơi không hợp lệ: ${newEirPaid} (chỉ nhận ${Object.values(EIR_PAID_STATUSES).join(', ')}).`);
+    err.status = 400;
+    throw err;
+  }
   const newNotes = notes !== undefined ? notes : trip.notes;
 
   let submittedAt = trip.eir_submitted_at;

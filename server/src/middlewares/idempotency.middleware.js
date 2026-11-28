@@ -159,6 +159,23 @@ export function idempotentWrites(req, res, next) {
         } else {
           try { db.exec('ROLLBACK'); } catch (_) {}
           try { invalidateExcelMonthCache(); } catch (_) {}
+          // Lô có dòng lỗi -> cả lô đã hoàn tác. Không trả "thành công" nữa (28/11/2026: trước đây
+          // phản hồi vẫn báo ok:N dòng dù không dòng nào được lưu).
+          if (res.statusCode < 400 && body && body.success !== false && body.data?.failed) {
+            const failedCount = Array.isArray(body.data.failed) ? body.data.failed.length : (Number(body.data.failed) || 1);
+            res.statusCode = 409;
+            const results = Array.isArray(body.data.results)
+              ? body.data.results.map(r => (r?.ok ? { ...r, ok: false, rolled_back: true } : r))
+              : body.data.results;
+            const message = `Có ${failedCount} dòng lỗi nên cả lô đã được hoàn tác, chưa lưu dòng nào. Sửa các dòng lỗi rồi gửi lại.`;
+            return origJson({
+              ...body,
+              success: false,
+              error: message,
+              message,
+              data: { ...body.data, ...(typeof body.data.ok === 'number' ? { ok: 0 } : {}), results, rolled_back: true },
+            });
+          }
         }
       }
       return origJson(body);

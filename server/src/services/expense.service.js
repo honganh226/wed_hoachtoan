@@ -18,6 +18,7 @@ import { recordAuditLog, AUDIT_ACTIONS } from '../services/audit.service.js';
 import { isPeriodLocked } from '../services/periodLock.service.js';
 import { EXPENSE_CATEGORIES, USER_ROLES } from '../db/schema.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
+import { invalidateExcelMonthCache } from './excelMonthService.js';
 import { getVietnamTodayIso } from '../utils/tripFinancials.js';
 
 // Đơn giá dầu quy chuẩn ước tính để quy đổi lít sang tiền: 20.000 VNĐ / lít
@@ -462,6 +463,9 @@ export function createExpense({ expenseData, user, ipAddress = null }) {
   });
 
   // Phát tín hiệu cập nhật P&L Real-time SSE
+  // Báo cáo/bảng giám đốc đọc cache tháng: phải xóa để thấy chi phí mới (28/11/2026)
+  invalidateExcelMonthCache();
+
   broadcastPLUpdate('EXPENSE_CREATED', {
     trigger: 'CREATE_EXPENSE',
     reason: `Thêm chi phí ${EXPENSE_TYPE_LABELS[expense_type] || expense_type}: ${numAmount.toLocaleString('vi-VN')}₫`
@@ -552,6 +556,9 @@ export function updateExpense({ expenseId, updateData, user, ipAddress = null })
   });
 
   // Phát tín hiệu cập nhật P&L Real-time SSE
+  // Báo cáo/bảng giám đốc đọc cache tháng: phải xóa để thấy chi phí mới (28/11/2026)
+  invalidateExcelMonthCache();
+
   broadcastPLUpdate('EXPENSE_UPDATED', {
     trigger: 'UPDATE_EXPENSE',
     reason: `Sửa chi phí ${EXPENSE_TYPE_LABELS[newType] || newType}: ${newAmount.toLocaleString('vi-VN')}₫`
@@ -594,6 +601,9 @@ export function deleteExpense({ expenseId, user, ipAddress = null }) {
   });
 
   // Phát tín hiệu cập nhật P&L Real-time SSE
+  // Báo cáo/bảng giám đốc đọc cache tháng: phải xóa để thấy chi phí mới (28/11/2026)
+  invalidateExcelMonthCache();
+
   broadcastPLUpdate('EXPENSE_DELETED', {
     trigger: 'DELETE_EXPENSE',
     reason: `Xóa khoản chi phí ${EXPENSE_TYPE_LABELS[existing.expense_type] || existing.expense_type}`
@@ -658,6 +668,9 @@ export function batchSaveTripExpenses({ tripId, expensesList, user, ipAddress = 
   const warnings = inspectTripExpenseWarnings(tripId);
 
   // Phát tín hiệu cập nhật P&L Real-time SSE
+  // Báo cáo/bảng giám đốc đọc cache tháng: phải xóa để thấy chi phí mới (28/11/2026)
+  invalidateExcelMonthCache();
+
   broadcastPLUpdate('BATCH_EXPENSES_SAVED', {
     trigger: 'BATCH_EXPENSES',
     reason: `Lưu gộp ${results.length} chi phí chuyến ${trip.trip_code}`

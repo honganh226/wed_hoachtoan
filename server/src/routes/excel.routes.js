@@ -59,6 +59,7 @@ router.post('/preview', uploadLimiter, upload.single('file'), async (req, res) =
  */
 router.post('/commit', (req, res) => {
   try {
+    if(typeof req.body?.preview_id!=='string'||!req.body.preview_id)return errorResponse(res,'Thiếu mã bản xem trước. Tải lại file rồi bấm Xem trước.',400);
     const stored=db.prepare('SELECT * FROM import_previews WHERE id=? AND owner=?').get(req.body.preview_id,req.user.username);
     if(!stored||Date.now()-stored.created_at>24*60*60*1000)return errorResponse(res,'Bản xem trước hết hạn. Tải lại file.',400);
     const preview=JSON.parse(stored.payload);

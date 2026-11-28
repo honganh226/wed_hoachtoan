@@ -348,8 +348,10 @@ export function savePaymentStatusBatch(items, status, user, reason = '') {
    }
   }
  })();
+ // Cuốc bỏ qua (đã thu tiền) không phải lỗi: không tính vào failed, vì failed > 0 làm cả lô bị hoàn tác (28/11/2026)
  const ok = results.filter(r => r.ok).length;
- return { ok, failed: results.length - ok, results };
+ const skipped = results.filter(r => r.skipped).length;
+ return { ok, failed: results.length - ok - skipped, skipped, results };
 }
 // Sửa loại cont hàng loạt theo các cặp đã được chủ dự án chốt:
 //  - 40DC -> trống (26/11/2026): Excel nguồn để trống nhưng bản nhập cũ (trước 25/11/2026) tự gán 40DC.
@@ -427,7 +429,8 @@ export function clearContainerTypeBatch(items, user, reason = '', from = '40DC')
   invalidateExcelMonthCache();
   try { broadcastPLUpdate('DIRECTOR_DATA_SAVED', `Sửa loại cont hàng loạt (${fromKey})`); } catch (_) {}
   const ok = results.filter(r => r.ok).length;
-  return { ok, failed: results.length - ok, results };
+  const skipped = results.filter(r => r.skipped).length;
+  return { ok, failed: results.length - ok - skipped, skipped, results };
 }
 export function deleteEntity(entity, id, user, reason = '', expectedVersion = null) {
   const c = entities[entity];
@@ -884,11 +887,21 @@ export function undoChange(historyId, user) {
             reason: `Hoàn tác: ${h.reason || 'Chỉnh sửa dữ liệu'}`
           });
         }
+        // Chỉ ghi lại các trường nhập tay (giống saveEntity). Trước 28/11/2026 ghi nguyên cả dòng
+        // đã tính (chênh lệch, chi phí phát sinh, tiền phơi...) vào lớp phủ, làm cuốc "đóng băng":
+        // chi phí/tiền phơi nhập sau đó không còn được tính.
+        const fieldKeys = entities[h.entity].fields.map(f => f.key);
+        let restored;
+        try {
+          restored = validate(entities[h.entity], before);
+        } catch (_) {
+          restored = Object.fromEntries(fieldKeys.filter(k => k in before).map(k => [k, before[k]]));
+        }
         db.prepare(`
           INSERT INTO director_records(entity, record_id, value)
           VALUES(?, ?, ?)
           ON CONFLICT(entity, record_id) DO UPDATE SET value = excluded.value
-        `).run(h.entity, h.record_id, JSON.stringify(before));
+        `).run(h.entity, h.record_id, JSON.stringify(restored));
       } else {
         const table = entities[h.entity].table;
         const tableCols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(r => r.name));

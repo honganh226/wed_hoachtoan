@@ -389,6 +389,7 @@ router.put(
       });
       return successResponse(res, updated, 'Cập nhật trạng thái phiếu phơi thành công');
     } catch (err) {
+      if (err.status && err.status < 500) return errorResponse(res, err.message, err.status);
       return serverErrorResponse(res, err);
     }
   }

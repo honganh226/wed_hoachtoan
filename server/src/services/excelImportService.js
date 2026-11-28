@@ -231,6 +231,11 @@ export class ExcelImportService {
   static parseAndPreview({ buffer, filename, mapping = null, sheetName = null, workbook: uploadedWorkbook = null }) {
     const workbook = uploadedWorkbook || XLSX.read(buffer, { type: 'buffer', cellFormula: true, cellStyles: true });
     const availableSheets = workbook.SheetNames || [];
+    // Tên sheet trong file có thể có khoảng trắng cuối ("T11-2026 "); nhận cả tên đã trim (28/11/2026)
+    if (sheetName && !availableSheets.includes(sheetName)) {
+      const trimmedMatch = availableSheets.find(n => String(n).trim() === String(sheetName).trim());
+      if (trimmedMatch) sheetName = trimmedMatch;
+    }
     if (sheetName && !availableSheets.includes(sheetName)) {
       throw new Error('Không tìm thấy sheet đã chọn trong file Excel. Vui lòng chọn lại sheet.');
     }
