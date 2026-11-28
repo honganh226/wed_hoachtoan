@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { getAuthToken } from '../services/api.js';
 import { calculateTripFinancials } from '../utils/tripFinancials.js';
+import { historyFieldChanges, historyValue } from '../utils/historyPresentation.js';
 
 const paymentLabels = {
   CHUA_TT: 'Chưa thanh toán',
@@ -289,10 +290,18 @@ export default function DataManagementView({ assistantFocus, onAssistantFocusCon
           {history.length === 0 && <p className="text-sm text-slate-400">Chưa có thay đổi nào được ghi nhận.</p>}
           <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
             {history.map(h => (
-              <div className="border-t pt-2 text-sm flex flex-wrap justify-between items-center gap-2" key={h.id}>
+              <div className="border-t pt-2 text-sm flex flex-wrap justify-between items-center gap-2" key={h.id} data-testid="director-history-row">
                 <div className="min-w-0 flex-1">
                   <span className="font-medium">{h.actor}</span> · {new Date(h.created_at).toLocaleString('vi-VN')}
                   <p className="text-slate-500 break-words">{entitiesLabel(meta, h.entity)} · {h.reason}</p>
+                  <ul className="mt-1 space-y-1 text-xs text-slate-600" aria-label="Các trường thay đổi">
+                    {historyFieldChanges(h, meta?.entities?.find(item => item.key === h.entity)?.fields || []).map(change => (
+                      <li key={change.key} className="break-words">
+                        <strong>{change.label}:</strong> <span className="text-rose-700">{historyValue(change.before)}</span>
+                        {' → '}<span className="text-emerald-700">{historyValue(change.after)}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
                 {Boolean(h.is_undone) ? (
                   <span className="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-500 font-medium shrink-0">Đã hoàn tác</span>

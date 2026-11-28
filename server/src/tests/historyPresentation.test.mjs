@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { historyFieldChanges, historyValue } from '../../../client/src/utils/historyPresentation.js';
+const fields=[{key:'cuoc_goc',label:'Cước gốc'},{key:'notes_r',label:'Ghi chú'}];
+const expected=[{key:'cuoc_goc',label:'Cước gốc',before:100,after:200}];
+assert.deepEqual(historyFieldChanges({before_value:'null',after_value:JSON.stringify({format:'changes1',changes:{cuoc_goc:[100,200]}})},fields),expected);
+assert.deepEqual(historyFieldChanges({before_value:JSON.stringify({cuoc_goc:100,chenh_lech_sau_tru_17:999}),after_value:JSON.stringify({cuoc_goc:200,chenh_lech_sau_tru_17:888})},fields),expected);
+assert.deepEqual(historyFieldChanges({before_value:'{}',after_value:'{"is_deleted":true}'},fields),[]);
+assert.deepEqual(historyFieldChanges({before_value:'invalid',after_value:'invalid'},fields),[]);
+assert.equal(historyValue(0),'0');assert.equal(historyValue(null),'—');assert.equal(historyValue(''),'(trống)');
+console.log('PASS history presentation: 7 assertions, compact and legacy rows, no computed fields, zero/null/empty.');

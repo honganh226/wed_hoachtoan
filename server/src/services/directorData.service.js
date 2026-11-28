@@ -8,6 +8,7 @@ import { calculateFareBreakdown, calculateFuelCost, calculateTripFinancials, nor
 import { getFuelPriceMap } from './fuelPrice.service.js';
 import { getAdvancesForTripMap, summarizeTripAdvances } from './eirAdvance.service.js';
 import { isPeriodLocked } from './periodLock.service.js';
+import { COMPACT_HISTORY_FORMAT, compactDirectorHistory } from '../utils/directorHistory.js';
 import { expenseSourceComponent, preserveTripExpenseBase, syncTripExpenseComponent } from './expenseComponents.service.js';
 
 // Khóa sổ cho các danh mục gắn với chuyến/ngày phát sinh (bổ sung 25/11/2026).
@@ -219,7 +220,7 @@ function validate(config,value){
  }
  return clean;
 }
-export function saveEntity(entity,id,values,expectedVersion,user,reason=''){
+export function saveEntity(entity,id,values,expectedVersion,user,reason='',{historyMode='compact'}={}){
  const c=entities[entity];if(!c)throw Error('Danh mục không hợp lệ');
  const old=id?rowsFor(entity).find(r=>r.id===id):null;
  if(id&&!old)throw Error('Không tìm thấy dữ liệu');
@@ -246,6 +247,7 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason=''){
      clean.source_component = expenseSourceComponent(clean.expense_type);
    }
  }
+ try {
  db.transaction(()=>{
   if (entity === 'expenses') {
     if (old?.source_component) preserveTripExpenseBase(old.trip_id, old.source_component, user, now);
@@ -282,10 +284,13 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason=''){
       syncTripExpenseComponent(old.trip_id, old.source_component, now);
     }
   }
+  // Hash the actual post-write row, never a cached pre-write calculation.
+  invalidateExcelMonthCache();
   const after=rowsFor(entity).find(r=>r.id===id);
-  db.prepare('INSERT INTO director_history (id, entity, record_id, before_value, after_value, actor, reason, created_at, is_undone) VALUES(?,?,?,?,?,?,?,?,0)').run(randomUUID(),entity,id,JSON.stringify(old),JSON.stringify(after),user.username,reason||'Chỉnh sửa dữ liệu',now);
+  const compact = historyMode !== 'legacy' ? compactDirectorHistory(entity, id, old, after, c.fields, version(after)) : null;
+  db.prepare('INSERT INTO director_history (id, entity, record_id, before_value, after_value, actor, reason, created_at, is_undone) VALUES(?,?,?,?,?,?,?,?,0)').run(randomUUID(),entity,id,compact ? 'null' : JSON.stringify(old),JSON.stringify(compact || after),user.username,reason||'Chỉnh sửa dữ liệu',now);
  })();
- invalidateExcelMonthCache();
+ } finally { invalidateExcelMonthCache(); }
  try { broadcastPLUpdate('DIRECTOR_DATA_SAVED', `Cập nhật ${entity} [${id}]`); } catch (_) {}
  return listEntity(entity).find(r=>r.id===id);
 }
@@ -306,7 +311,7 @@ export function savePaymentStatusBatch(items, status, user, reason = '') {
     continue;
    }
    try {
-    db.transaction(() => saveEntity('trips', id, { customer_payment_status: status }, item.version, user, reason))();
+    db.transaction(() => saveEntity('trips', id, { customer_payment_status: status }, item.version, user, reason, { historyMode: 'legacy' }))();
     results.push({ id, ok: true });
    } catch (e) {
     results.push({ id, ok: false, error: e.message });
@@ -507,10 +512,16 @@ export function deleteEntity(entity, id, user, reason = '', expectedVersion = nu
         throw err;
       }
 
-      const isExcelMonth1 = String(id).startsWith('T1-2026-') || !dbTrip;
+      const isExcelMonth1 = dbTrip?.source_type === 'EXCEL' || String(id).startsWith('T1-2026-') || !dbTrip;
 
       // Cuốc chưa phát sinh giao dịch/chi phí thực tế:
       if (isExcelMonth1) {
+        const overlay = db.prepare("SELECT value FROM director_records WHERE entity='trips' AND record_id=?").get(id);
+        fullSnapshot = { ...old,
+          _raw_trip: db.prepare('SELECT * FROM trips WHERE id=?').get(id) || null,
+          _raw_containers: db.prepare('SELECT * FROM containers WHERE trip_id=?').all(id),
+          _raw_expenses: db.prepare('SELECT * FROM expenses WHERE trip_id=?').all(id),
+          _raw_overlay: overlay?.value ?? null };
         actionResult = 'CANCELLED';
         impactMessage = `Đã hủy cuốc xe [${id}] (chưa phát sinh giao dịch thực tế) có lưu dấu vết.`;
         db.prepare(`
@@ -518,7 +529,7 @@ export function deleteEntity(entity, id, user, reason = '', expectedVersion = nu
           VALUES(?, ?, ?)
           ON CONFLICT(entity, record_id) DO UPDATE SET value = excluded.value
         `).run(entity, id, JSON.stringify({
-          ...old,
+          ...(overlay ? JSON.parse(overlay.value) : {}),
           is_cancelled: 1,
           cancel_reason: cleanReason,
           cancelled_at: now,
@@ -642,7 +653,48 @@ export function deleteEntity(entity, id, user, reason = '', expectedVersion = nu
 }
 
 export function history() {
-  return db.prepare('SELECT * FROM director_history ORDER BY created_at DESC LIMIT 100').all();
+  return db.prepare('SELECT * FROM director_history ORDER BY created_at DESC, rowid DESC LIMIT 100').all().map(row => {
+    let after;
+    try { after = JSON.parse(row.after_value || 'null'); } catch { /* Keep legacy rows viewable even with damaged JSON. */ }
+    return { ...row, history_format: after?.format === COMPACT_HISTORY_FORMAT ? COMPACT_HISTORY_FORMAT : 'legacy' };
+  });
+}
+
+function undoCompactHistory(h, payload, user) {
+  if (payload.kind !== 'update') {
+    const error = Error('Bản ghi mới thêm cần xử lý xóa riêng, không tự ý hoàn tác.'); error.status = 400; throw error;
+  }
+  const config = entities[h.entity];
+  const allowed = new Set(config?.fields.map(field => field.key) || []);
+  const entries = Object.entries(payload.changes || {});
+  if (!config || entries.some(([key, pair]) => !allowed.has(key) || !Array.isArray(pair) || pair.length !== 2)) {
+    const error = Error('Dòng lịch sử không hợp lệ.'); error.status = 400; throw error;
+  }
+  try {
+    db.transaction(() => {
+      const current = rowsFor(h.entity).find(row => row.id === h.record_id);
+      if (!current) { const error = Error('Bản ghi hiện không còn tồn tại.'); error.status = 409; throw error; }
+      const restored = Object.fromEntries(entries.map(([key, pair]) => [key, pair[0]]));
+      assertEntityNotLocked(h.entity, current, { ...current, ...restored });
+      if (h.entity === 'trips') {
+        const lockedTrip = db.prepare('SELECT is_locked FROM trips WHERE id=?').get(h.record_id);
+        const dates = [current.trip_date, restored.trip_date, payload.identity?.trip_date];
+        if (lockedTrip?.is_locked || dates.some(date => date && isPeriodLocked(String(date)))) {
+          const error = Error('Kỳ kế toán hoặc chuyến xe đã khóa; không thể hoàn tác.'); error.status = 423; throw error;
+        }
+      }
+      if (!payload.after_version || version(current) !== payload.after_version) {
+        const error = Error('Dữ liệu đã có chỉnh sửa tiếp theo sau mốc này. Không thể hoàn tác để tránh mất dữ liệu mới.');
+        error.status = 409; throw error;
+      }
+      // Same validation, synchronization and audit path as a normal edit; only
+      // changed editable fields are restored. Never copy calculated DTO fields.
+      saveEntity(h.entity, h.record_id, restored, payload.after_version, user, `Hoàn tác: ${h.reason || 'Chỉnh sửa dữ liệu'}`);
+      db.prepare('UPDATE director_history SET is_undone=1,undone_at=?,undone_by=? WHERE id=?')
+        .run(new Date().toISOString(), user?.username || 'DIRECTOR', h.id);
+    })();
+  } finally { invalidateExcelMonthCache(); }
+  return { success: true, historyId: h.id, message: 'Đã hoàn tác thay đổi thành công.' };
 }
 
 export function undoChange(historyId, user) {
@@ -660,6 +712,7 @@ export function undoChange(historyId, user) {
 
   const before = JSON.parse(h.before_value || 'null');
   const after = JSON.parse(h.after_value || 'null');
+  if (after?.format === COMPACT_HISTORY_FORMAT) return undoCompactHistory(h, after, user);
   if (String(after?.bulk_fix || '').startsWith('CONTAINER_TYPE_')) {
     const err = new Error('Thao tác sửa loại cont hàng loạt không hoàn tác bằng nút này; lịch sử đã lưu giá trị cũ để đối chiếu.');
     err.status = 400;
@@ -689,21 +742,24 @@ export function undoChange(historyId, user) {
 
       if (h.entity === 'trips') {
         // Trường hợp chuyến xe: Phải giữ đúng ID ban đầu h.record_id!
-        if (after.action === 'CANCELLED' || before.source_type === 'EXCEL' || String(h.record_id).startsWith('T1-2026-')) {
+        if (after.action === 'CANCELLED' || (!before._raw_trip && (before.source_type === 'EXCEL' || String(h.record_id).startsWith('T1-2026-')))) {
           // Khôi phục cuốc bị hủy: Xóa cờ hủy trong director_records
           const currentRecord = db.prepare("SELECT value FROM director_records WHERE entity = 'trips' AND record_id = ?").get(h.record_id);
-          if (currentRecord) {
+          if (before._raw_overlay !== undefined) {
+            if (before._raw_overlay === null) db.prepare("DELETE FROM director_records WHERE entity='trips' AND record_id=?").run(h.record_id);
+            else db.prepare("INSERT INTO director_records(entity,record_id,value) VALUES('trips',?,?) ON CONFLICT(entity,record_id) DO UPDATE SET value=excluded.value").run(h.record_id, before._raw_overlay);
+          } else if (currentRecord) {
             const patch = JSON.parse(currentRecord.value);
             delete patch.is_cancelled;
             delete patch.cancel_reason;
             delete patch.cancelled_at;
             delete patch.cancelled_by;
-            db.prepare("UPDATE director_records SET value = ? WHERE entity = 'trips' AND record_id = ?").run(JSON.stringify(patch), h.record_id);
+            db.prepare("UPDATE director_records SET value = ? WHERE entity = 'trips' AND record_id = ?").run(JSON.stringify(validate(entities.trips, patch)), h.record_id);
           }
           // Khôi phục trạng thái trong trips nếu có
-          const dbTrip = db.prepare('SELECT id FROM trips WHERE id = ?').get(h.record_id);
+          const dbTrip = db.prepare('SELECT id,status FROM trips WHERE id = ?').get(h.record_id);
           if (dbTrip) {
-            db.prepare("UPDATE trips SET status = ?, updated_at = ? WHERE id = ?").run(before.status || 'PLANNED', now, h.record_id);
+            db.prepare("UPDATE trips SET status = ?, updated_at = ? WHERE id = ?").run(before._raw_trip?.status || before.status || dbTrip.status || 'PLANNED', now, h.record_id);
           }
           message = `Đã hoàn tác hủy cuốc xe [${h.record_id}], khôi phục lại toàn bộ dữ liệu tài chính.`;
         } else {
