@@ -398,6 +398,14 @@ export function initDatabase() {
       created_at TEXT NOT NULL DEFAULT ''
     );
 
+    -- 25. BẢNG BANDWIDTH_USAGE (đồng hồ băng thông gửi đi theo tháng giờ VN, 29/11/2026)
+    CREATE TABLE IF NOT EXISTS bandwidth_usage (
+      month TEXT PRIMARY KEY,
+      http_bytes INTEGER NOT NULL DEFAULT 0,
+      supabase_bytes INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+
     -- CÁC CHỈ MỤC TỐI ƯU TRUY VẤN
     CREATE INDEX IF NOT EXISTS idx_trips_trip_date ON trips(trip_date);
     CREATE INDEX IF NOT EXISTS idx_trips_vehicle_id ON trips(vehicle_id);

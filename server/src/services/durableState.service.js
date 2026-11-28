@@ -7,6 +7,7 @@ import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
 import { durableWriteContext } from './durableWriteContext.js';
 import { getVietnamTodayIso, isValidCalendarDate } from '../utils/tripFinancials.js';
+import { recordSupabaseBytes, isSaverMode } from './bandwidthMeter.service.js';
 
 let revision = null;
 let ready = false;
@@ -123,10 +124,12 @@ async function remote(method, suffix = '', body, extraHeaders = {}) {
   if (keyStr.startsWith('ey')) {
     headers.Authorization = 'Bearer ' + keyStr;
   }
+  const bodyText = body ? JSON.stringify(body) : undefined;
+  if (bodyText) recordSupabaseBytes(Buffer.byteLength(bodyText) + 512); // + ước lượng header/TLS
   const response = await fetch(url, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: bodyText,
     signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS)
   });
   if (!response.ok) {
@@ -151,7 +154,9 @@ async function remote(method, suffix = '', body, extraHeaders = {}) {
 const DELTA_PREFIX = 'delta:';
 const deltaMaxCount = () => {
   const n = Number(process.env.DURABLE_DELTA_MAX_COUNT ?? 200);
-  return Number.isFinite(n) && n >= 0 ? n : 200;
+  const base = Number.isFinite(n) && n >= 0 ? n : 200;
+  // Chế độ tiết kiệm băng thông (>= 80% hạn mức tháng): gộp thưa gấp đôi
+  return base > 0 && isSaverMode() ? base * 2 : base;
 };
 const deltaMaxBytes = () => {
   const n = Number(process.env.DURABLE_DELTA_MAX_KB ?? 3072);

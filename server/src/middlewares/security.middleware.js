@@ -4,13 +4,39 @@ import { db } from '../db/database.js';
 
 const financialStaff = requireRole('DIRECTOR', 'ACCOUNTANT', 'AREA_MANAGER');
 
+// Băng thông (29/11/2026): GET dữ liệu nghiệp vụ đã đăng nhập cho phép trình duyệt giữ bản riêng
+// và hỏi lại bằng ETag (nhận 304 vài trăm byte khi dữ liệu không đổi) thay vì tải lại toàn bộ.
+// Đường dẫn nhạy cảm, mọi phương thức ghi và mọi phản hồi lỗi vẫn no-store.
+const NO_STORE_PREFIXES = ['/auth', '/backup', '/pl/events', '/ai', '/eport', '/audit-logs', '/health'];
+export function isCacheableApiRead(method, route) {
+  if (!['GET', 'HEAD'].includes(method)) return false;
+  if (/\/eir-photo(\/|$)|\/download(\/|$)/.test(route)) return false; // ảnh EIR, file tải về
+  return !NO_STORE_PREFIXES.some(p => route === p || route.startsWith(p + '/'));
+}
+export function applyApiCachePolicy(req, res, route) {
+  if (!isCacheableApiRead(req.method, route)) {
+    res.setHeader('Cache-Control', 'no-store');
+    return;
+  }
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.vary('Authorization');
+  const writeHead = res.writeHead;
+  res.writeHead = function (statusCode, ...rest) {
+    if (Number(statusCode) >= 400) {
+      this.setHeader('Cache-Control', 'no-store');
+      this.removeHeader('ETag');
+    }
+    return writeHead.call(this, statusCode, ...rest);
+  };
+}
+
 // Authenticate before entering the durable write queue, including legacy routes.
 export function protectApi(req, res, next) {
   res.setHeader('Cache-Control', 'no-store');
   const route = req.path.replace(/\/+$/, '') || '/';
   if ((['GET','HEAD'].includes(req.method) && ['/health','/health/live'].includes(route)) || (req.method === 'POST' && route === '/auth/login')) return next();
   authenticateToken(req, res, () => {
-    res.setHeader('Cache-Control', 'no-store');
+    applyApiCachePolicy(req, res, route);
     if (process.env.NODE_ENV === 'production' && (route === '/data/seed' || route.startsWith('/pl/test-'))) {
       return res.status(404).json({success:false,error:'Chức năng không khả dụng.'});
     }

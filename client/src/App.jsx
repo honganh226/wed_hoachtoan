@@ -56,6 +56,7 @@ import HelpCenterPage from './components/HelpCenterPage.jsx';
 import AiDispatchModal from './components/AiDispatchModal.jsx';
 import PwaOfflineBanner from './components/PwaOfflineBanner.jsx';
 import OffsiteBackupCard from './components/OffsiteBackupCard.jsx';
+import BandwidthBanner from './components/BandwidthBanner.jsx';
 import BusinessOverviewView from './components/BusinessOverviewView.jsx';
 import DirectorAnalyticsView, { INITIAL_ANALYTICS_STATE } from './components/DirectorAnalyticsView.jsx';
 import { INITIAL_EXECUTIVE_TASKS } from './data/mockBusinessData.js';
@@ -589,6 +590,8 @@ export default function App() {
       <main className="ha-main space-y-5">
         {/* PWA Mobile Offline & Sync Banner (Chỉ hiện khi ngoại tuyến hoặc có hàng đợi chờ) */}
         <PwaOfflineBanner onDataSynced={loadData} />
+        {/* Thông báo băng thông (chế độ tiết kiệm / sắp hết hạn mức tháng) */}
+        <BandwidthBanner />
 
         {/* Banner Alert Message */}
         {msg && (

@@ -6,6 +6,7 @@ import { Router } from 'express';
 import { successResponse } from '../utils/response.js';
 import db from '../db/database.js';
 import { durabilityStatus } from '../services/durableState.service.js';
+import { bandwidthStatus } from '../services/bandwidthMeter.service.js';
 
 const router = Router();
 
@@ -13,6 +14,15 @@ const router = Router();
  * GET /api/v1/health
  * Endpoint kiểm tra hệ thống - dùng cho frontend ping kết nối
  */
+// Đồng hồ băng thông tháng này: giám đốc xem đầy đủ, vai trò khác chỉ thấy chế độ (để hiện thông báo).
+router.get('/bandwidth', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!req.user) return res.status(401).json({ success: false, error: 'Chưa đăng nhập.' });
+  const status = bandwidthStatus();
+  if (req.user.role !== 'DIRECTOR') return successResponse(res, { mode: status.mode, month: status.month }, 'Chế độ băng thông');
+  return successResponse(res, status, 'Băng thông tháng này');
+});
+
 router.get('/live', (_req, res) => successResponse(res, {server:'online'}, 'Máy chủ đang chạy.'));
 
 router.get('/', (req, res) => {

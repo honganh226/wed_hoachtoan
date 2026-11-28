@@ -953,16 +953,64 @@ export async function triggerOffsiteBackupApi(channel = 'TELEGRAM') {
 
 // ================= BUSINESS APIS (EXCEL THÁNG 1 - CÓ XÁC THỰC JWT) =================
 
+// Băng thông (29/11/2026): nhiều màn cùng lúc gọi /business/trips, /business/debts...
+// Gộp các lần gọi giống nhau trong SHARED_GET_TTL_MS thành một lần tải. Mỗi nơi gọi nhận
+// bản JSON riêng (parse lại từ chuỗi) để không sửa nhầm dữ liệu của nhau. Xóa bộ nhớ tạm
+// ngay khi có thao tác ghi (POST/PUT/PATCH/DELETE tới /api) hoặc sự kiện business-data-changed.
+const SHARED_GET_TTL_MS = 10000;
+const sharedGetCache = new Map();
+export function clearSharedGetCache() { sharedGetCache.clear(); }
+if (typeof window !== 'undefined' && !window.__hoachtoanSharedGetPatched) {
+  window.__hoachtoanSharedGetPatched = true;
+  window.addEventListener('business-data-changed', clearSharedGetCache);
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = (input, init = {}) => {
+    const method = String(init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const url = typeof input === 'string' ? input : input?.url || '';
+    if (method !== 'GET' && method !== 'HEAD' && url.includes('/api/')) clearSharedGetCache();
+    return originalFetch(input, init).then((res) => {
+      // Máy chủ gắn chế độ băng thông vào header phản hồi /api (không tốn thêm request)
+      const mode = res.headers?.get?.('X-Bandwidth-Mode');
+      if (mode && mode !== window.__bandwidthMode) {
+        window.__bandwidthMode = mode;
+        window.dispatchEvent(new CustomEvent('bandwidth-mode', { detail: { mode } }));
+      }
+      return res;
+    });
+  };
+}
+export function isBandwidthSaverMode() {
+  return typeof window !== 'undefined' && ['saver', 'critical'].includes(window.__bandwidthMode);
+}
+export async function fetchBandwidthStatusApi() {
+  const res = await fetch(`${API_BASE}/health/bandwidth`, { headers: authHeaders() });
+  return safeJson(res);
+}
+async function sharedGetJson(url) {
+  const key = `${getAuthToken() || ''}|${url}`;
+  const hit = sharedGetCache.get(key);
+  if (hit && Date.now() - hit.at < SHARED_GET_TTL_MS) return JSON.parse(await hit.text);
+  const text = fetch(url, { headers: authHeaders() }).then(async (res) => {
+    const body = await res.text();
+    if (!res.ok) sharedGetCache.delete(key); // không giữ phản hồi lỗi
+    return body;
+  });
+  sharedGetCache.set(key, { at: Date.now(), text });
+  try {
+    return JSON.parse(await text);
+  } catch (err) {
+    sharedGetCache.delete(key);
+    throw err;
+  }
+}
+
 /**
  * Lấy Báo cáo Tổng quan Giám Đốc (Doanh thu, Chi phí đã biết, Chênh lệch, Dầu, Vấn đề chú ý)
  */
 export async function fetchBusinessOverviewApi(params = {}) {
   const query = new URLSearchParams(params).toString();
   const url = query ? `${API_BASE}/business/overview?${query}` : `${API_BASE}/business/overview`;
-  const res = await fetch(url, {
-    headers: authHeaders()
-  });
-  return res.json();
+  return sharedGetJson(url);
 }
 
 /**
@@ -971,10 +1019,7 @@ export async function fetchBusinessOverviewApi(params = {}) {
 export async function fetchBusinessTripsApi(params = {}) {
   const query = new URLSearchParams(params).toString();
   const url = query ? `${API_BASE}/business/trips?${query}` : `${API_BASE}/business/trips`;
-  const res = await fetch(url, {
-    headers: authHeaders()
-  });
-  return res.json();
+  return sharedGetJson(url);
 }
 
 /**
@@ -1014,10 +1059,7 @@ export async function saveBusinessGroupAllocationApi(groupKey, mode, allocations
  */
 export async function fetchBusinessDebtsApi(params = {}) {
   const query=new URLSearchParams(params).toString();
-  const res = await fetch(`${API_BASE}/business/debts${query ? '?'+query : ''}`, {
-    headers: authHeaders()
-  });
-  return res.json();
+  return sharedGetJson(`${API_BASE}/business/debts${query ? '?'+query : ''}`);
 }
 
 async function safeJson(res) {

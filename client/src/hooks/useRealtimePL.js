@@ -12,7 +12,7 @@
  * ============================================================
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { fetchPLSummary, createPLEventSource, triggerPLBroadcastApi, getAuthToken, expireAuthSession } from '../services/api.js';
+import { fetchPLSummary, createPLEventSource, triggerPLBroadcastApi, getAuthToken, expireAuthSession, isBandwidthSaverMode } from '../services/api.js';
 
 /**
  * @param {object} dateFilter - Bộ lọc thời gian { startDate, endDate, month, year }
@@ -148,6 +148,8 @@ export function useRealtimePL(dateFilter = {}, currentUser = null) {
       console.log('[Realtime] Chuyển sang chế độ cập nhật định kỳ (Polling 60s) để tối ưu đường truyền từ xa.');
       pollInterval = setInterval(() => {
         if (sessionKeyRef.current && !isExpiredRef.current && typeof document !== 'undefined' && !document.hidden) {
+          // Chế độ tiết kiệm băng thông: không tự tải lại định kỳ; người dùng bấm "Tải lại" khi cần
+          if (isBandwidthSaverMode()) return;
           refresh(dateFilterRef.current);
           window.dispatchEvent(new CustomEvent('business-data-changed', { detail: { source: 'polling_fallback' } }));
         }
@@ -197,8 +199,13 @@ export function useRealtimePL(dateFilter = {}, currentUser = null) {
               });
             }
 
-            // Tự động phát sự kiện cập nhật để các view nghiệp vụ (Chuyến xe, Công nợ, Tổng quan) tự đồng bộ
-            window.dispatchEvent(new CustomEvent('business-data-changed', { detail: payload }));
+            // Tự động phát sự kiện cập nhật để các view nghiệp vụ (Chuyến xe, Công nợ, Tổng quan) tự đồng bộ.
+            // Chế độ tiết kiệm băng thông: chỉ báo "có dữ liệu mới", người dùng bấm mới tải.
+            if (isBandwidthSaverMode()) {
+              window.dispatchEvent(new CustomEvent('business-data-stale', { detail: payload }));
+            } else {
+              window.dispatchEvent(new CustomEvent('business-data-changed', { detail: payload }));
+            }
           },
           // onError
           (err) => {

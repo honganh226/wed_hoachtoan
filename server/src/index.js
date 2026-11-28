@@ -16,6 +16,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import compression from 'compression';
+import { bandwidthMiddleware, startBandwidthPersistence, loadBandwidthFromDb } from './services/bandwidthMeter.service.js';
 import { protectApi, corsOptions } from './middlewares/security.middleware.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -68,6 +69,9 @@ app.use(cors(corsOptions));
 
 // Nén gzip phản hồi gửi về trình duyệt (28/11/2026: giảm băng thông Render). Bỏ qua SSE
 // (/pl/events) vì nén sẽ giữ sự kiện lại trong bộ đệm.
+// Đồng hồ băng thông: đặt TRƯỚC compression để đếm byte thật gửi trên socket (đã nén)
+app.use(bandwidthMiddleware);
+
 app.use(compression({
   threshold: 1024,
   filter: (req, res) => {
@@ -177,7 +181,15 @@ app.use((req, res, next) => {
 
 if (hasClientDist) {
   console.log('[STATIC] Phục vụ Frontend PWA từ thư mục client/dist...');
-  app.use(express.static(CLIENT_DIST));
+  app.use(express.static(CLIENT_DIST, {
+    // Băng thông (29/11/2026): file trong /assets có mã băm trong tên -> nhớ lâu dài, không hỏi lại.
+    // index.html, sw.js, manifest: luôn hỏi lại để nhận bản deploy mới ngay.
+    setHeaders(res, filePath) {
+      const rel = path.relative(CLIENT_DIST, filePath).split(path.sep).join('/');
+      if (rel.startsWith('assets/')) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      else res.setHeader('Cache-Control', 'no-cache');
+    },
+  }));
 }
 
 // Route gốc - thông tin server hoặc SPA fallback
@@ -272,12 +284,14 @@ if (process.env.NODE_ENV !== 'test' || process.env.SERVE_TEST === 'true') {
   });
   let backupTask = null;
   let dailyTask = null;
+  const bandwidthTask = startBandwidthPersistence();
   const recovery = startDurableRecovery({ onReady(success) {
+    if (success) loadBandwidthFromDb(); // lấy mốc số đếm từ dữ liệu vừa khôi phục
     if (process.env.ONLINE_EDITING === 'true') process.env.RENDER_READ_ONLY = success ? 'false' : 'true';
     if ((success || !durabilityStatus().configured) && process.env.RENDER_READ_ONLY !== 'true' && !backupTask) backupTask = initOffsiteBackupScheduler();
     if (success && !dailyTask) dailyTask = initDailySnapshotScheduler();
   }});
-  server.once('close', () => { recovery.stop(); backupTask?.stop?.(); dailyTask?.stop?.(); diagnostics?.stop(); });
+  server.once('close', () => { recovery.stop(); backupTask?.stop?.(); dailyTask?.stop?.(); bandwidthTask.stop(); diagnostics?.stop(); });
 }
 
 export default app;
