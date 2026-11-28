@@ -195,9 +195,11 @@ export async function fetchDrivers() {
   return res.json();
 }
 
-export async function fetchTrips(limit = 10) {
-  const res = await fetch(`${API_BASE}/data/trips?limit=${limit}`, {
-    headers: authHeaders()
+export async function fetchTrips(limit = 10, search = '', { signal } = {}) {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (search.trim()) query.set('search', search.trim());
+  const res = await fetch(`${API_BASE}/data/trips?${query}`, {
+    headers: authHeaders(), signal
   });
   return res.json();
 }

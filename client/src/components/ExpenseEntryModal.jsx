@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   X, 
   Receipt, 
@@ -26,7 +26,8 @@ import {
   updateExpenseApi, 
   deleteExpenseApi, 
   evaluateExpenseAnomalyApi,
-  fetchExpenses
+  fetchExpenses,
+  fetchTrips
 } from '../services/api.js';
 
 export default function ExpenseEntryModal({
@@ -39,6 +40,36 @@ export default function ExpenseEntryModal({
 }) {
   const [selectedTripId, setSelectedTripId] = useState(targetTrip?.id || (allTrips[0]?.id || ''));
   const [tripData, setTripData] = useState(null);
+  const tripLoadSequence = useRef(0);
+  const [tripSearch, setTripSearch] = useState('');
+  const [tripOptions, setTripOptions] = useState([]);
+  const [searchingTrips, setSearchingTrips] = useState(false);
+  const [tripSearchError, setTripSearchError] = useState('');
+  const selectableTrips = useMemo(() => {
+    const options = new Map(tripOptions.map(trip => [trip.id, trip]));
+    const selected = [targetTrip, tripData, ...allTrips].find(trip => trip?.id === selectedTripId);
+    if (selected && !options.has(selected.id)) options.set(selected.id, selected);
+    return [...options.values()];
+  }, [tripOptions, targetTrip, tripData, allTrips, selectedTripId]);
+
+  // Search the complete authorized dataset on the server, not the first 50 rows.
+  // Debounce and cancel superseded requests so quick typing cannot select stale results.
+  useEffect(() => {
+    if (!isOpen) return;
+    const controller = new AbortController();
+    setSearchingTrips(true); setTripSearchError('');
+    const timer = setTimeout(async () => {
+      try {
+        const result = await fetchTrips(100, tripSearch, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!result.success) throw Error(result.error || 'Không tải được danh sách cuốc.');
+        setTripOptions(result.data || []);
+      } catch (error) {
+        if (!controller.signal.aborted) setTripSearchError(error.message);
+      } finally { if (!controller.signal.aborted) setSearchingTrips(false); }
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [isOpen, tripSearch]);
   const [expenseList, setExpenseList] = useState([]);
   const [warnings, setWarnings] = useState({ redFlags: [], yellowFlags: [], summary: {} });
   const [expenseTypes, setExpenseTypes] = useState([]);
@@ -85,10 +116,12 @@ export default function ExpenseEntryModal({
   // Load dữ liệu chi phí của chuyến đang chọn
   const loadTripExpenses = async (tripId) => {
     if (!tripId) return;
+    const sequence = ++tripLoadSequence.current;
     try {
       setLoading(true);
       setErr(null);
       const res = await fetchTripExpenses(tripId);
+      if (sequence !== tripLoadSequence.current) return;
       if (res.success) {
         setTripData(res.data.trip);
         setExpenseList(res.data.expenses || []);
@@ -101,9 +134,9 @@ export default function ExpenseEntryModal({
         setErr(res.error || 'Không tải được chi phí chuyến xe');
       }
     } catch (e) {
-      setErr(e.message);
+      if (sequence === tripLoadSequence.current) setErr(e.message);
     } finally {
-      setLoading(false);
+      if (sequence === tripLoadSequence.current) setLoading(false);
     }
   };
 
@@ -156,6 +189,9 @@ export default function ExpenseEntryModal({
   };
 
   const handleTripChange = (e) => {
+    tripLoadSequence.current++;
+    setTripData(null); setExpenseList([]);
+    setWarnings({ redFlags: [], yellowFlags: [], summary: {} });
     setSelectedTripId(e.target.value);
     setEditingId(null);
     setMsg(null);
@@ -189,6 +225,10 @@ export default function ExpenseEntryModal({
 
   const handleSubmitExpense = async (e) => {
     e.preventDefault();
+    if (saving || loading || !selectedTripId || tripData?.id !== selectedTripId) {
+      setErr('Vui lòng chọn cuốc và chờ tải xong chi phí.');
+      return;
+    }
     const rawAmt = parseInt(formData.amount || 0, 10);
     if (isNaN(rawAmt) || rawAmt <= 0) {
       setErr('Vui lòng nhập số tiền chi phí lớn hơn 0.');
@@ -322,16 +362,24 @@ export default function ExpenseEntryModal({
           </div>
 
           {viewTab === 'TRIP_EXPENSES' && (
-            <div className="flex items-center space-x-2">
-              <label className="text-xs font-medium text-slate-600 whitespace-nowrap">Chọn cuốc xe:</label>
+            <div className="flex flex-col gap-2 min-w-0 sm:max-w-md">
+              <label className="text-xs font-medium text-slate-600" htmlFor="expense-trip-search">Tìm cuốc: mã, khách, cont, biển số hoặc ngày</label>
+              <input id="expense-trip-search" type="search" value={tripSearch} onChange={event => setTripSearch(event.target.value)}
+                placeholder="VD: mã cuốc, khách hoặc 29/11/2026" className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5" />
+              {searchingTrips && <span className="text-xs text-slate-500">Đang tìm cuốc…</span>}
+              {tripSearchError && <p role="alert" className="text-xs text-rose-700">{tripSearchError}</p>}
+              {!searchingTrips && !tripSearchError && <span className="text-[10px] text-slate-500">Tối đa 100 kết quả. Nhập thêm từ khóa để tìm cuốc cũ; cuốc đang chọn vẫn được giữ.</span>}
+              <label className="text-xs font-medium text-slate-600" htmlFor="expense-trip-select">Chọn cuốc xe:</label>
               <select
+                id="expense-trip-select"
                 value={selectedTripId}
                 onChange={handleTripChange}
                 className="text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-semibold text-blue-700 focus:outline-hidden focus:ring-2 focus:ring-blue-500 max-w-[240px]"
               >
-                {allTrips.map((t) => (
+                <option value="">Chọn cuốc xe</option>
+                {selectableTrips.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.trip_code} - {t.vehicle_plate} ({t.route_name})
+                    {t.trip_code || t.id} - {t.customer_name} - {t.container_number || '—'} - {t.vehicle_plate} ({t.trip_date})
                   </option>
                 ))}
               </select>
@@ -597,7 +645,7 @@ export default function ExpenseEntryModal({
                   <div className="flex justify-end pt-1">
                     <button
                       type="submit"
-                      disabled={saving}
+                      disabled={saving || loading || !selectedTripId || tripData?.id !== selectedTripId}
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center space-x-1.5"
                     >
                       <PlusCircle className="w-3.5 h-3.5" />

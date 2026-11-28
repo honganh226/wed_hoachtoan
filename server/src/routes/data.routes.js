@@ -13,6 +13,7 @@ import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/rbac.middleware.js';
 import { USER_ROLES } from '../db/schema.js';
 import { listFleetVehicles } from '../services/fleet.service.js';
+import { matchesExpenseTripSearch } from '../utils/expenseTripSearch.js';
 
 const router = Router();
 
@@ -201,10 +202,14 @@ router.get('/trips', (req, res) => {
       params.push(areaId);
     }
 
-    query += ` GROUP BY t.id ORDER BY t.trip_date DESC, t.trip_code DESC LIMIT ?`;
-    params.push(limit);
-
-    const trips = db.prepare(query).all(...params);
+    const search = String(req.query.search || '').trim().slice(0, 200);
+    query += ` GROUP BY t.id ORDER BY t.trip_date DESC, t.trip_code DESC`;
+    if (!search) { query += ' LIMIT ?'; params.push(limit); }
+    // Filter before limiting so old trips remain discoverable. JS Unicode folding
+    // also matches Vietnamese names regardless of accents/case; SQL scope stays intact.
+    const rows = db.prepare(query).all(...params);
+    const trips = search ? rows.filter(trip => matchesExpenseTripSearch(trip, search))
+      .slice(0, Math.min(100, Math.max(1, limit || 100))) : rows;
 
     return successResponse(res, trips, `Lấy danh sách chuyến xe thành công [Scope: ${role || 'GUEST'}]`);
   } catch (err) {

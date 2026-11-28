@@ -8,6 +8,7 @@ import { calculateFareBreakdown, calculateFuelCost, calculateTripFinancials, nor
 import { getFuelPriceMap } from './fuelPrice.service.js';
 import { getAdvancesForTripMap, summarizeTripAdvances } from './eirAdvance.service.js';
 import { isPeriodLocked } from './periodLock.service.js';
+import { expenseSourceComponent, preserveTripExpenseBase, syncTripExpenseComponent } from './expenseComponents.service.js';
 
 // Khóa sổ cho các danh mục gắn với chuyến/ngày phát sinh (bổ sung 25/11/2026).
 // Chuyến xe đã được kiểm qua createTrip/updateTrip; các bảng dưới đây trước đây ghi thẳng nên lọt khóa sổ.
@@ -58,38 +59,7 @@ ensureDirectorSchema();
 const field=(key,label,type='text',required=false,options=null)=>({key,label,type,required,options});
 const money=(key,label)=>field(key,label,'money');
 const paymentOptions=['CHUA_TT','TUOI','X','DA_TT','DOI_TRU'];
-export function syncTripExpenseComponent(tripId, sourceComponent, timestamp = new Date().toISOString()) {
-  if (!tripId) return;
-  const dbTrip = db.prepare('SELECT id FROM trips WHERE id = ?').get(tripId);
-  if (!dbTrip) return;
-
-  const allowed = ['toll_fee', 'port_fee', 'parking_fee', 'handling_fee', 'meal_allowance', 'subcontractor_cost', 'other_costs', 'lift_on_fee', 'lift_off_fee'];
-  if (sourceComponent && allowed.includes(sourceComponent)) {
-    const total = db.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE trip_id = ? AND source_component = ?').get(tripId, sourceComponent).total;
-    db.prepare(`UPDATE trips SET ${sourceComponent} = ?, updated_at = ? WHERE id = ?`).run(total, timestamp, tripId);
-
-    const compMap = {
-      toll_fee: 'tien_duong',
-      subcontractor_cost: 'cuoc_ra',
-      lift_on_fee: 'lift_on_fee',
-      lift_off_fee: 'lift_off_fee',
-      port_fee: 'port_fee',
-      parking_fee: 'parking_fee',
-      handling_fee: 'handling_fee',
-      meal_allowance: 'meal_allowance',
-      other_costs: 'other_costs'
-    };
-    const overlayKey = compMap[sourceComponent] || sourceComponent;
-    const overlay = db.prepare("SELECT value FROM director_records WHERE entity = 'trips' AND record_id = ?").get(tripId);
-    if (overlay) {
-      const patch = JSON.parse(overlay.value);
-      patch[overlayKey] = total;
-      if (overlayKey === 'lift_on_fee') patch.phi_nang = total;
-      if (overlayKey === 'lift_off_fee') patch.phi_ha = total;
-      db.prepare("UPDATE director_records SET value = ? WHERE entity = 'trips' AND record_id = ?").run(JSON.stringify(patch), tripId);
-    }
-  }
-}
+export { syncTripExpenseComponent } from './expenseComponents.service.js';
 
 export const entities={
  trips:{label:'Chuyến xe & công nợ',business:true,fields:[field('trip_date','Ngày chạy','date',true),field('customer_name','Khách hàng', 'text',true),field('route_name','Tuyến'),field('vehicle_plate','Biển số'),field('driver_name','Tài xế'),field('container_number','Số container'),field('container_size','Loại container'),field('is_subcontractor','Xe thuê ngoài','boolean'),field('subcontractor_name','Nhà xe ngoài'),money('cuoc_goc','Cước vào gốc — chưa VAT'),money('cuoc_vao','Cước vào — chưa VAT (nguồn)'),field('lift_on_location','Nơi nâng'),money('lift_on_fee','Phí nâng'),field('lift_off_location','Nơi hạ'),money('lift_off_fee','Phí hạ'),money('cuoc_ra','Cước ra'),money('tien_duong','Phí cầu đường'),money('port_fee','Phí cảng gộp cũ (chưa tách)'),money('parking_fee','Phí bến bãi'),money('handling_fee','Bốc xếp'),money('meal_allowance','Tiền ăn / phụ cấp'),money('other_costs','Chi phí khác'),field('dau_liters','Dầu cấp (lít)','number'),field('customer_payment_status','Thanh toán khách','select',false,paymentOptions),field('subcontractor_payment_status','Thanh toán nhà xe','select',false,['CHUA_TT','DA_TT']),money('received_amount','Tiền khách đã trả'),money('offset_amount','Khoản đối trừ'),money('sub_paid_amount','Tiền đã trả nhà xe'),field('payment_terms','Điều khoản công nợ (VD: CN 30 NGÀY)'),field('notes_r','Ghi chú')]},
@@ -270,24 +240,19 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason=''){
    }
    if(values.subcontractor_payment_status && values.subcontractor_payment_status!==old?.subcontractor_payment_status)clean.sub_paid_amount=clean.subcontractor_payment_status==='DA_TT'?clean.cuoc_ra:0;
  }
- if (entity === 'expenses' && !clean.source_component && clean.expense_type) {
-   const typeToComp = {
-     TOLL: 'toll_fee',
-     TOLL_BOT: 'toll_fee',
-     PORT_LIFT: 'port_fee',
-     LIFT_ON: 'lift_on_fee',
-     LIFT_OFF: 'lift_off_fee',
-     PARKING: 'parking_fee',
-     HANDLING: 'handling_fee',
-     MEAL_ALLOWANCE: 'meal_allowance',
-     SUBCONTRACTOR: 'subcontractor_cost',
-     OTHER: 'other_costs'
-   };
-   if (typeToComp[clean.expense_type]) {
-     clean.source_component = typeToComp[clean.expense_type];
+ if (entity === 'expenses') {
+   if (!old && !clean.source_component) clean.source_component = expenseSourceComponent(clean.expense_type);
+   else if (old?.source_component && values.expense_type && values.expense_type !== old.expense_type && values.source_component === undefined) {
+     clean.source_component = expenseSourceComponent(clean.expense_type);
    }
  }
  db.transaction(()=>{
+  if (entity === 'expenses') {
+    if (old?.source_component) preserveTripExpenseBase(old.trip_id, old.source_component, user, now);
+    if (clean.source_component && (clean.trip_id !== old?.trip_id || clean.source_component !== old?.source_component)) {
+      preserveTripExpenseBase(clean.trip_id, clean.source_component, user, now);
+    }
+  }
   if(c.business){
    const fare = calculateFareBreakdown(clean.cuoc_goc ?? clean.cuoc_vao ?? 0);
    if(!old){const created=createTrip({tripData:{trip_date:clean.trip_date,customer_name:clean.customer_name,route_name:clean.route_name,vehicle_plate:clean.vehicle_plate,driver_name:clean.driver_name,container_number:clean.container_number,container_size:clean.container_size,base_revenue:fare.cuoc_goc,trip_revenue:fare.cuoc_goc,lift_on_location:clean.lift_on_location,lift_on_fee:clean.lift_on_fee,lift_off_location:clean.lift_off_location,lift_off_fee:clean.lift_off_fee,subcontractor_cost:clean.cuoc_ra,is_subcontractor:clean.is_subcontractor,subcontractor_name:clean.subcontractor_name,toll_fee:clean.tien_duong,port_fee:clean.port_fee,parking_fee:clean.parking_fee,handling_fee:clean.handling_fee,meal_allowance:clean.meal_allowance,other_costs:clean.other_costs,fuel_liters:clean.dau_liters,customer_payment_status:clean.customer_payment_status,subcontractor_payment_status:clean.subcontractor_payment_status,payment_terms:clean.payment_terms,source_type:'MANUAL',notes:clean.notes_r},user});id=created.id;}
@@ -306,7 +271,7 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason=''){
   }
   if(entity==='expenses'){
     const targetTripId = clean.trip_id || old?.trip_id;
-    const targetComponent = clean.source_component || old?.source_component;
+    const targetComponent = clean.source_component;
     if(old?.source_component && clean.trip_id && clean.trip_id !== old.trip_id){
       throw Error('Chi phí thành phần không được chuyển sang cuốc khác; sửa tại cuốc gốc.');
     }
@@ -641,6 +606,7 @@ export function deleteEntity(entity, id, user, reason = '', expectedVersion = nu
           actionResult = 'DELETED';
           impactMessage = 'Đã xóa phiếu tạm ứng thành công.';
         } else if (entity === 'expenses') {
+          preserveTripExpenseBase(old.trip_id, old.source_component, user, now);
           db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
           if (old.trip_id && old.source_component) {
             syncTripExpenseComponent(old.trip_id, old.source_component, now);
@@ -925,10 +891,10 @@ export function undoChange(historyId, user) {
 
     // Đồng bộ chi phí cuốc cha nếu hoàn tác chi phí
     if (h.entity === 'expenses') {
-      const targetTripId = before?.trip_id || after?.trip_id;
-      const targetComponent = before?.source_component || after?.source_component;
-      if (targetTripId && targetComponent) {
-        syncTripExpenseComponent(targetTripId, targetComponent, now);
+      for (const expense of [before, after]) {
+        if (expense?.trip_id && expense.source_component) {
+          syncTripExpenseComponent(expense.trip_id, expense.source_component, now);
+        }
       }
     }
 

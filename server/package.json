@@ -19,7 +19,7 @@
     "test:snapshot": "node src/tests/snapshotCodec.test.mjs && node src/tests/durableDelta.test.mjs && node --experimental-test-module-mocks src/tests/dailySnapshot.test.mjs",
     "durable:compact": "node src/scripts/compactDurableState.js",
     "durable:export-day": "node src/scripts/exportDailySnapshot.js",
-    "test:fixes": "node src/tests/fixes20261125.test.mjs && node src/tests/containerBlankFix.test.mjs && node src/tests/writeFlows20261128.test.mjs && node src/tests/bandwidth20261129.test.mjs"
+    "test:fixes": "node src/tests/fixes20261125.test.mjs && node src/tests/containerBlankFix.test.mjs && node src/tests/writeFlows20261128.test.mjs && node src/tests/bandwidth20261129.test.mjs && node src/tests/excelImportDateWarnings.test.mjs && node src/tests/debtFareRounding.test.mjs && node src/tests/expenseComponents20261129.test.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

@@ -13,4 +13,4 @@ assert.equal(receivableFareTotals({ customers: [customer, customer] }).total_vat
 assert.equal(customerFareTotals({ ...customer, total_vat_8: 0 }).total_vat_8, 0);
 assert.equal(receivableFareTotals({ customers: [customer], total_vat_8: 123 }).total_vat_8, 123);
 assert.equal(customerFareTotals({ trips: [{ cuoc_vao: 7 }] }).total_vat_8, 1);
-console.log('PASS debt rounding: 7 assertions; per-trip VAT/deduction, multi-customer sum and authoritative API zeroes.');
+console.log('PASS debt rounding: 8 assertions; per-trip VAT/deduction, multi-customer sum and authoritative API zeroes.');

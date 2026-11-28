@@ -20,6 +20,7 @@ import { EXPENSE_CATEGORIES, USER_ROLES } from '../db/schema.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
 import { invalidateExcelMonthCache } from './excelMonthService.js';
 import { getVietnamTodayIso } from '../utils/tripFinancials.js';
+import { expenseSourceComponent, assertExpenseTripOpen, preserveTripExpenseBase, syncTripExpenseComponent } from './expenseComponents.service.js';
 
 // Đơn giá dầu quy chuẩn ước tính để quy đổi lít sang tiền: 20.000 VNĐ / lít
 export const BENCHMARK_FUEL_PRICE_VND = 20000;
@@ -367,7 +368,10 @@ export function getAllExpenses({
 /**
  * Thêm một khoản chi phí mới
  */
-export function createExpense({ expenseData, user, ipAddress = null }) {
+export function createExpense(options) {
+  return db.transaction(() => createExpenseInTransaction(options))();
+}
+function createExpenseInTransaction({ expenseData, user, ipAddress = null }) {
   const {
     trip_id = null,
     vehicle_id = null,
@@ -384,7 +388,7 @@ export function createExpense({ expenseData, user, ipAddress = null }) {
   }
 
   const numAmount = parseInt(amount || 0, 10);
-  if (numAmount < 0) {
+  if (!Number.isSafeInteger(numAmount) || numAmount < 0) {
     throw new Error('Số tiền chi phí không được là số âm.');
   }
 
@@ -410,6 +414,8 @@ export function createExpense({ expenseData, user, ipAddress = null }) {
     throw err;
   }
 
+  assertExpenseTripOpen(trip_id);
+
   // Kiểm tra bất thường
   const anomalyResult = evaluateExpenseAnomaly({
     expenseType: expense_type,
@@ -425,11 +431,13 @@ export function createExpense({ expenseData, user, ipAddress = null }) {
     finalNote = finalNote ? `${finalNote} [${anomalyResult.reason}]` : anomalyResult.reason;
   }
 
+  const component = trip_id ? expenseSourceComponent(expense_type) : null;
+  preserveTripExpenseBase(trip_id, component, user, now);
   const insertStmt = db.prepare(`
     INSERT INTO expenses (
       id, trip_id, vehicle_id, expense_type, category, amount,
-      expense_date, note, receipt_url, is_anomaly, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      expense_date, note, receipt_url, is_anomaly, created_at, updated_at, source_component
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   insertStmt.run(
@@ -444,8 +452,10 @@ export function createExpense({ expenseData, user, ipAddress = null }) {
     receipt_url,
     anomalyResult.isAnomaly ? 1 : 0,
     now,
-    now
+    now,
+    component
   );
+  syncTripExpenseComponent(trip_id, component, now);
 
   const created = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id);
 
@@ -480,7 +490,10 @@ export function createExpense({ expenseData, user, ipAddress = null }) {
 /**
  * Cập nhật một khoản chi phí
  */
-export function updateExpense({ expenseId, updateData, user, ipAddress = null }) {
+export function updateExpense(options) {
+  return db.transaction(() => updateExpenseInTransaction(options))();
+}
+function updateExpenseInTransaction({ expenseId, updateData, user, ipAddress = null }) {
   const existing = db.prepare('SELECT * FROM expenses WHERE id = ?').get(expenseId);
   if (!existing) {
     throw new Error(`Không tìm thấy khoản chi phí với ID: ${expenseId}`);
@@ -504,6 +517,20 @@ export function updateExpense({ expenseId, updateData, user, ipAddress = null })
   const newType = updateData.expense_type || existing.expense_type;
   const newTripId = updateData.trip_id !== undefined ? updateData.trip_id : existing.trip_id;
 
+  if (!Number.isSafeInteger(newAmount) || newAmount < 0) throw Error('Số tiền chi phí phải là số nguyên không âm hợp lệ.');
+  if (existing.source_component && newTripId !== existing.trip_id) {
+    throw Error('Chi phí thành phần không được chuyển sang cuốc khác; sửa tại cuốc gốc.');
+  }
+  assertExpenseTripOpen(existing.trip_id);
+  assertExpenseTripOpen(newTripId);
+  // Legacy unclassified rows stay unclassified. No migration on edit.
+  const newComponent = !newTripId ? null : existing.source_component
+    ? (newType === existing.expense_type ? existing.source_component : expenseSourceComponent(newType)) : null;
+  preserveTripExpenseBase(existing.trip_id, existing.source_component, user);
+  if (newTripId !== existing.trip_id || newComponent !== existing.source_component) {
+    preserveTripExpenseBase(newTripId, newComponent, user);
+  }
+
   // Tính lại bất thường
   const anomalyResult = evaluateExpenseAnomaly({
     expenseType: newType,
@@ -524,7 +551,8 @@ export function updateExpense({ expenseId, updateData, user, ipAddress = null })
       note = ?,
       receipt_url = ?,
       is_anomaly = ?,
-      updated_at = ?
+      updated_at = ?,
+      source_component = ?
     WHERE id = ?
   `).run(
     newTripId,
@@ -537,8 +565,13 @@ export function updateExpense({ expenseId, updateData, user, ipAddress = null })
     updateData.receipt_url !== undefined ? updateData.receipt_url : existing.receipt_url,
     anomalyResult.isAnomaly ? 1 : 0,
     now,
+    newComponent,
     expenseId
   );
+  syncTripExpenseComponent(existing.trip_id, existing.source_component, now);
+  if (newTripId !== existing.trip_id || newComponent !== existing.source_component) {
+    syncTripExpenseComponent(newTripId, newComponent, now);
+  }
 
   const updated = db.prepare('SELECT * FROM expenses WHERE id = ?').get(expenseId);
 
@@ -573,7 +606,10 @@ export function updateExpense({ expenseId, updateData, user, ipAddress = null })
 /**
  * Xóa một khoản chi phí
  */
-export function deleteExpense({ expenseId, user, ipAddress = null }) {
+export function deleteExpense(options) {
+  return db.transaction(() => deleteExpenseInTransaction(options))();
+}
+function deleteExpenseInTransaction({ expenseId, user, ipAddress = null }) {
   const existing = db.prepare('SELECT * FROM expenses WHERE id = ?').get(expenseId);
   if (!existing) {
     throw new Error(`Không tìm thấy khoản chi phí với ID: ${expenseId}`);
@@ -585,7 +621,10 @@ export function deleteExpense({ expenseId, user, ipAddress = null }) {
     throw err;
   }
 
+  assertExpenseTripOpen(existing.trip_id);
+  preserveTripExpenseBase(existing.trip_id, existing.source_component, user);
   db.prepare('DELETE FROM expenses WHERE id = ?').run(expenseId);
+  syncTripExpenseComponent(existing.trip_id, existing.source_component);
 
   // Ghi Audit Log
   recordAuditLog({
@@ -633,6 +672,8 @@ export function batchSaveTripExpenses({ tripId, expensesList, user, ipAddress = 
     // Hoặc cập nhật từng mục
     for (const item of expensesList) {
       if (item.id) {
+        const owned = db.prepare('SELECT trip_id FROM expenses WHERE id=?').get(item.id);
+        if (!owned || owned.trip_id !== tripId) throw Error('Khoản chi phí không thuộc chuyến đang lưu.');
         // Cập nhật khoản đã có
         const res = updateExpense({
           expenseId: item.id,
