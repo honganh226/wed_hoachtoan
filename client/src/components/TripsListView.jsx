@@ -772,7 +772,7 @@ export default function TripsListView({
           })}
 
           <div className="flex flex-wrap items-center gap-2 ml-auto pt-1 sm:pt-0">
-            <div className="flex items-center gap-1 bg-slate-50 px-2 py-1 rounded-lg border border-slate-200 text-xs">
+            <div className="flex flex-wrap items-center gap-1 max-w-full bg-slate-50 px-2 py-1 rounded-lg border border-slate-200 text-xs">
               <button
                 type="button"
                 onClick={() => setDateFilter('single_day')}
@@ -797,7 +797,7 @@ export default function TripsListView({
               />
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-50 px-2 py-1 rounded-lg border border-slate-200 text-xs">
+            <div className="flex flex-wrap items-center gap-1 max-w-full bg-slate-50 px-2 py-1 rounded-lg border border-slate-200 text-xs">
               <button
                 type="button"
                 onClick={() => setDateFilter('range')}

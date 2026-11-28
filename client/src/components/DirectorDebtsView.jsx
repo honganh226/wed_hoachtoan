@@ -805,7 +805,7 @@ export default function DirectorDebtsView({
       </div>
 
       {/* 2. CHỌN PHÂN HỆ CÔNG NỢ (3 SUB-TABS) */}
-      <div className="flex p-1 bg-slate-100/80 rounded-xl border border-slate-200 space-x-1">
+      <div className="flex flex-col sm:flex-row gap-1 p-1 bg-slate-100/80 rounded-xl border border-slate-200">
         <button
           onClick={() => {
             setActiveTab('receivables');
