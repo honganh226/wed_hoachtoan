@@ -307,10 +307,14 @@ export class ExcelImportService {
 
     const merges = sheet['!merges'] || [];
     const fileHash = createHash('sha256').update(buffer).digest('hex');
-    const baselineHash = createHash('sha256')
-      .update(fs.readFileSync(excelMonthService.excelPath || process.env.EXCEL_PATH || new URL('../../../tháng 1.xlsx', import.meta.url)))
-      .digest('hex');
-    const isThang1Structure = fileHash === baselineHash;
+    // Thiếu file mẫu tháng 1 thì coi như không phải mẫu tháng 1, không làm hỏng việc xem trước (29/11/2026)
+    let baselineHash = null;
+    try {
+      baselineHash = createHash('sha256')
+        .update(fs.readFileSync(excelMonthService.excelPath || process.env.EXCEL_PATH || new URL('../../../tháng 1.xlsx', import.meta.url)))
+        .digest('hex');
+    } catch (_) { baselineHash = null; }
+    const isThang1Structure = baselineHash !== null && fileHash === baselineHash;
     const fuelMap = getFuelPriceMap();
 
     const sourceCellsByRow = new Map();
