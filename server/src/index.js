@@ -15,6 +15,7 @@ import fs from 'fs';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import compression from 'compression';
 import { protectApi, corsOptions } from './middlewares/security.middleware.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -63,6 +64,17 @@ app.use(helmet({
 
 // CORS - cho phép frontend origin và domain Railway
 app.use(cors(corsOptions));
+
+// Nén gzip phản hồi gửi về trình duyệt (28/11/2026: giảm băng thông Render). Bỏ qua SSE
+// (/pl/events) vì nén sẽ giữ sự kiện lại trong bộ đệm.
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => {
+    if (String(req.headers.accept || '').includes('text/event-stream')) return false;
+    if (String(res.getHeader('Content-Type') || '').includes('text/event-stream')) return false;
+    return compression.filter(req, res);
+  },
+}));
 
 // Parse JSON và URL-encoded body
 app.use(express.json({ limit: '10mb' }));

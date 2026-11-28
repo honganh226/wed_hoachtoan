@@ -128,9 +128,235 @@ async function remote(method, suffix = '', body) {
     signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS)
   });
   if (!response.ok) {
-    throw Error(`Không thể lưu database bền vững (HTTP ${response.status})`);
+    const error = Error(`Không thể lưu database bền vững (HTTP ${response.status})`);
+    error.status = response.status;
+    throw error;
   }
-  return response.json();
+  const text = await response.text();
+  return text ? JSON.parse(text) : [];
+}
+
+// =============================================================================
+// GHI TĂNG DẦN (28/11/2026) — giảm băng thông Render.
+// Dòng `main` giữ bản đầy đủ (gốc) ở revision B. Mỗi lần ghi chỉ gửi phần thay đổi
+// thành một dòng `delta:<revision>` (khóa chính id bảo đảm mỗi revision chỉ một phiên
+// ghi được, nên vẫn phát hiện 2 nơi cùng ghi). Khôi phục = bản gốc + các delta > B
+// theo thứ tự, phải liên tục. Đủ số lượng/dung lượng thì gộp lại (compaction): ghi
+// bản đầy đủ vào `main` rồi xóa các delta cũ.
+// KHÔNG rollback code về trước commit này khi còn dòng delta: code cũ chỉ đọc `main`.
+// Muốn quay lại an toàn: đặt DURABLE_DELTA_MAX_COUNT=0 (gộp sau mỗi lần ghi) trước.
+// =============================================================================
+const DELTA_PREFIX = 'delta:';
+const deltaMaxCount = () => {
+  const n = Number(process.env.DURABLE_DELTA_MAX_COUNT ?? 200);
+  return Number.isFinite(n) && n >= 0 ? n : 200;
+};
+const deltaMaxBytes = () => {
+  const n = Number(process.env.DURABLE_DELTA_MAX_KB ?? 3072);
+  return (Number.isFinite(n) && n > 0 ? n : 3072) * 1024;
+};
+
+let baseRevision = null;
+let deltaCount = 0;
+let deltaBytes = 0;
+let rowIndex = null;
+let compactionPending = false;
+let lastCompactionError = null;
+
+const shortHash = (text) => createHash('sha1').update(text).digest('base64');
+
+function primaryKey(name) {
+  return db.prepare(`PRAGMA table_info(${name})`).all()
+    .filter(c => c.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map(c => c.name);
+}
+
+const rowKey = (pk, row) => JSON.stringify(pk.map(k => row[k] ?? null));
+
+// Chỉ mục băm từng dòng của trạng thái đã lưu lên Supabase.
+export function buildRowIndex(state) {
+  const tables = new Map();
+  for (const [name, rows] of Object.entries(state.tables || {})) {
+    const pk = primaryKey(name);
+    const entry = { pk: pk.join(','), rows: new Map(), all: null };
+    if (pk.length) {
+      for (const row of rows) entry.rows.set(rowKey(pk, row), shortHash(JSON.stringify(row)));
+    } else {
+      entry.all = shortHash(JSON.stringify(rows));
+    }
+    tables.set(name, entry);
+  }
+  return { tables, allocations: shortHash(JSON.stringify(state.allocations || {})) };
+}
+
+// So trạng thái mới với chỉ mục cũ, trả về phần thay đổi.
+export function diffState(previous, state) {
+  const index = buildRowIndex(state);
+  const delta = { format: 'delta1', tables: {} };
+  let changes = 0;
+  for (const [name, rows] of Object.entries(state.tables || {})) {
+    const cur = index.tables.get(name);
+    const old = previous.tables.get(name);
+    if (!cur.pk || !old || old.pk !== cur.pk) {
+      const oldAll = old && !old.pk ? old.all : null;
+      if (!old || oldAll !== cur.all || old.pk !== cur.pk) {
+        delta.tables[name] = { replace: rows };
+        changes += 1;
+      }
+      continue;
+    }
+    const pk = cur.pk.split(',');
+    const upsert = [];
+    for (const row of rows) {
+      const k = rowKey(pk, row);
+      if (old.rows.get(k) !== cur.rows.get(k)) upsert.push(row);
+    }
+    const remove = [];
+    for (const k of old.rows.keys()) if (!cur.rows.has(k)) remove.push(JSON.parse(k));
+    if (upsert.length || remove.length) {
+      delta.tables[name] = { pk, ...(upsert.length ? { upsert } : {}), ...(remove.length ? { delete: remove } : {}) };
+      changes += upsert.length + remove.length;
+    }
+  }
+  for (const name of previous.tables.keys()) {
+    if (!index.tables.has(name)) { delta.tables[name] = { replace: [] }; changes += 1; }
+  }
+  if (index.allocations !== previous.allocations) {
+    delta.allocations = state.allocations || {};
+    changes += 1;
+  }
+  return { delta, index, changes };
+}
+
+// Áp một delta lên DB hiện tại. Sửa dòng có sẵn bằng UPDATE để giữ thứ tự dòng.
+export function applyDelta(delta) {
+  if (delta?.format !== 'delta1' || !delta.tables) throw Error('Định dạng delta không hỗ trợ');
+  const existing = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map(r => r.name));
+  db.exec('PRAGMA foreign_keys=OFF');
+  try {
+    db.transaction(() => {
+      for (const [name, change] of Object.entries(delta.tables)) {
+        if (!/^[a-zA-Z0-9_]+$/.test(name)) throw Error('Tên bảng không hợp lệ');
+        if (!existing.has(name) || name === 'import_previews') continue;
+        const columns = new Set(db.prepare(`PRAGMA table_info(${name})`).all().map(c => c.name));
+        const insert = (row) => {
+          const keys = Object.keys(row).filter(k => columns.has(k));
+          if (keys.length) db.prepare(`INSERT INTO ${name}(${keys.join(',')}) VALUES(${keys.map(() => '?').join(',')})`).run(...keys.map(k => row[k]));
+        };
+        if (change.replace) {
+          db.prepare(`DELETE FROM ${name}`).run();
+          for (const row of change.replace) insert(row);
+          continue;
+        }
+        const pk = change.pk || [];
+        if (!pk.length || pk.some(k => !columns.has(k))) throw Error(`Delta bảng ${name} thiếu khóa chính`);
+        const where = pk.map(k => `${k} IS ?`).join(' AND ');
+        for (const key of change.delete || []) db.prepare(`DELETE FROM ${name} WHERE ${where}`).run(...key);
+        for (const row of change.upsert || []) {
+          const keys = Object.keys(row).filter(k => columns.has(k) && !pk.includes(k));
+          const updated = keys.length
+            ? db.prepare(`UPDATE ${name} SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE ${where}`).run(...keys.map(k => row[k]), ...pk.map(k => row[k] ?? null)).changes
+            : db.prepare(`SELECT COUNT(*) n FROM ${name} WHERE ${where}`).get(...pk.map(k => row[k] ?? null)).n;
+          if (!updated) insert(row);
+        }
+      }
+    })();
+  } finally {
+    db.exec('PRAGMA foreign_keys=ON');
+  }
+  if (delta.allocations) excelMonthService.groupAllocations = new Map(Object.entries(delta.allocations));
+  excelMonthService.cachedData = null;
+  invalidateExcelMonthCache();
+}
+
+function conflict(message) {
+  ready = false;
+  const error = Error('Xung đột phiên bản: ' + message);
+  error.conflict = true;
+  return error;
+}
+
+async function postDelta(next, payload, payloadHash) {
+  const writeId = randomUUID();
+  const id = DELTA_PREFIX + next;
+  const body = { id, revision: next, payload, write_id: writeId, payload_hash: payloadHash, updated_at: new Date().toISOString() };
+  const ours = async () => {
+    const rows = await remote('GET', `?id=eq.${encodeURIComponent(id)}&select=write_id`);
+    if (!rows?.length) return null;
+    if (rows[0].write_id === writeId) return true;
+    throw conflict(`revision ${next} đã được một phiên khác ghi.`);
+  };
+  let saved = false;
+  for (let attempt = 1; attempt <= 3 && !saved; attempt++) {
+    try {
+      await remote('POST', '?select=id', body);
+      saved = true;
+    } catch (err) {
+      if (err.conflict) throw err;
+      let check = null;
+      try { check = await ours(); } catch (checkErr) { if (checkErr.conflict) throw checkErr; }
+      if (check) { saved = true; break; }
+      if (err.status === 409) throw conflict(`revision ${next} đã tồn tại trên Supabase.`);
+      if (attempt === 3) throw Error('Lưu lên Supabase không thành công (timeout hoặc mất kết nối).');
+      console.warn(`[DURABLE STATE] Lần ghi delta ${attempt}/3 gặp lỗi mạng (${sanitizeError(err.message)}). Thử lại sau ${attempt * 2}s...`);
+      await new Promise(r => setTimeout(r, attempt * 2000));
+    }
+  }
+  // Một phiên khác đã gộp tới revision này hoặc xa hơn -> dữ liệu ở đây đã cũ.
+  const main = await remote('GET', '?id=eq.main&select=revision');
+  if (main?.length && Number(main[0].revision) >= next) {
+    throw conflict(`bản gốc trên Supabase đã ở revision ${main[0].revision}.`);
+  }
+}
+
+async function compactState() {
+  if (!compactionPending || !ready || baseRevision === null) return;
+  const startedAt = Date.now();
+  const state = captureState();
+  let json = JSON.stringify(state);
+  const payloadHash = createHash('sha256').update(json).digest('hex');
+  const payload = encryptJson(json);
+  json = null;
+  const writeId = randomUUID();
+  const target = revision;
+  try {
+    let rows;
+    try {
+      rows = await remote('PATCH', `?id=eq.main&revision=eq.${baseRevision}&select=revision`, {
+        revision: target, payload, write_id: writeId, payload_hash: payloadHash, updated_at: new Date().toISOString()
+      });
+    } catch (err) {
+      rows = null;
+      console.warn('[DURABLE STATE] Gộp snapshot gặp lỗi mạng, kiểm tra lại:', sanitizeError(err.message));
+    }
+    if (!rows?.length) {
+      const check = await remote('GET', '?id=eq.main&select=revision,write_id');
+      const cloud = check?.[0];
+      if (!cloud || cloud.write_id !== writeId || Number(cloud.revision) !== target) {
+        if (cloud && Number(cloud.revision) !== baseRevision) {
+          console.error('[DURABLE STATE] ' + conflict(`bản gốc đã đổi sang revision ${cloud.revision}.`).message);
+        }
+        lastCompactionError = 'Gộp snapshot chưa thành công';
+        return;
+      }
+    }
+    baseRevision = target;
+    deltaCount = 0;
+    deltaBytes = 0;
+    rowIndex = buildRowIndex(state);
+    compactionPending = false;
+    lastCompactionError = null;
+    console.log(`[DURABLE STATE] Đã gộp snapshot đầy đủ ở r${target}: gửi ${Math.round(payload.length / 1024)} KB (${Date.now() - startedAt} ms)`);
+    try {
+      await remote('DELETE', `?id=like.${encodeURIComponent(DELTA_PREFIX)}*&revision=lte.${target}&select=id`);
+    } catch (err) {
+      console.warn('[DURABLE STATE] Chưa xóa được delta cũ (sẽ xóa ở lần gộp sau):', sanitizeError(err.message));
+    }
+  } catch (err) {
+    lastCompactionError = sanitizeError(err.message);
+    console.error('[DURABLE STATE] Lỗi gộp snapshot:', lastCompactionError);
+  }
 }
 
 export function initializeDurableState() {
@@ -149,9 +375,26 @@ async function initializeState() {
     if (rows && rows.length > 0) {
       const decrypted = decrypt(rows[0].payload);
       restoreState(decrypted);
-      revision = Number(rows[0].revision);
+      baseRevision = Number(rows[0].revision);
+      revision = baseRevision;
+      const deltas = await remote('GET', `?id=like.${encodeURIComponent(DELTA_PREFIX)}*&revision=gt.${baseRevision}&order=revision.asc&select=id,revision,payload`);
+      deltaCount = 0;
+      deltaBytes = 0;
+      for (const row of (deltas || []).filter(r => String(r.id || '').startsWith(DELTA_PREFIX))) {
+        const rev = Number(row.revision);
+        if (rev !== revision + 1 || row.id !== DELTA_PREFIX + rev) {
+          throw Error(`Chuỗi delta trên Supabase bị đứt sau revision ${revision} (gặp ${row.id}).`);
+        }
+        applyDelta(decrypt(row.payload));
+        revision = rev;
+        deltaCount += 1;
+        deltaBytes += String(row.payload || '').length;
+      }
+      if (deltaCount) initDatabase();
+      rowIndex = buildRowIndex(captureState());
+      compactionPending = deltaCount > 0 && (deltaCount >= deltaMaxCount() || deltaBytes >= deltaMaxBytes());
       ready = true;
-      console.log(`[DURABLE STATE] Khôi phục thành công từ Supabase snapshot (revision: ${revision}).`);
+      console.log(`[DURABLE STATE] Khôi phục thành công từ Supabase snapshot (revision: ${revision}; gốc r${baseRevision} + ${deltaCount} delta).`);
       return true;
     } else {
       console.log('[DURABLE STATE] Chưa có snapshot trên Supabase. Đang nạp snapshot mốc ban đầu...');
@@ -168,6 +411,10 @@ async function initializeState() {
         updated_at: new Date().toISOString()
       });
       revision = 1;
+      baseRevision = 1;
+      deltaCount = 0;
+      deltaBytes = 0;
+      rowIndex = buildRowIndex(rawState);
       ready = true;
       console.log('[DURABLE STATE] Đã tạo snapshot mốc ban đầu trên Supabase (revision: 1).');
       return true;
@@ -180,96 +427,34 @@ async function initializeState() {
 }
 
 async function flushState() {
-  const next = revision + 1;
-  const writeId = randomUUID();
-  // Chỉ giữ một bản JSON của snapshot, rồi bỏ ngay sau khi băm và mã hóa
-  // (giảm bộ nhớ đỉnh trên gói Render 512 MB).
   const startedAt = Date.now();
-  let rawString = JSON.stringify(captureState());
-  const rawBytes = Buffer.byteLength(rawString);
-  const payloadHash = createHash('sha256').update(rawString).digest('hex');
-  const encryptedPayload = encryptJson(rawString);
-  rawString = null;
-  const now = new Date().toISOString();
-  console.log(`[DURABLE STATE] Snapshot r${next}: JSON ${Math.round(rawBytes / 1024)} KB -> gửi ${Math.round(encryptedPayload.length / 1024)} KB (chuẩn bị ${Date.now() - startedAt} ms)`);
-  let patchSuccess = false;
-
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const rows = await remote('PATCH', `?id=eq.main&revision=eq.${revision}&select=revision,write_id,payload_hash`, {
-        revision: next,
-        payload: encryptedPayload,
-        write_id: writeId,
-        payload_hash: payloadHash,
-        updated_at: now
-      });
-      if (rows && rows.length === 1) {
-        patchSuccess = true;
-        revision = next;
-        return;
-      }
-    } catch (err) {
-      // Xử lý timeout hoặc rớt mạng khi PATCH:
-      // Kiểm tra xem lượt ghi đã thực sự đến Supabase chưa trước khi kết luận lỗi
-      try {
-        const checkRows = await remote('GET', '?id=eq.main&select=revision,write_id,payload_hash');
-        if (checkRows && checkRows.length > 0) {
-          const cloudRev = Number(checkRows[0].revision);
-          const cloudWriteId = checkRows[0].write_id;
-          const cloudHash = checkRows[0].payload_hash;
-
-          if (cloudRev === next) {
-            if (cloudWriteId === writeId || (cloudHash && cloudHash === payloadHash)) {
-              patchSuccess = true;
-              revision = next;
-              return;
-            } else {
-              ready = false;
-              throw Error('Xung đột phiên bản: Supabase đã được cập nhật bởi một phiên khác với nội dung khác.');
-            }
-          } else if (cloudRev > next) {
-            ready = false;
-            throw Error(`Xung đột phiên bản: Supabase đã có revision mới hơn (${cloudRev} > ${next}).`);
-          }
-        }
-      } catch (checkErr) {
-        if (checkErr.message?.includes('Xung đột phiên bản')) {
-          throw checkErr;
-        }
-      }
-
-      if (attempt < 3) {
-        console.warn(`[DURABLE STATE] Lần ghi ${attempt}/3 gặp lỗi mạng (${err.message}). Thử lại sau ${attempt * 2}s...`);
-        await new Promise(r => setTimeout(r, attempt * 2000));
-        continue;
-      }
-
-      throw Error('Lưu lên Supabase không thành công (timeout hoặc mất kết nối).');
-    }
+  const state = captureState();
+  if (!rowIndex) rowIndex = buildRowIndex(state); // an toàn: không nên xảy ra sau khi khôi phục
+  const { delta, index, changes } = diffState(rowIndex, state);
+  if (!changes) {
+    console.log('[DURABLE STATE] Không có dữ liệu thay đổi, bỏ qua lần gửi Supabase.');
+    return;
   }
-
-  if (!patchSuccess) {
-    // PATCH không cập nhật được dòng nào (0 rows), kiểm tra chi tiết trạng thái cloud
-    try {
-      const checkRows = await remote('GET', '?id=eq.main&select=revision,write_id,payload_hash');
-      if (checkRows && checkRows.length > 0) {
-        const cloudRev = Number(checkRows[0].revision);
-        const cloudWriteId = checkRows[0].write_id;
-        const cloudHash = checkRows[0].payload_hash;
-
-        if (cloudRev === next && (cloudWriteId === writeId || (cloudHash && cloudHash === payloadHash))) {
-          revision = next;
-          return;
-        }
-      }
-    } catch (_) {}
-    ready = false;
-    throw Error('Xung đột phiên bản: Dữ liệu trên cloud đã bị thay đổi bởi phiên khác hoặc không khớp revision.');
-  }
+  let json = JSON.stringify(delta);
+  const rawBytes = Buffer.byteLength(json);
+  const payloadHash = createHash('sha256').update(json).digest('hex');
+  const payload = encryptJson(json);
+  json = null;
+  const next = revision + 1;
+  await postDelta(next, payload, payloadHash);
+  revision = next;
+  rowIndex = index;
+  deltaCount += 1;
+  deltaBytes += payload.length;
+  if (deltaCount >= deltaMaxCount() || deltaBytes >= deltaMaxBytes()) compactionPending = true;
+  console.log(`[DURABLE STATE] Delta r${next}: ${changes} thay đổi, JSON ${Math.round(rawBytes / 1024)} KB -> gửi ${Math.round(payload.length / 1024)} KB (${Date.now() - startedAt} ms; ${deltaCount} delta từ gốc r${baseRevision})`);
 }
 
 export function durabilityStatus() {
-  return { configured: configured(), ready, revision, initializing: Boolean(initializationInFlight) };
+  return {
+    configured: configured(), ready, revision, initializing: Boolean(initializationInFlight),
+    baseRevision, deltaCount, deltaKB: Math.round(deltaBytes / 1024), compactionPending, lastCompactionError,
+  };
 }
 
 export function durableWrites(req, res, next) {
@@ -351,6 +536,25 @@ export function durableWrites(req, res, next) {
     });
   };
   const task = queue.then(run);
-  queue = task.catch(() => {});
+  // Gộp snapshot (nếu đến hạn) chạy sau khi đã trả lời người dùng, trước lần ghi kế tiếp.
+  queue = task.catch(() => {}).then(() => (compactionPending ? compactState() : null)).catch(() => {});
   task.catch(next);
 }
+
+// Gộp ngay mọi delta vào bản gốc `main` (dùng trước khi chuyển máy chủ, ví dụ từ máy
+// local về Render, hoặc trước khi chạy code cũ). Gọi qua src/scripts/compactDurableState.js.
+export async function forceCompaction() {
+  if (!ready) throw Error('Database bền vững chưa sẵn sàng');
+  if (revision === baseRevision) return { revision, compacted: false };
+  compactionPending = true;
+  await compactState();
+  if (compactionPending) throw Error(lastCompactionError || 'Gộp snapshot chưa thành công');
+  return { revision, compacted: true };
+}
+
+// Chỉ dùng cho test (src/tests/durableDelta.test.mjs).
+export const __durableTest = {
+  flushState: () => flushState(),
+  compactState: () => compactState(),
+  status: () => ({ revision, baseRevision, deltaCount, deltaBytes, ready, compactionPending }),
+};

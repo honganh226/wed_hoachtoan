@@ -1048,6 +1048,13 @@ try {
       globalThis.fetch = async (url, opts = {}) => {
         if (String(url).startsWith('https://mock-durable.invalid')) {
           if (opts.method === 'GET') return Response.json([]);
+          // Từ 28/11/2026 mỗi lần ghi gửi một dòng delta:<revision> (POST) thay vì PATCH cả bản main
+          if (opts.method === 'POST' && String(JSON.parse(opts.body).id).startsWith('delta:')) {
+            patches++;
+            return failPatch
+              ? new Response('mock failed', { status: 500 })
+              : Response.json([{ id: JSON.parse(opts.body).id }]);
+          }
           if (opts.method === 'POST') return Response.json([{ revision: 1 }]);
           if (opts.method === 'PATCH') {
             patches++;
@@ -1094,7 +1101,7 @@ try {
         assert.equal(res1.status, 503, 'Lỗi lưu Cloud phải trả HTTP 503');
         assert.equal(routeRuns, 1, 'Handler nghiệp vụ phải thực sự được gọi trước khi flush');
         // durableState thử ghi lại tối đa 3 lần khi Supabase lỗi (thêm sau bản test gốc)
-        assert.equal(patches, 3, 'Lệnh PATCH Cloud phải thực sự được gọi (3 lần thử)');
+        assert.equal(patches, 3, 'Lệnh ghi Cloud (delta) phải thực sự được gọi (3 lần thử)');
         // Số tiền hoàn và khóa chống trùng được rollback
         assert.equal(eir.getAdvanceById(adv.id).refunded_amount, 40000, 'Số tiền hoàn phải rollback về 40.000đ');
         const writeReqCount = db.prepare('SELECT count(*) AS n FROM write_requests WHERE id = ?').get(cloudKey);
