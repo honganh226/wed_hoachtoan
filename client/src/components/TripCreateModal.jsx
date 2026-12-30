@@ -751,7 +751,7 @@ export default function TripCreateModal({
                   list="customer-suggestions"
                   value={customerName}
                   onChange={(e) => { setCustomerName(e.target.value); if (err && err.includes('Khách Hàng')) setErr(null); }}
-                  placeholder="Gõ hoặc chọn khách hàng (VD: TTP, VTM, ĐẠI THỊNH, KÊNH GIANG...)"
+                  placeholder="Gõ hoặc chọn khách hàng"
                   className={`w-full px-3 py-2 text-xs uppercase font-semibold border rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white ${err && err.includes('Khách Hàng') ? 'border-rose-500 ring-2 ring-rose-200' : 'border-slate-300'}`}
                 />
                 <datalist id="customer-suggestions">
@@ -836,7 +836,7 @@ export default function TripCreateModal({
                     list="subcontractor-suggestions"
                     value={subcontractorName}
                     onChange={(e) => setSubcontractorName(e.target.value)}
-                    placeholder="VD: CÔNG ANH, ANH DŨNG..."
+                    placeholder="Gõ hoặc chọn nhà xe"
                     className="w-full px-3 py-2 text-xs uppercase font-semibold border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
                   />
                   <datalist id="subcontractor-suggestions">

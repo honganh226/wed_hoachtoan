@@ -969,6 +969,8 @@ export default function CorporateFinancialReportView({
       .text-left { text-align: left; }
       .font-mono { font-variant-numeric: tabular-nums; }
       .font-bold { font-weight: 700; }
+      .text-red-700 { color: #b91c1c; }
+      .text-slate-500 { color: #64748b; }
       .double-bottom { border-bottom: 3px double #0f172a !important; font-weight: 700; }
       .row-navy { background-color: #eff6ff !important; font-weight: 700; color: #1e3a8a; }
       .row-teal { background-color: #f0fdfa !important; font-weight: 700; color: #0f766e; }
@@ -1308,7 +1310,7 @@ export default function CorporateFinancialReportView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="VD: HARMONY, PDVN, 15H00266..."
+                placeholder="VD: tên khách, tuyến, biển số..."
                 className="w-full bg-slate-900/70 border border-white/20 rounded-lg pl-8 pr-6 py-1.5 text-white placeholder:text-slate-400 focus:outline-hidden"
               />
               {searchQuery && (
@@ -1430,7 +1432,7 @@ export default function CorporateFinancialReportView({
             </div>
             <div
               data-testid="cfo-kpi-gross-profit"
-              className="text-2xl font-bold font-mono text-[#0D9488] mt-1.5 tabular-nums"
+              className={`text-2xl font-bold font-mono mt-1.5 tabular-nums ${kpiGrossMain < 0 ? 'text-red-700' : 'text-[#0D9488]'}`}
             >
               {formatVnd(kpiGrossMain)}
             </div>
@@ -1587,7 +1589,7 @@ export default function CorporateFinancialReportView({
                   ? Math.max(4, Math.round((cost / chartMaxValues.maxBar) * 165))
                   : 2;
                 const profH = m.hasData
-                  ? Math.max(6, Math.round((Math.max(0, prof) / chartMaxValues.maxBar) * 165))
+                  ? Math.max(prof > 0 ? 6 : 0, Math.round((Math.max(0, prof) / chartMaxValues.maxBar) * 165))
                   : 2;
                 const isSelected = selectedPeriod === m.filterKey;
 

@@ -124,7 +124,7 @@ Codex viết phần lớn mã, Antigravity viết một phần giao diện, Clau
 **Lãi theo xe, tuyến, khách (Codex viết, build1 kiểm, MAIN duyệt; chưa lên web thật):**
 - Tab 3 của Báo cáo tài chính có "Theo xe / Theo tuyến / Theo khách", bấm một dòng hiện các chuyến. Helper `client/src/utils/profitBreakdown.js`; không thêm API, công thức hay thay đổi dữ liệu.
 - **Số có thể khác bản cũ:** `computeAggregateMetrics` (client) nay dùng chi phí nhóm đã chia (`allocated_toll`, `allocated_subcontractor_cost`) thay cho số gốc. Tổng của phạm vi chứa đủ nhóm không đổi; lọc theo xe, khách hoặc từng tháng khi nhóm bị tách thì đổi. Nợ nhà xe vẫn theo `cuoc_ra` gốc. Nhóm chưa chia giữ số gốc và hiện số chuyến chưa chia.
-- Số lỗ hiện dấu trừ, màu đỏ ở Báo cáo tài chính, Báo cáo tháng, Tổng quan (`signedVnd`, `profitColor`). Cột biểu đồ tháng lỗ không còn tràn khung.
+- Số lỗ hiện dấu trừ, màu đỏ ở Báo cáo tài chính, Báo cáo tháng, Tổng quan (`signedVnd`, `profitColor`). Cột biểu đồ tháng lỗ không còn tràn khung. Bản in dùng bảng kiểu riêng `printStyles`: thêm lớp màu mới thì phải khai báo ở đó, nếu không số lỗ in ra màu xanh.
 - Bảng theo xe có dòng "Chưa ghi biển số" cho các chuyến trước đây không nằm trong bảng. `directorAssistant.test.mjs` đã thay tên khách bằng tên giả.
 - 29/29 file test và build đạt, đã bấm thử bằng vai kế toán ở máy tính và 375px với dữ liệu giả. **Chưa thử:** dữ liệu thật, in ra giấy.
 

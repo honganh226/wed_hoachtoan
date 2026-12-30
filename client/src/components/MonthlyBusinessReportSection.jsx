@@ -242,13 +242,18 @@ export default function MonthlyBusinessReportSection({
       .text-emerald-700, .text-emerald-800 { color: #047857; }
       .text-amber-800 { color: #92400e; }
       .text-rose-700 { color: #be123c; }
+      .text-red-700 { color: #b91c1c; }
+      .text-slate-500 { color: #64748b; }
       .bg-slate-50 { background-color: #f8fafc !important; }
       .bg-blue-50\\/40 { background-color: #eff6ff !important; }
       .bg-emerald-50\\/40 { background-color: #ecfdf5 !important; }
       .print-kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
       .print-kpi-card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; background: #fff; }
       .print-section-title { font-size: 12px; font-weight: 700; text-transform: uppercase; color: #0f172a; margin: 12px 0 6px 0; padding-bottom: 3px; border-bottom: 2px solid #334155; }
-      .print-chart-bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; align-items: end; height: 120px; padding: 12px 8px 4px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 12px; }
+      .print-chart-bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; align-items: end; padding: 12px 8px 4px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 12px; }
+      .print-chart-bars > div { text-align: center; }
+      .print-chart-bars > div > div:nth-child(2) { display: flex; align-items: flex-end; justify-content: center; gap: 4px; height: 85px; }
+      .print-chart-bars [style*="height"] { width: 10px; }
       .no-print { display: none !important; }
       .page-break-before { page-break-before: always; }
     `;
@@ -514,7 +519,7 @@ export default function MonthlyBusinessReportSection({
                     : 2;
                   const profitHeight = m.hasData
                     ? Math.max(
-                        6,
+                        m.metrics.totalChenhLechSauTru17 > 0 ? 6 : 0,
                         Math.round(
                           (Math.max(0, m.metrics.totalChenhLechSauTru17) / maxChartValue) * 120
                         )
@@ -1337,7 +1342,7 @@ export default function MonthlyBusinessReportSection({
                         : 2;
                       const profH = m.hasData
                         ? Math.max(
-                            4,
+                            m.metrics.totalChenhLechSauTru17 > 0 ? 4 : 0,
                             Math.round(
                               (Math.max(0, m.metrics.totalChenhLechSauTru17) / maxChartValue) * 80
                             )
