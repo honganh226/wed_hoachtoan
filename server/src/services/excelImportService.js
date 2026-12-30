@@ -22,25 +22,28 @@ import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database.js';
 import { createTrip } from './trip.service.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
-import { calculateFareBreakdown, calculateFuelCost, normalizeContainerType, toIntVnd } from '../utils/tripFinancials.js';
+import {
+  isValidCalendarDate, calculateFareBreakdown, calculateFuelCost, normalizeContainerType, toIntVnd } from '../utils/tripFinancials.js';
 import { getFuelPriceMap } from './fuelPrice.service.js';
 import { excelSheetDateWarning } from '../utils/excelSheetDateWarning.js';
+import {
+  classifyCustomerPaidCell,
+  daysBetweenIso,
+  excelErrorText,
+  foldVietnamese,
+  formatVnd,
+  getVietnamTodayIso,
+  hasMoneyInPhatSinhText,
+  isDaThanhToan,
+  isSourceOnlyHeader,
+  isSttHeader,
+  isValidPaymentTiming,
+  parseExcelNumber,
+  readNumericCell,
+  suggestMoney,
+} from '../utils/excelCheck.js';
 
 if(!db.prepare('PRAGMA table_info(import_batches)').all().some(c=>c.name==='file_hash'))db.exec('ALTER TABLE import_batches ADD COLUMN file_hash TEXT');
-
-// Chỉ bỏ dấu phân nhóm của tiền, dấu phẩy trong cột dầu là dấu thập phân.
-function excelNumber(value, liters = false) {
-  if (typeof value === 'number') return value;
-  const text = String(value ?? '').trim();
-  if (!text) return 0;
-  if (liters) {
-    const n = text.replace(/\s*(?:l|lít)$/i, '');
-    return /^\d+(?:[.,]\d+)?$/.test(n) ? Number(n.replace(',', '.')) : NaN;
-  }
-  const n = text.replace(/\s*(?:đ|₫|vnd|vnđ)$/i, '');
-  if (/^\d{1,3}([.,\s])\d{3}(?:\1\d{3})*$/.test(n)) return Number(n.replace(/[.,\s]/g, ''));
-  return /^\d+(?:\.\d+)?$/.test(n) ? Number(n) : NaN;
-}
 
 function cleanHeader(text) {
   return String(text || '')
@@ -181,9 +184,10 @@ export class ExcelImportService {
 
     if (hasDetectedHeaders) {
       let selectedDateScore = 0;
+      let nangHaCol = null;
       for (const [col, rawHeader] of entries) {
         const h = rawHeader.toUpperCase().trim();
-        if (h === 'STT' || h.startsWith('STT')) detected.stt = col;
+        if (h === 'STT' || h.startsWith('STT')) { if (!detected.stt) detected.stt = col; }
         else if (tripDateHeaderScore(h) > 0) {
           const score = tripDateHeaderScore(h);
           if (score > selectedDateScore) {
@@ -198,22 +202,24 @@ export class ExcelImportService {
         else if (h === 'LOẠI' || h.includes('LOẠI CONT') || h.includes('LOẠI CONTAINER') || h.includes('KIỂU CONT')) detected.container_type_col = col;
         else if (h === '40' || h === "40'") detected.cont_40 = col;
         else if (h === '20' || h === "20'") detected.cont_20 = col;
-        else if (h.includes('PHƠI NÂNG HẠ') || h.includes('TIỀN PHƠI') || h.includes('PHƠI')) detected.phoi_nang_ha = col;
-        else if (h.includes('PHÍ NÂNG') || h.includes('TIỀN NÂNG')) detected.lift_on_fee_col = col;
-        else if (h.includes('PHÍ HẠ') || h.includes('TIỀN HẠ')) detected.lift_off_fee_col = col;
-        else if (h === 'NÂNG' || h.includes('NƠI NÂNG') || h.includes('CẢNG NÂNG')) detected.lift_on = col;
-        else if (h === 'HẠ' || h.includes('NƠI HẠ') || h.includes('CẢNG HẠ')) detected.lift_off = col;
-        else if (h.includes('DẦU')) detected.fuel_liters = col;
-        else if (h.includes('TIỀN ĐƯỜNG') || h.includes('CẦU ĐƯỜNG') || h === 'BOT') detected.toll_fee = col;
+        else if (h.includes('PHƠI NÂNG HẠ') || h.includes('TIỀN PHƠI') || h.includes('PHƠI')) { if (!detected.phoi_nang_ha) detected.phoi_nang_ha = col; }
+        else if (h === 'NÂNG HẠ') { if (!nangHaCol) nangHaCol = col; }
+        else if (h.includes('PHÍ NÂNG') || h.includes('TIỀN NÂNG')) { if (!detected.lift_on_fee_col) detected.lift_on_fee_col = col; }
+        else if (h.includes('PHÍ HẠ') || h.includes('TIỀN HẠ')) { if (!detected.lift_off_fee_col) detected.lift_off_fee_col = col; }
+        else if (h === 'NÂNG' || h.includes('NƠI NÂNG') || h.includes('CẢNG NÂNG')) { if (!detected.lift_on) detected.lift_on = col; }
+        else if (h === 'HẠ' || h.includes('NƠI HẠ') || h.includes('CẢNG HẠ')) { if (!detected.lift_off) detected.lift_off = col; }
+        else if (h.includes('DẦU')) { if (!detected.fuel_liters) detected.fuel_liters = col; }
+        else if (h.includes('TIỀN ĐƯỜNG') || h.includes('CẦU ĐƯỜNG') || h === 'BOT') { if (!detected.toll_fee) detected.toll_fee = col; }
         else if (h.includes('LẠCH HUYỆN')) detected.lach_huyen = col;
         else if (h.includes('NX NGOÀI') || h.includes('NHÀ XE') || h.includes('XE NGOÀI')) detected.subcontractor_name = col;
-        else if (h.includes('PHÁT SINH')) detected.other_costs = col;
-        else if (h.includes('CƯỚC RA')) detected.subcontractor_cost = col;
-        else if (h.includes('CƯỚC VÀO') || h.includes('DOANH THU') || h.includes('CƯỚC GỐC')) detected.base_revenue = col;
+        else if (h.includes('PHÁT SINH')) { if (!detected.other_costs) detected.other_costs = col; }
+        else if (h.includes('CƯỚC RA')) { if (!detected.subcontractor_cost) detected.subcontractor_cost = col; }
+        else if (h.includes('CƯỚC VÀO') || h.includes('DOANH THU') || h.includes('CƯỚC GỐC')) { if (!detected.base_revenue) detected.base_revenue = col; }
         else if (h.includes('ĐÃ TT') || h.includes('THANH TOÁN')) detected.customer_paid = col;
         else if (h.includes('TƯƠI') || h.includes('CÔNG NỢ') || h.includes('HẠN TT')) detected.payment_timing = col;
         else if (h.includes('GHI CHÚ')) detected.notes = col;
       }
+      if (!detected.phoi_nang_ha && nangHaCol) detected.phoi_nang_ha = nangHaCol;
 
       // Nếu không có cột LOẠI CONT riêng nhưng có cột 40 / 20 thì dùng cont_40 / cont_20
       // Nếu không nhận diện được cột 40 hay 20 mà cũng không có cột LOẠI CONT, chỉ gán fallback nếu cột G và H chưa được gán cho trường khác (như NÂNG/HẠ)
@@ -238,6 +244,648 @@ export class ExcelImportService {
     return {
       headers,
       detected_mapping: detected,
+    };
+  }
+
+  static listMonthSheets(workbook) {
+    const months = [];
+    const skipped = [];
+    for (const name of workbook?.SheetNames || []) {
+      const sheet = String(name || '').trim();
+      const match = /^T(0?[1-9]|1[0-2])-(20\d{2}|\d{2})$/i.exec(sheet);
+      if (match) {
+        const mm = String(Number(match[1])).padStart(2, '0');
+        const yyyy = match[2].length === 2 ? `20${match[2]}` : match[2];
+        months.push({ name, sheet, month: `${yyyy}-${mm}` });
+      } else {
+        skipped.push({ name, reason: 'Tên sheet không đúng dạng tháng (T1-26 hoặc T2-2026)' });
+      }
+    }
+    return { months, skipped };
+  }
+
+  static _parseSheetRows({ workbook, sheet, selectedSheetName, filename, colMap, headers, fileHash, isThang1Structure, throwOnBadDate = false }) {
+    const merges = sheet['!merges'] || [];
+    const fuelMap = getFuelPriceMap();
+    const sheetMonth = excelMonthService.getAccountingMonth({ source_sheet: selectedSheetName });
+    const sheetYear = Number(sheetMonth.slice(0, 4)) || 2026;
+    const todayVnIso = getVietnamTodayIso();
+    const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1:Z100');
+    const maxCol = Math.min(range.e.c, 30);
+
+    const sourceCellsByRow = new Map();
+    for (const [address, cell] of Object.entries(sheet)) {
+      if (!/^[A-Z]+\d+$/.test(address) || (cell.v == null && !cell.f)) continue;
+      const rowNumber = XLSX.utils.decode_cell(address).r + 1;
+      if (!sourceCellsByRow.has(rowNumber)) sourceCellsByRow.set(rowNumber, {});
+      sourceCellsByRow.get(rowNumber)[address] = {
+        value: cell.t === 'e' ? (cell.w || excelErrorText(cell.v)) : (cell.v ?? null),
+        ...(cell.f ? { formula: cell.f } : {}),
+      };
+    }
+
+    const rows = [];
+    const skippedEmptyRows = [];
+    let fileTotal = null;
+    const startRow = colMap.data_start_row || 3;
+    const maxRow = Math.min(10000, range.e.r + 1);
+
+    const getCell = (colKey, rowNum) => {
+      const colLetter = colMap[colKey];
+      if (!colLetter) return undefined;
+      return sheet[`${colLetter}${rowNum}`];
+    };
+
+    const defaultHeaders = {
+      trip_date: 'NGÀY',
+      customer_name: 'CHỦ HÀNG',
+      vehicle_plate: 'BKS',
+      container_size: 'LOẠI CONT',
+      lift_on_fee: 'PHÍ NÂNG',
+      lift_off_fee: 'PHÍ HẠ',
+      phoi: 'PHƠI NÂNG HẠ',
+      dau_liters: 'DẦU',
+      tien_duong: 'TIỀN ĐƯỜNG',
+      other_costs: 'PHÁT SINH',
+      cuoc_ra: 'CƯỚC RA',
+      cuoc_goc: 'CƯỚC VÀO',
+      customer_payment_status: 'ĐÃ TT',
+      payment_terms: 'TƯƠI',
+    };
+
+    for (let r = startRow; r <= maxRow; r++) {
+      // Dòng tổng (công thức SUM, SUBTOTAL hoặc bắt đầu bằng TỔNG) ở dưới bảng: không phải chuyến; ô cước vào đưa vào file_total.
+      const revCellForTotal = getCell('base_revenue', r);
+      const contCellForTotal = getCell('container_number', r);
+      const hasCont = Boolean(contCellForTotal?.v != null && String(contCellForTotal.v).trim() !== '');
+      let hasSumFormula = false;
+      if (!hasCont) {
+        if (revCellForTotal?.f && /\b(?:SUM|SUBTOTAL)\s*\(/i.test(revCellForTotal.f)) {
+          hasSumFormula = true;
+        } else {
+          for (let c = 0; c <= maxCol; c++) {
+            const cell = sheet[`${XLSX.utils.encode_col(c)}${r}`];
+            if (cell?.f && /\b(?:SUM|SUBTOTAL)\s*\(/i.test(cell.f)) {
+              const isRangeSum = /\b(?:SUM|SUBTOTAL)\s*\([^)]*:/i.test(cell.f);
+              const hasDateOrCust = Boolean(getCell('trip_date', r)?.v || getCell('customer_name', r)?.v);
+              if (isRangeSum || !hasDateOrCust) {
+                hasSumFormula = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+      const colAVal = String(sheet[`A${r}`]?.v || '').trim().toUpperCase();
+      const colBVal = String(sheet[`B${r}`]?.v || '').trim().toUpperCase();
+      const startsWithTong = !hasCont && (
+        foldVietnamese(colAVal).startsWith('TONG') ||
+        foldVietnamese(colBVal).startsWith('TONG') ||
+        foldVietnamese(getCell('stt', r)?.v).startsWith('TONG') ||
+        foldVietnamese(getCell('trip_date', r)?.v).startsWith('TONG') ||
+        (!getCell('trip_date', r)?.v && !(parseInt(getCell('stt', r)?.v, 10) > 0) && (
+          foldVietnamese(getCell('customer_name', r)?.v).startsWith('TONG') ||
+          foldVietnamese(getCell('route_name', r)?.v).startsWith('TONG')
+        ))
+      );
+      if (hasSumFormula || startsWithTong) {
+        // Chỉ đối chiếu số tổng gõ tay; công thức do Excel tự cộng, thường chỉ cộng một đoạn đang lọc.
+        if (revCellForTotal && !revCellForTotal.f && revCellForTotal.t !== 'e' && colMap.base_revenue) {
+          const totalNum = readNumericCell(revCellForTotal, { liters: false });
+          if (!totalNum.empty && !totalNum.error) {
+            fileTotal = { cell: `${colMap.base_revenue}${r}`, value: totalNum.value };
+          }
+        }
+        continue;
+      }
+
+      const sttCell = getCell('stt', r);
+      // Excel stores a merged date only in the top-left cell of its merge.
+      let dateCell = getCell('trip_date', r);
+      if (colMap.trip_date && (dateCell?.v == null || String(dateCell.v).trim() === '') && dateCell?.t !== 'e' && !dateCell?.f) {
+        const dateCol = XLSX.utils.decode_col(colMap.trip_date);
+        const mergedDate = merges.find(m => m.s.c === dateCol && m.e.c === dateCol && m.s.r <= r - 1 && m.e.r >= r - 1);
+        if (mergedDate) dateCell = sheet[XLSX.utils.encode_cell(mergedDate.s)];
+      }
+      const hasRevOrCont = Boolean(
+        hasCont ||
+        revCellForTotal?.f ||
+        (revCellForTotal?.v != null && String(revCellForTotal.v).trim() !== '')
+      );
+      if ((!sttCell || sttCell.v === undefined || sttCell.v === null || sttCell.v === '') && !dateCell && !hasRevOrCont) {
+        continue;
+      }
+
+      // Monthly templates may pre-number otherwise completely empty rows.
+      const hasRowData = Object.entries(colMap).some(([key, col]) => {
+        if (key === 'stt' || typeof col !== 'string' || !/^[A-Z]+$/.test(col)) return false;
+        const cell = sheet[`${col}${r}`];
+        return cell?.f || (cell?.v != null && String(cell.v).trim() !== '');
+      });
+      if (!hasRowData) {
+        if (sttCell?.v != null && String(sttCell.v).trim() !== '') {
+          skippedEmptyRows.push(r);
+        }
+        continue;
+      }
+
+      if (colBVal.startsWith('THÁNG') && !hasCont) {
+        continue;
+      }
+
+      let stt = parseInt(sttCell?.v, 10);
+      const sttSource = sttCell?.v != null ? String(sttCell.v).trim() : null;
+      if (isNaN(stt) || stt <= 0) {
+        const hasCoreTripData = Boolean(
+          getCell('customer_name', r)?.v ||
+          hasCont ||
+          revCellForTotal?.v ||
+          revCellForTotal?.f
+        );
+        if (!hasCoreTripData) {
+          continue;
+        }
+        stt = rows.length + 1;
+      }
+
+      const issues = [];
+      const resolveCol = (colKeyOrLetter) => (
+        colKeyOrLetter && colMap[colKeyOrLetter]
+          ? colMap[colKeyOrLetter]
+          : (typeof colKeyOrLetter === 'string' && /^[A-Z]+$/.test(colKeyOrLetter) ? colKeyOrLetter : null)
+      );
+      const cellLabel = (colKeyOrLetter, fallbackHeader) => {
+        const colLetter = resolveCol(colKeyOrLetter);
+        const cellRef = colLetter ? `${colLetter}${r}` : `dòng ${r}`;
+        const header = (colLetter && headers[colLetter]) || fallbackHeader;
+        return `Ô ${cellRef} (${header})`;
+      };
+      const pushIssue = (level, field, colKeyOrLetter, value, message, suggest = null) => {
+        const colLetter = resolveCol(colKeyOrLetter);
+        const cellRef = colLetter ? `${colLetter}${r}` : null;
+        const header = (colLetter && headers[colLetter]) || defaultHeaders[field] || field;
+        issues.push({ level, field, cell: cellRef, header, value, message, suggest });
+      };
+      const reportCellError = (res, colKey, field, fallbackHeader, { liters = false } = {}) => {
+        const lbl = cellLabel(colKey, fallbackHeader);
+        if (res.error === 'FORMULA_ERROR') {
+          pushIssue('LOI', field, colKey, res.rawDisplay, `${lbl} bị lỗi công thức "${res.rawDisplay}", không đọc được thành số.`, null);
+        } else if (res.error === 'FORMULA_NO_RESULT') {
+          pushIssue('LOI', field, colKey, res.rawDisplay, `${lbl} có công thức "${res.rawDisplay}" nhưng không có kết quả.`, null);
+        } else if (res.error === 'NEGATIVE') {
+          pushIssue('LOI', field, colKey, res.rawNumber, `${lbl} ghi số âm (${res.rawDisplay}), không hợp lệ.`, null);
+        } else if (res.error === 'TEXT') {
+          const suggest = liters ? null : suggestMoney(res.rawDisplay);
+          const unitText = liters ? 'lượng dầu' : 'số tiền';
+          const hint = suggest != null ? ` Có phải ${formatVnd(suggest)}?` : '';
+          pushIssue('LOI', field, colKey, res.rawDisplay, `${lbl} ghi "${res.rawDisplay}", không đọc được ${unitText}.${hint}`, suggest);
+        }
+      };
+
+      // 1. Ngày tháng
+      let rawDate = dateCell?.t === 'e' ? (dateCell.w || excelErrorText(dateCell.v)) : (dateCell?.v ?? dateCell?.w ?? '');
+      let normalizedDate = null;
+      let sourceDate = null;
+      try {
+        if (dateCell?.t === 'e') {
+          throw new Error(`Ô ngày bị lỗi công thức ${rawDate}`);
+        }
+        if (dateCell?.f && (dateCell.v === undefined || dateCell.v === null)) {
+          throw new Error(`Ô ngày có công thức "=${dateCell.f}" nhưng chưa có kết quả`);
+        }
+        if (typeof rawDate === 'number') {
+          const date1904 = workbook.Workbook?.WBProps?.date1904;
+          const d = XLSX.SSF.parse_date_code(rawDate, { date1904: date1904 === true || date1904 === 1 || date1904 === '1' });
+          if (!d || d.y < 1990 || d.y > 2100) throw new Error('Giá trị ngày Excel không hợp lệ');
+          rawDate = `${d.d}/${d.m}/${d.y}`;
+        }
+        sourceDate = this.normalizeDateString(rawDate, false, sheetYear);
+        // Chỉ sửa 01/2025 gõ nhầm của bảng tháng 1/2026; ngày lệch khác giữ nguyên và cảnh báo.
+        const isJanuary2026Sheet = /^T0?1[-_ ](?:20)?26$/i.test(selectedSheetName.trim());
+        normalizedDate = this.normalizeDateString(rawDate, isThang1Structure || isJanuary2026Sheet || String(filename || '').toLowerCase().includes('tháng 1'), sheetYear);
+      } catch (error) {
+        if (throwOnBadDate) {
+          throw new Error(`Sheet "${selectedSheetName}", dòng ${r}, ô ${colMap.trip_date}${r}: ${error.message}. Kiểm tra ngày chạy của dòng này; ngày gộp phải nằm trong ô gộp thực tế.`);
+        }
+        const isEmptyDate = rawDate === '' || rawDate === null || rawDate === undefined;
+        const msg = isEmptyDate
+          ? `${cellLabel('trip_date', 'NGÀY')} để trống ngày chạy.`
+          : `${cellLabel('trip_date', 'NGÀY')} ghi "${rawDate}", không phải ngày hợp lệ.`;
+        pushIssue('LOI', 'trip_date', 'trip_date', isEmptyDate ? '' : String(rawDate), msg, null);
+      }
+
+      const dateWarning = normalizedDate ? excelSheetDateWarning(sourceDate, selectedSheetName) : null;
+      if (normalizedDate) {
+        const ngayVn = iso => String(iso).slice(0, 10).split('-').reverse().join('/');
+        const dateShown = typeof rawDate === 'number' ? ngayVn(sourceDate || normalizedDate) : String(rawDate);
+        const sheetYear = /-(\d{4}|\d{2})$/.exec(String(selectedSheetName || '').trim())?.[1];
+        const guess = sheetYear ? `${sheetYear.length === 2 ? '20' + sheetYear : sheetYear}${normalizedDate.slice(4)}` : null;
+        if (daysBetweenIso(todayVnIso, normalizedDate) > 7) {
+          const suggest = guess && guess !== normalizedDate && isValidCalendarDate(guess) ? guess : null;
+          pushIssue('LOI', 'trip_date', 'trip_date', dateShown, `${cellLabel('trip_date', 'NGÀY')} ghi "${dateShown}", muộn hơn hôm nay quá 7 ngày.${suggest ? ` Có phải ${ngayVn(suggest)}?` : ''}`, suggest);
+        } else if (dateWarning) {
+          pushIssue('NHAC', 'trip_date', 'trip_date', dateShown, `${cellLabel('trip_date', 'NGÀY')} ghi "${dateShown}": ${dateWarning}.`, null);
+        }
+      }
+
+      // 2. Chủ hàng & Tuyến & Cont & BKS
+      const customer = String(getCell('customer_name', r)?.v || '').trim().toUpperCase();
+      const route = String(getCell('route_name', r)?.v || '').trim();
+      const cont = String(getCell('container_number', r)?.v || '').trim().toUpperCase();
+      const bksRaw = String(getCell('vehicle_plate', r)?.v || '').trim().toUpperCase();
+      if (colMap.vehicle_plate && !bksRaw) {
+        pushIssue('NHAC', 'vehicle_plate', 'vehicle_plate', '', `${cellLabel('vehicle_plate', 'BKS')} để trống biển kiểm soát.`, null);
+      }
+
+      // 3. Loại cont (Bảo toàn 40FR, 40RF, 45, 20DC, 40DC, 40HC, và giá trị lạ như 15H00267)
+      let rawContCombined = '';
+      let defaultHint = '';
+      let contColKey = 'container_type_col';
+      if (colMap.container_type_col) {
+        rawContCombined = String(getCell('container_type_col', r)?.v || '').trim();
+        defaultHint = rawContCombined;
+      } else {
+        const gVal = colMap.cont_40 ? String(getCell('cont_40', r)?.v || '').trim() : '';
+        const hVal = colMap.cont_20 ? String(getCell('cont_20', r)?.v || '').trim() : '';
+        rawContCombined = gVal || hVal || '';
+        defaultHint = gVal ? '40' : hVal ? '20' : '';
+        contColKey = gVal ? 'cont_40' : 'cont_20';
+      }
+      const contNorm = rawContCombined
+        ? normalizeContainerType(rawContCombined, defaultHint || '40DC')
+        : { container_code: '', raw_container_type: '', needs_classification: false };
+      const contSize = contNorm.container_code || (rawContCombined ? '40DC' : '');
+      if (contNorm.needs_classification) {
+        pushIssue('NHAC', 'container_size', contColKey, rawContCombined, `${cellLabel(contColKey, 'LOẠI CONT')} ghi "${rawContCombined}", không phải loại container chuẩn.`, null);
+      }
+
+      // 4. NÂNG & HẠ: 4 ô độc lập (nơi nâng, phí nâng, nơi hạ, phí hạ).
+      const parseLift = (placeKey, feeKey, feeField, placeFallback, feeFallback) => {
+        let location = null;
+        let fee = 0;
+        const placeRes = readNumericCell(getCell(placeKey, r), { liters: false });
+        if (!placeRes.empty) {
+          if (placeRes.error === 'TEXT') {
+            location = placeRes.rawDisplay;
+          } else if (placeRes.error) {
+            reportCellError(placeRes, placeKey, feeField, placeFallback);
+          } else {
+            fee = placeRes.value;
+          }
+        }
+        const feeRes = readNumericCell(getCell(feeKey, r), { liters: false });
+        if (!feeRes.empty) {
+          if (feeRes.error) {
+            reportCellError(feeRes, feeKey, feeField, feeFallback);
+          } else {
+            fee = feeRes.value;
+          }
+        }
+        return { location, fee };
+      };
+      const { location: liftOnLocation, fee: liftOnFee } = parseLift('lift_on', 'lift_on_fee_col', 'lift_on_fee', 'NÂNG', 'PHÍ NÂNG');
+      const { location: liftOffLocation, fee: liftOffFee } = parseLift('lift_off', 'lift_off_fee_col', 'lift_off_fee', 'HẠ', 'PHÍ HẠ');
+
+      // 5. PHƠI NÂNG HẠ (Tiền phơi trả hộ chủ hàng; giữ nguyên chữ "K MẤT" làm ghi chú nguồn)
+      let phoiAdvanceAmount = 0;
+      let phoiRawSource = '';
+      let phoiIsNonFinancial = false;
+      const phoiRes = readNumericCell(getCell('phoi_nang_ha', r), { liters: false });
+      if (!phoiRes.empty) {
+        if (phoiRes.error === 'TEXT') {
+          phoiRawSource = phoiRes.rawDisplay;
+          phoiIsNonFinancial = true; // Ví dụ: "K MẤT" -> không tạo nợ
+        } else if (phoiRes.error) {
+          reportCellError(phoiRes, 'phoi_nang_ha', 'phoi', 'PHƠI NÂNG HẠ');
+        } else {
+          phoiAdvanceAmount = phoiRes.value;
+        }
+      }
+
+      // 6. DẦU (Lít) & Tiền dầu theo ngày chạy
+      const fuelRes = readNumericCell(getCell('fuel_liters', r), { liters: true });
+      if (fuelRes.error) reportCellError(fuelRes, 'fuel_liters', 'dau_liters', 'DẦU', { liters: true });
+      // Một chuyến không thể đổ hơn 1.000 lít: thường là gõ tiền vào cột DẦU (31/12/2026)
+      if (!fuelRes.error && fuelRes.value > 1000) {
+        fuelRes.error = 'TOO_MANY_LITERS';
+        pushIssue('LOI', 'dau_liters', 'fuel_liters', fuelRes.value, `${cellLabel('fuel_liters', 'DẦU')} ghi ${formatVnd(fuelRes.value)}, quá lớn cho số lít dầu của một chuyến. Có phải là số tiền gõ nhầm cột?`, null);
+        fuelRes.value = 0;
+      }
+      const fuelLiters = fuelRes.value;
+      const dailyFuelPrice = normalizedDate ? (fuelMap.get(normalizedDate) ?? null) : null;
+      const fuelCalc = calculateFuelCost(fuelLiters, dailyFuelPrice);
+
+      // 7. TIỀN ĐƯỜNG (BOT)
+      const tollRes = readNumericCell(getCell('toll_fee', r), { liters: false });
+      if (tollRes.error) reportCellError(tollRes, 'toll_fee', 'tien_duong', 'TIỀN ĐƯỜNG');
+      const tollFee = tollRes.value;
+
+      // 8. LẠCH HUYỆN & NX NGOÀI & PHÁT SINH & CƯỚC RA
+      const lachHuyen = String(getCell('lach_huyen', r)?.v || '').trim();
+      const nxNgoai = String(getCell('subcontractor_name', r)?.v || '').trim().toUpperCase();
+
+      const phatSinhRes = readNumericCell(getCell('other_costs', r), { liters: false });
+      let phatSinhTien = 0;
+      let nxPaidNote = '';
+      if (!phatSinhRes.empty) {
+        if (phatSinhRes.error === 'TEXT') {
+          if (isDaThanhToan(phatSinhRes.rawDisplay)) nxPaidNote = 'ĐÃ TT';
+          if (hasMoneyInPhatSinhText(phatSinhRes.rawDisplay)) {
+            const suggest = suggestMoney(phatSinhRes.rawDisplay);
+            const hint = suggest != null ? ` Có phải ${formatVnd(suggest)}?` : '';
+            pushIssue('LOI', 'other_costs', 'other_costs', phatSinhRes.rawDisplay, `${cellLabel('other_costs', 'PHÁT SINH')} ghi "${phatSinhRes.rawDisplay}", có chữ kèm số tiền nên web không cộng được.${hint}`, suggest);
+          } else if (!isDaThanhToan(phatSinhRes.rawDisplay)) {
+            pushIssue('NHAC', 'other_costs', 'other_costs', phatSinhRes.rawDisplay, `${cellLabel('other_costs', 'PHÁT SINH')} ghi "${phatSinhRes.rawDisplay}", chỉ có chữ nên web không cộng tiền nào.`, null);
+          }
+        } else if (phatSinhRes.error) {
+          reportCellError(phatSinhRes, 'other_costs', 'other_costs', 'PHÁT SINH');
+        } else {
+          phatSinhTien = phatSinhRes.value;
+        }
+      }
+
+      const cuocRaRes = readNumericCell(getCell('subcontractor_cost', r), { liters: false });
+      let cuocRa = 0;
+      let cuocRaDaTt = false;
+      if (!cuocRaRes.empty) {
+        if (cuocRaRes.error === 'TEXT' && isDaThanhToan(cuocRaRes.rawDisplay)) {
+          cuocRa = 0;
+          cuocRaDaTt = true;
+          pushIssue('NHAC', 'cuoc_ra', 'subcontractor_cost', cuocRaRes.rawDisplay, `${cellLabel('subcontractor_cost', 'CƯỚC RA')} ghi "${cuocRaRes.rawDisplay}", hiểu là nhà xe đã trả (cước ra = 0).`, null);
+        } else if (cuocRaRes.error) {
+          reportCellError(cuocRaRes, 'subcontractor_cost', 'cuoc_ra', 'CƯỚC RA');
+        } else {
+          cuocRa = cuocRaRes.value;
+        }
+      }
+
+      // 9. CƯỚC VÀO GỐC (Chưa VAT -> +8% VAT -> -17% nội bộ)
+      const cuocVaoRes = readNumericCell(getCell('base_revenue', r), { liters: false });
+      if (cuocVaoRes.empty) {
+        pushIssue('NHAC', 'cuoc_goc', 'base_revenue', '', `${cellLabel('base_revenue', 'CƯỚC VÀO')} để trống cước vào.`, null);
+      } else if (cuocVaoRes.error) {
+        reportCellError(cuocVaoRes, 'base_revenue', 'cuoc_goc', 'CƯỚC VÀO');
+      }
+      const cuocGoc = cuocVaoRes.value;
+      if (!cuocVaoRes.error && cuocGoc > 0 && cuocGoc < 100000) {
+        pushIssue('LOI', 'cuoc_goc', 'base_revenue', cuocGoc, `${cellLabel('base_revenue', 'CƯỚC VÀO')} ghi ${formatVnd(cuocGoc)}, nhỏ hơn 100.000đ (thường do gõ thiếu số 0).`, null);
+      } else if (!cuocVaoRes.error && cuocGoc > 50000000) {
+        pushIssue('NHAC', 'cuoc_goc', 'base_revenue', cuocGoc, `${cellLabel('base_revenue', 'CƯỚC VÀO')} ghi ${formatVnd(cuocGoc)}, vượt 50.000.000đ. Kiểm tra lại số tiền.`, null);
+      }
+      const fareCalc = calculateFareBreakdown(cuocGoc);
+
+      if (!customer && (cuocGoc > 0 || Boolean(cont))) {
+        pushIssue('LOI', 'customer_name', 'customer_name', '', `${cellLabel('customer_name', 'CHỦ HÀNG')} để trống dù dòng có cước vào hoặc số container.`, null);
+      }
+
+      // 10. ĐÃ TT & CỘT CUỐI (TƯƠI / X / CN 30 NGÀY)
+      const pClassified = classifyCustomerPaidCell(getCell('customer_paid', r), cuocGoc, cuocRa);
+      let customerPaymentStatus = pClassified.status;
+      if (!pClassified.understood) {
+        pushIssue('NHAC', 'customer_payment_status', 'customer_paid', pClassified.rawDisplay, `${cellLabel('customer_paid', 'ĐÃ TT')} ghi "${pClassified.rawDisplay}", không rõ trạng thái thanh toán.`, null);
+      }
+
+      const qRaw = String(getCell('payment_timing', r)?.v ?? '').trim();
+      const qVal = qRaw.toUpperCase();
+      const extraLastRaw = colMap.extra_last_col ? String(sheet[`${colMap.extra_last_col}${r}`]?.v ?? '').trim() : '';
+      const extraLastVal = extraLastRaw.toUpperCase();
+
+      // Cột TƯƠI (thời điểm thanh toán) — chủ dự án xác nhận 25/11/2026:
+      //   TƯƠI hoặc ĐỂ TRỐNG  = khách đã thanh toán (cước; tiền phơi hoàn ngay)
+      //   CN 30/60/90 NGÀY, X, "CHƯA", "... SAU ..." = khách trả sau -> còn nợ, cần nhắc khi đến hạn
+      // Cột ĐÃ TT ghi đã thanh toán / đối trừ vẫn được ưu tiên.
+      let paymentTerms = null;
+      let phoiTermType = 'CHUA_DAT';
+      const hasTimingCol = Boolean(colMap.payment_timing);
+      const timing = qVal || extraLastVal;
+      const timingRaw = qRaw || extraLastRaw;
+      const timingColKey = qVal ? 'payment_timing' : 'extra_last_col';
+      const foldedTiming = foldVietnamese(timing);
+      const isCreditTerm = /(^|\s)(CN|CONG NO)(\s|$|\d)/.test(foldedTiming) || /\d+\s*NGAY/.test(foldedTiming);
+      const isLater = foldedTiming === 'X' || foldedTiming.includes('CHUA') || foldedTiming.includes('SAU') || isCreditTerm;
+      const isTuoi = !isLater && foldedTiming.includes('TUOI');
+      const isBlankPaid = hasTimingCol && !timing;
+      if (isCreditTerm) {
+        paymentTerms = timing.slice(0, 60);
+        if (/30/.test(timing)) phoiTermType = 'CN_30_NGAY';
+      }
+      if (customerPaymentStatus === 'CHUA_TT' && isDaThanhToan(timing)) customerPaymentStatus = 'DA_TT';
+      if (isTuoi || isBlankPaid) {
+        if (customerPaymentStatus === 'CHUA_TT') customerPaymentStatus = 'TUOI';
+        phoiTermType = 'TUOI';
+      } else if (isLater && customerPaymentStatus === 'CHUA_TT' && (foldedTiming === 'X' || foldedTiming.includes('CHUA'))) {
+        // X / "chưa" = trả sau, CHƯA thu. Không ghi đè cột ĐÃ TT đã ghi thanh toán hoặc "ĐỐI TRỪ" (P22/Q22 tháng 1).
+        customerPaymentStatus = 'X';
+      }
+      if (timing && !isValidPaymentTiming(timingRaw)) {
+        pushIssue('NHAC', 'payment_terms', timingColKey, timingRaw, `${cellLabel(timingColKey, 'TƯƠI')} ghi "${timingRaw}", không thuộc giá trị hạn thanh toán chuẩn.`, null);
+      }
+
+      const notes = String(getCell('notes', r)?.v || getCell('notes', r)?.w || '').trim();
+
+      // Nhận diện xe nhà hay xe thuê ngoài
+      let isSub = 0;
+      let vehiclePlate = '';
+      let subName = '';
+      if (nxNgoai || cuocRa > 0 || cuocRaDaTt || isDaThanhToan(bksRaw) || bksRaw.includes('NGOÀI') || bksRaw.includes('ANH') || bksRaw.includes('EM')) {
+        isSub = 1;
+        subName = nxNgoai || bksRaw || 'NHÀ XE NGOÀI';
+        vehiclePlate = bksRaw.includes('15C') || bksRaw.includes('15H') ? bksRaw : 'XE NGOÀI';
+      } else {
+        vehiclePlate = bksRaw;
+      }
+
+      let rowMergedGroup = null;
+      for (const m of merges) {
+        if (r - 1 >= m.s.r && r - 1 <= m.e.r && m.s.r !== m.e.r) {
+          rowMergedGroup = `GROUP-${fileHash.slice(0, 12)}-${encodeURIComponent(selectedSheetName)}-${m.s.r + 1}-${m.e.r + 1}`;
+          break;
+        }
+      }
+
+      const numberErrors = issues.filter(i => i.level === 'LOI' && i.field !== 'trip_date').map(i => i.message);
+      rows.push({
+        source_cells: sourceCellsByRow.get(r) || {},
+        source_row: r,
+        stt,
+        stt_source: sttSource || stt,
+        raw_date: rawDate,
+        trip_date: normalizedDate,
+        date_warning: dateWarning,
+        issues,
+        ...(numberErrors.length ? { number_errors: numberErrors } : {}),
+        customer_name: customer,
+        route_name: route,
+        container_number: cont,
+        container_size: contSize,
+        container_type_raw: rawContCombined || contSize,
+        container_needs_classification: contNorm.needs_classification,
+        lift_on_location: liftOnLocation,
+        lift_on_fee: liftOnFee,
+        lift_off_location: liftOffLocation,
+        lift_off_fee: liftOffFee,
+        phoi_advance_amount: phoiAdvanceAmount,
+        phoi_raw_source_value: phoiRawSource,
+        phoi_is_non_financial_note: phoiIsNonFinancial,
+        phoi_payment_term_type: phoiTermType,
+        is_subcontractor: isSub,
+        vehicle_plate: vehiclePlate,
+        subcontractor_name: subName,
+        fuel_liters: fuelLiters,
+        fuel_unit_price: fuelCalc.fuel_unit_price,
+        fuel_cost: fuelCalc.fuel_cost,
+        is_fuel_price_missing: fuelCalc.is_fuel_price_missing,
+        toll_fee: tollFee,
+        other_costs: phatSinhTien,
+        subcontractor_cost: cuocRa,
+        base_revenue: fareCalc.cuoc_goc,
+        cuoc_goc: fareCalc.cuoc_goc,
+        trip_revenue: fareCalc.cuoc_goc,
+        vat_amount: fareCalc.vat_amount,
+        cuoc_co_vat: fareCalc.cuoc_co_vat,
+        khoan_tru_17: fareCalc.khoan_tru_17,
+        cuoc_sau_tru_17: fareCalc.cuoc_sau_tru_17,
+        customer_payment_status: customerPaymentStatus,
+        subcontractor_payment_status: (nxPaidNote || cuocRaDaTt) ? 'DA_TT' : 'CHUA_TT',
+        payment_terms: paymentTerms,
+        notes: notes ? `${notes}${lachHuyen ? ' | ' + lachHuyen : ''}` : lachHuyen,
+        group_id: rowMergedGroup,
+      });
+    }
+
+    // Nhắc hai dòng trong cùng sheet giống hệt ngày, khách, cont, tuyến, cước, xe
+    const seenRowKeys = new Map();
+    for (const row of rows) {
+      const dupKey = [
+        row.trip_date || '',
+        row.customer_name || '',
+        row.container_number || '',
+        row.route_name || '',
+        row.cuoc_goc ?? 0,
+        row.vehicle_plate || '',
+      ].join('|');
+      if (seenRowKeys.has(dupKey)) {
+        const firstRow = seenRowKeys.get(dupKey);
+        const colLetter = colMap.stt || colMap.trip_date || 'A';
+        row.issues.push({
+          level: 'NHAC',
+          field: 'duplicate',
+          cell: `${colLetter}${row.source_row}`,
+          header: 'TRÙNG DÒNG',
+          value: `Dòng ${firstRow}`,
+          message: `Dòng ${row.source_row} giống hệt dòng ${firstRow} (ngày, chủ hàng, số cont, tuyến, cước vào, xe). Kiểm tra có bị trùng không.`,
+          suggest: null,
+        });
+      } else {
+        seenRowKeys.set(dupKey, row.source_row);
+      }
+    }
+
+    // Phân loại cột có tiêu đề mà web không dùng -> source_only / unknown (+ NHAC trên từng dòng có số)
+    const mappedCols = new Set(
+      Object.values(colMap).filter(v => typeof v === 'string' && /^[A-Z]+$/.test(v))
+    );
+    const source_only = [];
+    const unknown = [];
+    for (const [col, header] of Object.entries(headers)) {
+      if (mappedCols.has(col) || isSttHeader(header)) continue;
+      if (isSourceOnlyHeader(header)) {
+        let count = 0;
+        for (const row of rows) {
+          const c = sheet[`${col}${row.source_row}`];
+          if (c && (c.f || (c.v !== undefined && c.v !== null && String(c.v).trim() !== ''))) count++;
+        }
+        source_only.push({ header, count });
+        continue;
+      }
+      let numbers = 0;
+      let texts = 0;
+      const numericRows = [];
+      for (const row of rows) {
+        const c = sheet[`${col}${row.source_row}`];
+        if (!c) continue;
+        if (c.t === 'e') { texts++; continue; }
+        const rawV = c.v ?? c.w;
+        if (rawV === undefined || rawV === null || (typeof rawV === 'string' && rawV.trim() === '')) continue;
+        const parsed = parseExcelNumber(rawV, false);
+        if (Number.isFinite(parsed)) {
+          numbers++;
+          numericRows.push({ row, value: parsed });
+        } else {
+          texts++;
+        }
+      }
+      if (numbers > 0) {
+        unknown.push({ col, header, numbers, texts });
+        for (const { row, value } of numericRows) {
+          row.issues.push({
+            level: 'NHAC',
+            field: `unknown_${col}`,
+            cell: `${col}${row.source_row}`,
+            header,
+            value,
+            message: `Ô ${col}${row.source_row} (${header}) có số ${formatVnd(value)} nhưng web chưa dùng cột này.`,
+            suggest: null,
+          });
+        }
+      }
+    }
+
+    return { rows, skippedEmptyRows, source_only, unknown, file_total: fileTotal };
+  }
+
+  static parseSheetForSync({ workbook: uploadedWorkbook = null, buffer = null, filename = '', sheetName = null }) {
+    const workbook = uploadedWorkbook || XLSX.read(buffer, { type: 'buffer', cellFormula: true, cellStyles: true });
+    const availableSheets = workbook.SheetNames || [];
+    if (sheetName && !availableSheets.includes(sheetName)) {
+      const trimmedMatch = availableSheets.find(n => String(n).trim() === String(sheetName).trim());
+      if (trimmedMatch) sheetName = trimmedMatch;
+    }
+    const selectedSheetName = sheetName || availableSheets[0];
+    const sheet = workbook.Sheets[selectedSheetName];
+    if (!sheet) throw new Error('Không tìm thấy sheet dữ liệu hợp lệ: ' + selectedSheetName);
+
+    const trimmedSheet = String(selectedSheetName || '').trim();
+    const mMatch = /^T(0?[1-9]|1[0-2])-(20\d{2}|\d{2})$/i.exec(trimmedSheet);
+    const month = mMatch
+      ? `${mMatch[2].length === 2 ? '20' + mMatch[2] : mMatch[2]}-${String(Number(mMatch[1])).padStart(2, '0')}`
+      : (excelMonthService.getAccountingMonth({ source_sheet: selectedSheetName }) || null);
+
+    const { headers, detected_mapping: colMap } = this.detectColumns(sheet);
+    const fileHash = buffer
+      ? createHash('sha256').update(buffer).digest('hex')
+      : createHash('sha256').update(String(filename || trimmedSheet)).digest('hex');
+    let baselineHash = null;
+    if (buffer) {
+      try {
+        baselineHash = createHash('sha256')
+          .update(fs.readFileSync(excelMonthService.excelPath || process.env.EXCEL_PATH || new URL('../../../tháng 1.xlsx', import.meta.url)))
+          .digest('hex');
+      } catch (_) { baselineHash = null; }
+    }
+    const isThang1Structure = baselineHash !== null && fileHash === baselineHash;
+
+    const { rows, source_only, unknown, file_total } = this._parseSheetRows({
+      workbook,
+      sheet,
+      selectedSheetName,
+      filename,
+      colMap,
+      headers,
+      fileHash,
+      isThang1Structure,
+      throwOnBadDate: false,
+    });
+
+    this.assignRowSignatures(rows);
+    return {
+      sheet: trimmedSheet,
+      month,
+      rows,
+      col_map: colMap,
+      source_only,
+      unknown,
+      file_total,
     };
   }
 
@@ -320,311 +968,31 @@ export class ExcelImportService {
       throw new Error(`Sheet "${selectedSheetName}": không nhận diện được cột ngày chạy. Dùng tiêu đề "NGÀY CHẠY", "NGÀY" hoặc ghép đúng cột ngày chạy.`);
     }
 
-    const merges = sheet['!merges'] || [];
-    const fileHash = createHash('sha256').update(buffer).digest('hex');
+    const fileHash = buffer
+      ? createHash('sha256').update(buffer).digest('hex')
+      : createHash('sha256').update(String(filename || selectedSheetName)).digest('hex');
     // Thiếu file mẫu tháng 1 thì coi như không phải mẫu tháng 1, không làm hỏng việc xem trước (29/11/2026)
     let baselineHash = null;
-    try {
-      baselineHash = createHash('sha256')
-        .update(fs.readFileSync(excelMonthService.excelPath || process.env.EXCEL_PATH || new URL('../../../tháng 1.xlsx', import.meta.url)))
-        .digest('hex');
-    } catch (_) { baselineHash = null; }
-    const isThang1Structure = baselineHash !== null && fileHash === baselineHash;
-    const fuelMap = getFuelPriceMap();
-    const sheetMonth = excelMonthService.getAccountingMonth({ source_sheet: selectedSheetName });
-    const sheetYear = Number(sheetMonth.slice(0, 4)) || 2026;
-
-    const sourceCellsByRow = new Map();
-    for (const [address, cell] of Object.entries(sheet)) {
-      if (!/^[A-Z]+\d+$/.test(address) || (cell.v == null && !cell.f)) continue;
-      const rowNumber = XLSX.utils.decode_cell(address).r + 1;
-      if (!sourceCellsByRow.has(rowNumber)) sourceCellsByRow.set(rowNumber, {});
-      sourceCellsByRow.get(rowNumber)[address] = { value: cell.v ?? null, ...(cell.f ? { formula: cell.f } : {}) };
-    }
-    const rows = [];
-    const skippedEmptyRows = [];
-    const startRow = colMap.data_start_row || 3;
-    const maxRow = Math.min(10000, XLSX.utils.decode_range(sheet['!ref'] || 'A1:Z100').e.r + 1);
-
-    const getCell = (colKey, rowNum) => {
-      const colLetter = colMap[colKey];
-      if (!colLetter) return undefined;
-      return sheet[`${colLetter}${rowNum}`];
-    };
-
-    for (let r = startRow; r <= maxRow; r++) {
-      const sttCell = getCell('stt', r);
-      // Excel stores a merged date only in the top-left cell of its merge.
-      let dateCell = getCell('trip_date', r);
-      if (dateCell?.v == null || String(dateCell.v).trim() === '') {
-        const dateCol = XLSX.utils.decode_col(colMap.trip_date);
-        const mergedDate = merges.find(m => m.s.c === dateCol && m.e.c === dateCol && m.s.r <= r - 1 && m.e.r >= r - 1);
-        if (mergedDate) dateCell = sheet[XLSX.utils.encode_cell(mergedDate.s)];
-      }
-      if ((!sttCell || sttCell.v === undefined || sttCell.v === null || sttCell.v === '') && !dateCell) {
-        continue;
-      }
-
-      // Monthly templates may pre-number otherwise completely empty rows.
-      const hasRowData = Object.entries(colMap).some(([key, col]) => {
-        if (key === 'stt' || typeof col !== 'string' || !/^[A-Z]+$/.test(col)) return false;
-        const cell = sheet[`${col}${r}`];
-        return cell?.f || (cell?.v != null && String(cell.v).trim() !== '');
-      });
-      if (!hasRowData) {
-        if (sttCell?.v != null && String(sttCell.v).trim() !== '') {
-          skippedEmptyRows.push(r);
-        }
-        continue;
-      }
-
-      // Check if it's a summary/footer row (e.g. "TỔNG", "THÁNG 8 -")
-      const colAVal = String(sheet[`A${r}`]?.v || '').trim().toUpperCase();
-      const colBVal = String(sheet[`B${r}`]?.v || '').trim().toUpperCase();
-      if ((colAVal.startsWith('TỔNG') || colBVal.startsWith('TỔNG') || colBVal.startsWith('THÁNG')) && !getCell('container_number', r)?.v) {
-        continue;
-      }
-
-      let stt = parseInt(sttCell?.v, 10);
-      const sttSource = sttCell?.v != null ? String(sttCell.v).trim() : null;
-      if (isNaN(stt) || stt <= 0) {
-        // If STT is missing or not a number, row is only valid if it has date AND core trip data
-        const hasCoreTripData = Boolean(
-          getCell('customer_name', r)?.v ||
-          getCell('container_number', r)?.v ||
-          getCell('base_revenue', r)?.v
-        );
-        if (!hasCoreTripData) {
-          continue;
-        }
-        stt = rows.length + 1;
-      }
-
-      // 1. Ngày tháng
-      let rawDate = dateCell?.v ?? dateCell?.w ?? '';
-      let normalizedDate, sourceDate;
+    if (buffer) {
       try {
-        if (typeof rawDate === 'number') {
-          const date1904 = workbook.Workbook?.WBProps?.date1904;
-          const d = XLSX.SSF.parse_date_code(rawDate, { date1904: date1904 === true || date1904 === 1 || date1904 === '1' });
-          if (!d) throw new Error('Giá trị ngày Excel không hợp lệ');
-          rawDate = `${d.d}/${d.m}/${d.y}`;
-        }
-        sourceDate = this.normalizeDateString(rawDate, false, sheetYear);
-        // Chỉ sửa 01/2025 gõ nhầm của bảng tháng 1/2026; ngày lệch khác giữ nguyên và cảnh báo.
-        const isJanuary2026Sheet = /^T0?1[-_ ](?:20)?26$/i.test(selectedSheetName.trim());
-        normalizedDate = this.normalizeDateString(rawDate, isThang1Structure || isJanuary2026Sheet || String(filename || '').toLowerCase().includes('tháng 1'), sheetYear);
-      } catch (error) {
-        throw new Error(`Sheet "${selectedSheetName}", dòng ${r}, ô ${colMap.trip_date}${r}: ${error.message}. Kiểm tra ngày chạy của dòng này; ngày gộp phải nằm trong ô gộp thực tế.`);
-      }
-
-      // 2. Chủ hàng & Tuyến & Cont & BKS
-      const customer = String(getCell('customer_name', r)?.v || '').trim().toUpperCase();
-      const route = String(getCell('route_name', r)?.v || '').trim();
-      const cont = String(getCell('container_number', r)?.v || '').trim().toUpperCase();
-      const bksRaw = String(getCell('vehicle_plate', r)?.v || '').trim().toUpperCase();
-
-      // 3. Loại cont (Bảo toàn 40FR, 40RF, 45, 20DC, 40DC, 40HC, và giá trị lạ như 15H00267)
-      let rawContCombined = '';
-      let defaultHint = '';
-      if (colMap.container_type_col) {
-        rawContCombined = String(getCell('container_type_col', r)?.v || '').trim();
-        defaultHint = rawContCombined;
-      } else {
-        const gVal = colMap.cont_40 ? String(getCell('cont_40', r)?.v || '').trim() : '';
-        const hVal = colMap.cont_20 ? String(getCell('cont_20', r)?.v || '').trim() : '';
-        rawContCombined = gVal || hVal || '';
-        defaultHint = gVal ? '40' : hVal ? '20' : '';
-      }
-      const contNorm = rawContCombined
-        ? normalizeContainerType(rawContCombined, defaultHint || '40DC')
-        : { container_code: '', raw_container_type: '', needs_classification: false };
-      const contSize = contNorm.container_code || (rawContCombined ? '40DC' : '');
-
-      // 4. NÂNG & HẠ: 4 ô độc lập (nơi nâng, phí nâng, nơi hạ, phí hạ).
-      // Mẫu cũ chỉ có 1 cột NÂNG/HẠ: chữ -> tên nơi, số -> phí.
-      const parseLift = (placeKey, feeKey, r) => {
-        let location = null;
-        let fee = 0;
-        const placeVal = getCell(placeKey, r)?.v;
-        if (placeVal !== undefined && placeVal !== null && placeVal !== '') {
-          if (Number.isFinite(excelNumber(placeVal))) {
-            fee = toIntVnd(excelNumber(placeVal));
-          } else {
-            location = String(placeVal).trim();
-          }
-        }
-        const feeVal = getCell(feeKey, r)?.v;
-        if (feeVal !== undefined && feeVal !== null && String(feeVal).trim() !== '') {
-          fee = Math.max(0, toIntVnd(excelNumber(feeVal)));
-        }
-        return { location, fee };
-      };
-      const { location: liftOnLocation, fee: liftOnFee } = parseLift('lift_on', 'lift_on_fee_col', r);
-      const { location: liftOffLocation, fee: liftOffFee } = parseLift('lift_off', 'lift_off_fee_col', r);
-
-      // 5. PHƠI NÂNG HẠ (Tiền phơi trả hộ chủ hàng; giữ nguyên chữ "K MẤT" làm ghi chú nguồn)
-      let phoiAdvanceAmount = 0;
-      let phoiRawSource = '';
-      let phoiIsNonFinancial = false;
-      const phoiVal = getCell('phoi_nang_ha', r)?.v;
-      if (phoiVal !== undefined && phoiVal !== null && String(phoiVal).trim() !== '') {
-        const phoiStr = String(phoiVal).trim();
-        const numericClean = excelNumber(phoiVal);
-        if (Number.isFinite(numericClean)) {
-          phoiAdvanceAmount = Math.max(0, toIntVnd(numericClean));
-        } else {
-          phoiRawSource = phoiStr;
-          phoiIsNonFinancial = true; // Ví dụ: "K MẤT" -> không tạo nợ
-        }
-      }
-
-      // 6. DẦU (Lít) & Tiền dầu theo ngày chạy
-      const numberErrors = [];
-      const readNumber = (key, label, liters = false) => {
-        const cell = getCell(key, r);
-        const value = cell?.v ?? cell?.w;
-        const parsed = excelNumber(value, liters);
-        if (!Number.isFinite(parsed)) {
-          numberErrors.push(`Dòng ${r}, ô ${colMap[key]}${r}: không đọc được ${label} “${value}”. Sửa ô trước khi nhập.`);
-          return 0;
-        }
-        return liters ? parsed : Math.max(0, toIntVnd(parsed));
-      };
-      const fuelLiters = readNumber('fuel_liters', 'lượng dầu', true);
-      const dailyFuelPrice = fuelMap.get(normalizedDate) ?? null;
-      const fuelCalc = calculateFuelCost(fuelLiters, dailyFuelPrice);
-
-      // 7. TIỀN ĐƯỜNG (BOT)
-      const tienDuongVal = getCell('toll_fee', r)?.v;
-      const tollFee = tienDuongVal !== undefined && tienDuongVal !== null && tienDuongVal !== ''
-        ? Math.max(0, toIntVnd(excelNumber(tienDuongVal)))
-        : 0;
-
-      // 8. LẠCH HUYỆN & NX NGOÀI & PHÁT SINH & CƯỚC RA
-      const lachHuyen = String(getCell('lach_huyen', r)?.v || '').trim();
-      const nxNgoai = String(getCell('subcontractor_name', r)?.v || '').trim().toUpperCase();
-
-      const phatSinhVal = getCell('other_costs', r)?.v;
-      let phatSinhTien = 0;
-      let nxPaidNote = '';
-      if (Number.isFinite(excelNumber(phatSinhVal))) {
-        phatSinhTien = Math.max(0, toIntVnd(excelNumber(phatSinhVal)));
-      } else if (phatSinhVal && String(phatSinhVal).toUpperCase().includes('ĐÃ TT')) {
-        nxPaidNote = 'ĐÃ TT';
-      }
-
-      const cuocRa = readNumber('subcontractor_cost', 'cước ra');
-
-      // 9. CƯỚC VÀO GỐC (Chưa VAT -> +8% VAT -> -17% nội bộ)
-      const cuocGoc = readNumber('base_revenue', 'cước vào');
-      const fareCalc = calculateFareBreakdown(cuocGoc);
-
-      // 10. ĐÃ TT & CỘT CUỐI (TƯƠI / X / CN 30 NGÀY)
-      const pVal = String(getCell('customer_paid', r)?.v || '').trim().toUpperCase();
-      let customerPaymentStatus = 'CHUA_TT';
-      if (pVal.includes('ĐỐI TRỪ') || pVal.includes('DOI TRU')) customerPaymentStatus = 'DOI_TRU';
-      else if (pVal.includes('ĐÃ THANH TOÁN') || pVal.includes('DA THANH TOAN') || pVal.includes('ĐÃ TT')) customerPaymentStatus = 'DA_TT';
-
-      const qVal = String(getCell('payment_timing', r)?.v || '').trim().toUpperCase();
-      const extraLastVal = colMap.extra_last_col ? String(sheet[`${colMap.extra_last_col}${r}`]?.v || '').trim().toUpperCase() : '';
-      const combinedTiming = [qVal, pVal, extraLastVal].join(' | ');
-
-      // Cột TƯƠI (thời điểm thanh toán) — chủ dự án xác nhận 25/11/2026:
-      //   TƯƠI hoặc ĐỂ TRỐNG  = khách đã thanh toán (cước; tiền phơi hoàn ngay)
-      //   CN 30/60/90 NGÀY, X, "CHƯA", "... SAU ..." = khách trả sau -> còn nợ, cần nhắc khi đến hạn
-      // Cột ĐÃ TT ghi đã thanh toán / đối trừ vẫn được ưu tiên.
-      let paymentTerms = null;
-      let phoiTermType = 'CHUA_DAT';
-      const hasTimingCol = Boolean(colMap.payment_timing);
-      const timing = qVal || extraLastVal;
-      const isCreditTerm = /(^|\s)(CN|CÔNG NỢ|CONG NO)(\s|$|\d)/.test(timing);
-      const isLater = timing === 'X' || timing.includes('CHƯA') || timing.includes('CHUA') || timing.includes('SAU') || isCreditTerm;
-      const isTuoi = !isLater && (timing.includes('TƯƠI') || timing.includes('TUOI'));
-      const isBlankPaid = hasTimingCol && !timing;
-      if (isCreditTerm) {
-        paymentTerms = timing.slice(0, 60);
-        if (/30/.test(timing)) phoiTermType = 'CN_30_NGAY';
-      }
-      if (customerPaymentStatus === 'CHUA_TT' && (timing.includes('ĐÃ TT') || timing.includes('ĐÃ THANH TOÁN'))) customerPaymentStatus = 'DA_TT';
-      if (isTuoi || isBlankPaid) {
-        if (customerPaymentStatus === 'CHUA_TT') customerPaymentStatus = 'TUOI';
-        phoiTermType = 'TUOI';
-      } else if (isLater && customerPaymentStatus === 'CHUA_TT' && (timing === 'X' || timing.includes('CHƯA') || timing.includes('CHUA'))) {
-        // X / "chưa" = trả sau, CHƯA thu. Không ghi đè cột ĐÃ TT đã ghi thanh toán hoặc "ĐỐI TRỪ" (P22/Q22 tháng 1).
-        customerPaymentStatus = 'X';
-      }
-      void combinedTiming;
-
-      const notes = String(getCell('notes', r)?.v || getCell('notes', r)?.w || '').trim();
-
-      // Nhận diện xe nhà hay xe thuê ngoài
-      let isSub = 0;
-      let vehiclePlate = '';
-      let subName = '';
-      if (nxNgoai || cuocRa > 0 || bksRaw.includes('ĐÃ TT') || bksRaw.includes('NGOÀI') || bksRaw.includes('ANH') || bksRaw.includes('EM')) {
-        isSub = 1;
-        subName = nxNgoai || bksRaw || 'NHÀ XE NGOÀI';
-        vehiclePlate = bksRaw.includes('15C') || bksRaw.includes('15H') ? bksRaw : 'XE NGOÀI';
-      } else {
-        vehiclePlate = bksRaw;
-      }
-
-      let rowMergedGroup = null;
-      for (const m of merges) {
-        if (r - 1 >= m.s.r && r - 1 <= m.e.r && m.s.r !== m.e.r) {
-          rowMergedGroup = `GROUP-${fileHash.slice(0, 12)}-${encodeURIComponent(selectedSheetName)}-${m.s.r + 1}-${m.e.r + 1}`;
-          break;
-        }
-      }
-
-      rows.push({
-        source_cells: sourceCellsByRow.get(r) || {},
-        source_row: r,
-        stt,
-        stt_source: sttSource || stt,
-        raw_date: rawDate,
-        trip_date: normalizedDate,
-        date_warning: excelSheetDateWarning(sourceDate, selectedSheetName),
-        ...(numberErrors.length ? { number_errors: numberErrors } : {}),
-        customer_name: customer,
-        route_name: route,
-        container_number: cont,
-        container_size: contSize,
-        container_type_raw: rawContCombined || contSize,
-        container_needs_classification: contNorm.needs_classification,
-        lift_on_location: liftOnLocation,
-        lift_on_fee: liftOnFee,
-        lift_off_location: liftOffLocation,
-        lift_off_fee: liftOffFee,
-        phoi_advance_amount: phoiAdvanceAmount,
-        phoi_raw_source_value: phoiRawSource,
-        phoi_is_non_financial_note: phoiIsNonFinancial,
-        phoi_payment_term_type: phoiTermType,
-        is_subcontractor: isSub,
-        vehicle_plate: vehiclePlate,
-        subcontractor_name: subName,
-        fuel_liters: fuelLiters,
-        fuel_unit_price: fuelCalc.fuel_unit_price,
-        fuel_cost: fuelCalc.fuel_cost,
-        is_fuel_price_missing: fuelCalc.is_fuel_price_missing,
-        toll_fee: tollFee,
-        other_costs: phatSinhTien,
-        subcontractor_cost: cuocRa,
-        base_revenue: fareCalc.cuoc_goc,
-        cuoc_goc: fareCalc.cuoc_goc,
-        trip_revenue: fareCalc.cuoc_goc,
-        vat_amount: fareCalc.vat_amount,
-        cuoc_co_vat: fareCalc.cuoc_co_vat,
-        khoan_tru_17: fareCalc.khoan_tru_17,
-        cuoc_sau_tru_17: fareCalc.cuoc_sau_tru_17,
-        customer_payment_status: customerPaymentStatus,
-        subcontractor_payment_status: nxPaidNote ? 'DA_TT' : 'CHUA_TT',
-        payment_terms: paymentTerms,
-        notes: notes ? `${notes}${lachHuyen ? ' | ' + lachHuyen : ''}` : lachHuyen,
-        group_id: rowMergedGroup,
-      });
+        baselineHash = createHash('sha256')
+          .update(fs.readFileSync(excelMonthService.excelPath || process.env.EXCEL_PATH || new URL('../../../tháng 1.xlsx', import.meta.url)))
+          .digest('hex');
+      } catch (_) { baselineHash = null; }
     }
+    const isThang1Structure = baselineHash !== null && fileHash === baselineHash;
+
+    const { rows, skippedEmptyRows } = this._parseSheetRows({
+      workbook,
+      sheet,
+      selectedSheetName,
+      filename,
+      colMap,
+      headers,
+      fileHash,
+      isThang1Structure,
+      throwOnBadDate: true,
+    });
 
     // ĐỐI CHIẾU CHỐNG TRÙNG VỚI CƠ SỞ DỮ LIỆU HIỆN CÓ (Trùng số cont khác ngày/cuốc KHÔNG bị xóa)
     const duplicates = [];
@@ -811,7 +1179,7 @@ export class ExcelImportService {
   /**
    * Thực hiện nạp toàn bộ danh sách dòng đã duyệt vào cơ sở dữ liệu
    */
-  static commitImport({ rows, filename, sheetName, fileHash = null, user, ipAddress = null, confirmDuplicates = false }) {
+  static commitImport({ rows, filename, sheetName, fileHash = null, user, ipAddress = null, confirmDuplicates = false, skipFileCheck = false }) {
     // Tên sheet trong file có thể có khoảng trắng cuối ("T11-2026 "); chỉ lưu bản đã trim.
     const storedSheetName = String(sheetName || '').trim() || null;
     if (!Array.isArray(rows) || rows.length === 0) {
@@ -822,8 +1190,10 @@ export class ExcelImportService {
     if (invalid) throw Error(invalid.number_errors[0]);
 
     const signature = fileHash || createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-    const previous = db.prepare("SELECT id,total_rows FROM import_batches WHERE file_hash=? AND status='ACTIVE'").get(signature);
-    if (previous) return { batch_id: previous.id, inserted_count: 0, already_imported: true };
+    if (!skipFileCheck) {
+      const previous = db.prepare("SELECT id,total_rows FROM import_batches WHERE file_hash=? AND status='ACTIVE'").get(signature);
+      if (previous) return { batch_id: previous.id, inserted_count: 0, already_imported: true };
+    }
     const batchId = uuidv4();
     const now = new Date().toISOString();
 
@@ -834,9 +1204,8 @@ export class ExcelImportService {
     const MASTER_TABLES = ['customers', 'vehicles', 'routes', 'subcontractors', 'ports'];
     const masterBefore = {};
     for (const t of MASTER_TABLES) masterBefore[t] = new Set(db.prepare(`SELECT id FROM ${t}`).all().map((x) => x.id));
-    db.exec('BEGIN TRANSACTION;');
     let skippedDuplicates = 0;
-    try {
+    const emptyResult = db.transaction(() => {
       this.assignRowSignatures(rows.filter((r) => !r.row_signature));
       const liveSigs = this.loadImportedSignatures();
       for (const r of rows) {
@@ -892,11 +1261,12 @@ export class ExcelImportService {
           ipAddress,
         });
 
+        const { issues: _omitIssues, ...rawRow } = r;
         db.prepare(`
           UPDATE trips 
           SET source_file = ?, source_sheet = ?, source_row = ?, raw_data = ?, updated_at = created_at
           WHERE id = ?
-        `).run(filename || null, storedSheetName, r.source_row || null, JSON.stringify({ batch_id: batchId, ...r }), created.id);
+        `).run(filename || null, storedSheetName, r.source_row || null, JSON.stringify({ batch_id: batchId, ...rawRow }), created.id);
 
         insertedTrips.push(created);
 
@@ -923,6 +1293,10 @@ export class ExcelImportService {
         }
       }
 
+      if (insertedTrips.length === 0) {
+        return { batch_id: null, inserted_count: 0, skipped_duplicates: skippedDuplicates, already_imported: true };
+      }
+
       db.prepare(`
         INSERT INTO import_batches (
           id, batch_name, file_name, sheet_name, total_rows, total_revenue, total_cost, created_by, status, created_at
@@ -939,20 +1313,14 @@ export class ExcelImportService {
         now
       );
 
-      if (insertedTrips.length === 0) {
-        db.exec('ROLLBACK;');
-        return { batch_id: null, inserted_count: 0, skipped_duplicates: skippedDuplicates, already_imported: true };
-      }
       const createdMaster = {};
       for (const t of MASTER_TABLES) {
         createdMaster[t] = db.prepare(`SELECT id FROM ${t}`).all().map((x) => x.id).filter((id) => !masterBefore[t].has(id));
       }
       db.prepare('UPDATE import_batches SET file_hash=?, notes=? WHERE id=?').run(signature, JSON.stringify({ created_master: createdMaster }), batchId);
-      db.exec('COMMIT;');
-    } catch (err) {
-      db.exec('ROLLBACK;');
-      throw err;
-    }
+      return null;
+    })();
+    if (emptyResult) return emptyResult;
 
     broadcastPLUpdate('TRIP_CREATED', {
       trigger: 'EXCEL_IMPORTED',
@@ -982,9 +1350,8 @@ export class ExcelImportService {
     let createdMaster = {};
     try { createdMaster = JSON.parse(batch.notes || '{}').created_master || {}; } catch { createdMaster = {}; }
     const masterCleanup = { deleted: {}, kept_in_use: {} };
-    db.exec('BEGIN TRANSACTION;');
     let deletedCount = 0;
-    try {
+    db.transaction(() => {
       const trips = db
         .prepare('SELECT * FROM trips WHERE raw_data LIKE ?')
         .all(`%${batchId}%`)
@@ -1063,13 +1430,8 @@ export class ExcelImportService {
         created_master: createdMaster,
         master_cleanup: masterCleanup,
       }), batchId);
-
-      db.exec('COMMIT;');
-      invalidateExcelMonthCache();
-    } catch (e) {
-      db.exec('ROLLBACK;');
-      throw e;
-    }
+    })();
+    invalidateExcelMonthCache();
 
     return {
       success: true,

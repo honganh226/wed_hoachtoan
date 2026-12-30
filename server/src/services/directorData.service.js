@@ -231,34 +231,97 @@ function validate(config,value){
  }
  return clean;
 }
+// lo = ghi theo lô từ Excel: tiền trả nhà xe gửi kèm được giữ, loại cont ghi cả cột nguồn. saveEntity giữ hành vi cũ.
+function normalizeTripValues(old, values, lo = false) {
+ const clean = validate(entities.trips, { ...(old || {}), ...values });
+ // Đồng bộ cuoc_goc và cuoc_vao (cả hai đều là cước gốc chưa VAT)
+ if (values.cuoc_goc !== undefined && values.cuoc_vao === undefined) clean.cuoc_vao = clean.cuoc_goc;
+ if (values.cuoc_vao !== undefined && values.cuoc_goc === undefined) clean.cuoc_goc = clean.cuoc_vao;
+ const fare = calculateFareBreakdown(clean.cuoc_goc ?? clean.cuoc_vao ?? 0);
+ clean.cuoc_goc = fare.cuoc_goc;
+ clean.cuoc_vao = fare.cuoc_goc;
+
+ if (values.customer_payment_status && values.customer_payment_status !== old?.customer_payment_status) {
+  // Ghi theo lô gửi rõ số tiền thì giữ đúng số đó; form trên web gửi lại số cũ nên coi như chưa nhập.
+  if (values.received_amount === undefined || (!lo && clean.received_amount === old?.received_amount)) clean.received_amount = ['TUOI', 'DA_TT'].includes(clean.customer_payment_status) ? fare.cuoc_goc : 0;
+  if (values.offset_amount === undefined || (!lo && clean.offset_amount === old?.offset_amount)) clean.offset_amount = clean.customer_payment_status === 'DOI_TRU' ? fare.cuoc_goc : 0;
+ }
+ if (values.customer_paid_date !== undefined && clean.customer_paid_date) {
+  if (!isValidCalendarDate(clean.customer_paid_date)) throw Error('Ngày khách trả tiền không hợp lệ');
+  if (clean.customer_paid_date > getVietnamTodayIso()) throw Error('Ngày khách trả tiền không được ở tương lai');
+ }
+ if (!clean.received_amount || !clean.customer_paid_date) clean.customer_paid_date = null;
+ if (values.customer_due_date !== undefined && clean.customer_due_date) {
+  if (!isValidCalendarDate(clean.customer_due_date)) throw Error('Hạn trả không hợp lệ');
+ }
+ if (!clean.customer_due_date) clean.customer_due_date = null;
+ if (values.subcontractor_payment_status && values.subcontractor_payment_status !== old?.subcontractor_payment_status) {
+  if (!lo || values.sub_paid_amount === undefined) {
+   clean.sub_paid_amount = clean.subcontractor_payment_status === 'DA_TT' ? clean.cuoc_ra : 0;
+  }
+ }
+ return { clean, fare };
+}
+
+function writeTripRecord(id, old, values, clean, fare, user, reason, lo = false) {
+ if (!old) {
+  const created = createTrip({
+   tripData: {
+    trip_date: clean.trip_date, customer_name: clean.customer_name, route_name: clean.route_name,
+    vehicle_plate: clean.vehicle_plate, driver_name: clean.driver_name, container_number: clean.container_number,
+    container_size: clean.container_size, base_revenue: fare.cuoc_goc, trip_revenue: fare.cuoc_goc,
+    lift_on_location: clean.lift_on_location, lift_on_fee: clean.lift_on_fee,
+    lift_off_location: clean.lift_off_location, lift_off_fee: clean.lift_off_fee,
+    subcontractor_cost: clean.cuoc_ra, is_subcontractor: clean.is_subcontractor,
+    subcontractor_name: clean.subcontractor_name, toll_fee: clean.tien_duong, port_fee: clean.port_fee,
+    parking_fee: clean.parking_fee, handling_fee: clean.handling_fee, meal_allowance: clean.meal_allowance,
+    other_costs: clean.other_costs, fuel_liters: clean.dau_liters,
+    customer_payment_status: clean.customer_payment_status,
+    subcontractor_payment_status: clean.subcontractor_payment_status,
+    payment_terms: clean.payment_terms, source_type: 'MANUAL', notes: clean.notes_r
+   },
+   user
+  });
+  id = created.id;
+ }
+ if (old?.trip_date) assertPeriodOpen(String(old.trip_date).slice(0, 10));
+ if (clean.trip_date) assertPeriodOpen(String(clean.trip_date).slice(0, 10));
+ if (Number(clean.received_amount || 0) + Number(clean.offset_amount || 0) > fare.cuoc_goc) throw Error('Tiền thu và đối trừ vượt cước gốc (khách không trả VAT)');
+ if (Number(clean.sub_paid_amount || 0) > clean.cuoc_ra) throw Error('Tiền trả nhà xe vượt cước ra');
+ const dbTrip = db.prepare('SELECT * FROM trips WHERE id=?').get(id);
+ if (dbTrip && old) {
+  assertTripOpen(dbTrip);
+  const columns = {
+   cuoc_goc: 'base_revenue', cuoc_vao: 'base_revenue', cuoc_ra: 'subcontractor_cost',
+   tien_duong: 'toll_fee', dau_liters: 'fuel_liters', notes_r: 'notes',
+   ...(lo ? { container_size: 'container_type_raw' } : {})
+  };
+  const updateData = { phoi_customer_sync_mode: values.phoi_customer_sync_mode, sync_open_advances_customer: values.sync_open_advances_customer };
+  for (const key of Object.keys(clean)) {
+   if (Object.hasOwn(values, key)) updateData[columns[key] || key] = lo && key === 'container_size' ? (clean[key] ?? '') : clean[key];
+  }
+  updateTrip({ tripId: id, updateData, user, reason });
+  if (lo && Object.hasOwn(values, 'container_size')) {
+   const contNorm = normalizeContainerType(clean.container_size, clean.container_size);
+   db.prepare('UPDATE containers SET container_size = ?, container_type = ? WHERE trip_id = ? AND is_second_cont = 0')
+    .run(contNorm.container_size || '', contNorm.container_kind || '', id);
+  }
+ }
+ db.prepare('INSERT INTO director_records(entity,record_id,value) VALUES(?,?,?) ON CONFLICT(entity,record_id) DO UPDATE SET value=excluded.value').run('trips', id, JSON.stringify(clean));
+ return id;
+}
+
 export function saveEntity(entity,id,values,expectedVersion,user,reason='',{historyMode='compact'}={}){
  const c=entities[entity];if(!c)throw Error('Danh mục không hợp lệ');
  const old=id?rowsFor(entity).find(r=>r.id===id):null;
  if(id&&!old)throw Error('Không tìm thấy dữ liệu');
  if(old&&version(old)!==expectedVersion){const e=Error('Dữ liệu đã được sửa ở nơi khác. Tải lại trước khi sửa tiếp.');e.status=409;throw e;}
- const clean=validate(c,{...(old||{}),...values});const now=new Date().toISOString();
+ const now=new Date().toISOString();
+ let clean, fare;
  if(c.business){
-   // Đồng bộ cuoc_goc và cuoc_vao (cả hai đều là cước gốc chưa VAT)
-   if(values.cuoc_goc !== undefined && values.cuoc_vao === undefined) clean.cuoc_vao = clean.cuoc_goc;
-   if(values.cuoc_vao !== undefined && values.cuoc_goc === undefined) clean.cuoc_goc = clean.cuoc_vao;
-   const fare = calculateFareBreakdown(clean.cuoc_goc ?? clean.cuoc_vao ?? 0);
-   clean.cuoc_goc = fare.cuoc_goc;
-   clean.cuoc_vao = fare.cuoc_goc;
-
-   if(values.customer_payment_status && values.customer_payment_status!==old?.customer_payment_status){
-     if(values.received_amount===undefined||clean.received_amount===old?.received_amount)clean.received_amount=['TUOI','DA_TT'].includes(clean.customer_payment_status)?fare.cuoc_goc:0;
-     if(values.offset_amount===undefined||clean.offset_amount===old?.offset_amount)clean.offset_amount=clean.customer_payment_status==='DOI_TRU'?fare.cuoc_goc:0;
-   }
-   if (values.customer_paid_date !== undefined && clean.customer_paid_date) {
-     if (!isValidCalendarDate(clean.customer_paid_date)) throw Error('Ngày khách trả tiền không hợp lệ');
-     if (clean.customer_paid_date > getVietnamTodayIso()) throw Error('Ngày khách trả tiền không được ở tương lai');
-   }
-   if (!clean.received_amount || !clean.customer_paid_date) clean.customer_paid_date = null;
-   if (values.customer_due_date !== undefined && clean.customer_due_date) {
-     if (!isValidCalendarDate(clean.customer_due_date)) throw Error('Hạn trả không hợp lệ');
-   }
-   if (!clean.customer_due_date) clean.customer_due_date = null;
-   if(values.subcontractor_payment_status && values.subcontractor_payment_status!==old?.subcontractor_payment_status)clean.sub_paid_amount=clean.subcontractor_payment_status==='DA_TT'?clean.cuoc_ra:0;
+   ({ clean, fare } = normalizeTripValues(old, values));
+ }else{
+   clean=validate(c,{...(old||{}),...values});
  }
  if (entity === 'expenses') {
    if (!old && !clean.source_component) clean.source_component = expenseSourceComponent(clean.expense_type);
@@ -276,22 +339,7 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason='',{hist
     }
   }
   if(c.business){
-   const fare = calculateFareBreakdown(clean.cuoc_goc ?? clean.cuoc_vao ?? 0);
-   if(!old){const created=createTrip({tripData:{trip_date:clean.trip_date,customer_name:clean.customer_name,route_name:clean.route_name,vehicle_plate:clean.vehicle_plate,driver_name:clean.driver_name,container_number:clean.container_number,container_size:clean.container_size,base_revenue:fare.cuoc_goc,trip_revenue:fare.cuoc_goc,lift_on_location:clean.lift_on_location,lift_on_fee:clean.lift_on_fee,lift_off_location:clean.lift_off_location,lift_off_fee:clean.lift_off_fee,subcontractor_cost:clean.cuoc_ra,is_subcontractor:clean.is_subcontractor,subcontractor_name:clean.subcontractor_name,toll_fee:clean.tien_duong,port_fee:clean.port_fee,parking_fee:clean.parking_fee,handling_fee:clean.handling_fee,meal_allowance:clean.meal_allowance,other_costs:clean.other_costs,fuel_liters:clean.dau_liters,customer_payment_status:clean.customer_payment_status,subcontractor_payment_status:clean.subcontractor_payment_status,payment_terms:clean.payment_terms,source_type:'MANUAL',notes:clean.notes_r},user});id=created.id;}
-   if(Number(clean.received_amount||0)+Number(clean.offset_amount||0)>fare.cuoc_goc)throw Error('Tiền thu và đối trừ vượt cước gốc (khách không trả VAT)');
-   if(Number(clean.sub_paid_amount||0)>clean.cuoc_ra)throw Error('Tiền trả nhà xe vượt cước ra');
-   const dbTrip=db.prepare('SELECT * FROM trips WHERE id=?').get(id);
-   if (dbTrip && old) {
-     assertTripOpen(dbTrip);
-     const columns = { cuoc_goc:'base_revenue', cuoc_vao:'base_revenue', cuoc_ra:'subcontractor_cost',
-       tien_duong:'toll_fee', dau_liters:'fuel_liters', notes_r:'notes' };
-     const updateData = { phoi_customer_sync_mode:values.phoi_customer_sync_mode, sync_open_advances_customer:values.sync_open_advances_customer };
-     for (const key of Object.keys(clean)) {
-       if (Object.hasOwn(values, key)) updateData[columns[key] || key] = clean[key];
-     }
-     updateTrip({tripId:id,updateData,user,reason});
-   }
-   db.prepare('INSERT INTO director_records(entity,record_id,value) VALUES(?,?,?) ON CONFLICT(entity,record_id) DO UPDATE SET value=excluded.value').run(entity,id,JSON.stringify(clean));
+   id = writeTripRecord(id, old, values, clean, fare, user, reason);
   }else{
    if(entity==='legacy_trips'){clean.total_revenue=clean.trip_revenue;clean.source_type='LEGACY_TEST';if(clean.driver_id)clean.driver_name=db.prepare('SELECT full_name FROM drivers WHERE id=?').get(clean.driver_id).full_name;if(clean.vehicle_id)clean.vehicle_plate=db.prepare('SELECT plate_number FROM vehicles WHERE id=?').get(clean.vehicle_id).plate_number;}
    if(entity==='advances'){clean.balance_amount=Number(clean.advance_amount||0)-Number(clean.settled_amount||0);}
@@ -322,6 +370,62 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason='',{hist
  } finally { invalidateExcelMonthCache(); }
  try { broadcastPLUpdate('DIRECTOR_DATA_SAVED', `Cập nhật ${entity} [${id}]`); } catch (_) {}
  return listEntity(entity).find(r=>r.id===id);
+}
+
+// Ghi nhiều chuyến đã có trong một giao dịch; chỉ đọc lại toàn bộ danh sách chuyến đúng 2 lần (trước khi ghi và sau khi ghi xong hết).
+export function saveTripsBatch(items, user, reason = '') {
+ if (!Array.isArray(items) || items.length === 0) return [];
+ const c = entities.trips;
+ const now = new Date().toISOString();
+ const cleanReason = reason || 'Chỉnh sửa dữ liệu';
+ const results = [];
+ try {
+  db.transaction(() => {
+   // Lần đọc 1: lấy toàn bộ trạng thái cũ trước khi ghi.
+   const oldById = new Map(rowsFor('trips').map(r => [r.id, r]));
+   const prepared = [];
+   const seenIds = new Set();
+   for (const item of items) {
+    const id = String(item?.id || '');
+    if (!id) throw Error('Thiếu mã chuyến cần cập nhật');
+    if (seenIds.has(id)) throw Error(`Trùng mã chuyến [${id}] trong lô cập nhật`);
+    seenIds.add(id);
+    const old = oldById.get(id);
+    if (!old) throw Error(`Không tìm thấy dữ liệu chuyến [${id}]`);
+    if (version(old) !== item.version) {
+     const e = Error('Dữ liệu đã được sửa ở nơi khác. Tải lại trước khi sửa tiếp.');
+     e.status = 409;
+     throw e;
+    }
+    const values = item.values || {};
+    const { clean, fare } = normalizeTripValues(old, values, true);
+    prepared.push({ id, old, values, clean, fare });
+   }
+
+   for (const entry of prepared) {
+    assertEntityNotLocked('trips', entry.old, entry.clean);
+    writeTripRecord(entry.id, entry.old, entry.values, entry.clean, entry.fare, user, cleanReason, true);
+   }
+
+   // Lần đọc 2: đọc sau khi đã ghi xong mọi chuyến để tính version và lưu director_history.
+   invalidateExcelMonthCache();
+   const afterById = new Map(rowsFor('trips').map(r => [r.id, r]));
+   const insertHistory = db.prepare(
+    'INSERT INTO director_history (id, entity, record_id, before_value, after_value, actor, reason, created_at, is_undone) VALUES(?,?,?,?,?,?,?,?,0)'
+   );
+   for (const entry of prepared) {
+    const after = afterById.get(entry.id);
+    const compact = compactDirectorHistory('trips', entry.id, entry.old, after, c.fields, version(after));
+    const historyId = randomUUID();
+    insertHistory.run(historyId, 'trips', entry.id, 'null', JSON.stringify(compact), user.username, cleanReason, now);
+    results.push({ id: entry.id, history_id: historyId });
+   }
+  })();
+ } finally {
+  invalidateExcelMonthCache();
+ }
+ try { broadcastPLUpdate('DIRECTOR_DATA_SAVED', `Cập nhật ${results.length} chuyến`); } catch (_) {}
+ return results;
 }
 // Sửa trạng thái thu tiền cho nhiều cuốc trong MỘT yêu cầu (một lần lưu snapshot Supabase).
 // Chỉ đổi cuốc đang CHUA_TT, chưa có tiền thu/đối trừ; mỗi cuốc đi qua saveEntity (kiểm tra phiên bản, khóa sổ, ghi lịch sử).

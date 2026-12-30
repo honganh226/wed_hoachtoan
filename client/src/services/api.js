@@ -1327,6 +1327,93 @@ export async function rollbackExcelBatchApi(batchId, requestId = null) {
   return safeJson(res);
 }
 
+function normalizeExcelSyncResponse(result, status) {
+  const success = Boolean(result?.success);
+  return {
+    success,
+    data: result?.data ?? null,
+    error: success ? null : (result?.error || result?.message || `Lỗi máy chủ (${status}).`),
+    code: result?.code || null,
+    status
+  };
+}
+
+export async function excelSyncPreviewApi(file) {
+  try {
+    const token = getAuthToken();
+    const formData = new FormData();
+    formData.append('file', file);
+    const headers = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch(`${API_BASE}/excel/sync/preview`, {
+      method: 'POST',
+      headers,
+      body: formData
+    });
+    const result = await safeJson(res);
+    return normalizeExcelSyncResponse(result, res.status);
+  } catch {
+    return {
+      success: false,
+      data: null,
+      error: 'Không kết nối được máy chủ. Vui lòng kiểm tra mạng rồi thử lại.',
+      code: 'NETWORK_ERROR',
+      status: 0
+    };
+  }
+}
+
+export async function excelSyncApplyApi(payload) {
+  try {
+    const res = await fetch(`${API_BASE}/excel/sync/apply`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify(payload)
+    });
+    const result = await safeJson(res);
+    const normalized = normalizeExcelSyncResponse(result, res.status);
+    if (normalized.success) {
+      clearSharedGetCache();
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('business-data-changed'));
+    }
+    return normalized;
+  } catch {
+    return {
+      success: false,
+      data: null,
+      error: 'Mất kết nối mạng khi đang ghi dữ liệu. Vui lòng thử lại.',
+      code: 'NETWORK_ERROR',
+      status: 0
+    };
+  }
+}
+
+export async function excelSyncUndoApi(batchId) {
+  try {
+    const res = await fetch(`${API_BASE}/excel/sync/undo`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ batch_id: batchId })
+    });
+    const result = await safeJson(res);
+    const normalized = normalizeExcelSyncResponse(result, res.status);
+    if (normalized.success) {
+      clearSharedGetCache();
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('business-data-changed'));
+    }
+    return normalized;
+  } catch {
+    return {
+      success: false,
+      data: null,
+      error: 'Không kết nối được máy chủ để hoàn tác. Vui lòng thử lại.',
+      code: 'NETWORK_ERROR',
+      status: 0
+    };
+  }
+}
+
 /**
  * Giám đốc làm sạch toàn bộ dữ liệu nghiệp vụ cũ
  */

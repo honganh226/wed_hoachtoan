@@ -25,11 +25,28 @@ Nguồn chuẩn cấu trúc mới là file KẾ HOẠCH 2026(M).xlsx do chủ d�
 
 Sau đợt này, từng chuyến nhập mới giữ source_file, source_sheet, source_row, batch_id và source_cells trong raw_data. source_cells giữ giá trị gốc và công thức nếu có, bao gồm cột chưa được ánh xạ. Không tự bỏ dữ liệu nguồn khi chuẩn hóa.
 
-- Một số tháng có cột NÂNG HẠ gộp và KHÁC, BKS NGOÀI, HÓA ĐƠN, NGÀY TT. Các giá trị ngoài trường đã chuẩn hóa được giữ trong nguồn để triển khai tiếp. Không tự suy NÂNG HẠ gộp là tiền phơi nếu chưa được xác nhận.
+- Một số tháng có cột NÂNG HẠ gộp và KHÁC, BKS NGOÀI, HÓA ĐƠN, NGÀY TT. Các giá trị ngoài trường đã chuẩn hóa được giữ trong nguồn để triển khai tiếp. Cột NÂNG HẠ gộp và NGÀY TT đã được chủ dự án trả lời ngày 31/12/2026, xem mục dưới.
 - Sheet PHƠI riêng có nhiều khối ngang và dọc, không phải bảng chuyến. Cần đối chiếu với tiền phơi trên các bảng tháng trước khi nhập để tránh ghi nợ hai lần.
 - Ngày hẹn/công nợ CN 30/60/90 ngày và ghi chú thanh toán một phần cần đối chiếu riêng khi mở rộng tính năng. Không dựng ngày thu hoặc số tiền đã thu từ ghi chú mơ hồ.
 - Giá dầu nhập theo ngày chạy. Chưa có giá dầu thì lãi là tạm tính. Lương và các khoản ngoài sổ chuyến chưa được tự động trừ.
 - Bảng tổng hợp năm có thể theo một xe hoặc phạm vi riêng. Không dùng số ở đó thay cho tổng toàn công ty khi chưa xác nhận phạm vi.
+
+## Chủ dự án trả lời ngày 31/12/2026 (ghi nguyên văn)
+
+- Hỏi: Cột NGÀY TT có phải ngày khách trả tiền cước không? Trả lời: "Không phải". Chỉ giữ trong dữ liệu nguồn, không điền vào ngày khách trả.
+- Hỏi: Cột NÂNG HẠ gộp ở tháng 3 đến tháng 5 là tiền gì? Trả lời: "Tiền phơi trả hộ". Vào phơi, không vào chi phí, lãi hay công nợ cước.
+- Hỏi: 13 ô NÂNG HẠ ghi số ở tháng 3 đến tháng 5 (tổng 19.125.800 đ), khách đã trả lại chưa? Trả lời: "Để tôi chọn / Web hỏi từng khoản khi bạn đưa file lên, chưa ghi gì trước".
+
+## Đưa file lên là web tự cập nhật (từ 31/12/2026)
+
+- Một lần đưa file đọc mọi sheet tháng (`T1-26`, `T2-2026`…). Sheet khác được bỏ qua.
+- Chuyến mới thì thêm, chuyến đã có thì cập nhật, không nhân đôi. Chuyến có trên web mà không còn trong file chỉ báo, không xóa.
+- So ba bên: số lần nhập trước (`raw_data.excel_base`, thiếu thì lấy từ `raw_data`), số trên web, số trong file. Chỉ Excel đổi thì lấy Excel. Chỉ web đổi thì giữ web. Cả hai đổi thì hỏi.
+- Luôn hỏi: đổi cước của chuyến đã có tiền thu hoặc đối trừ; đưa chuyến đã thu về chưa thu; cước bị xóa trắng; phơi mới của chuyến đã có; dòng không chắc là chuyến cũ hay mới (giống từ 3 trong 5 phần ngày, khách, cont, tuyến, xe với một chuyến chưa ghép).
+- Ô ghi sai (chữ lẫn số tiền, số âm, lỗi công thức, cước dưới 100.000 đ, dầu trên 1.000 lít, ngày muộn hơn hôm nay quá 7 ngày) bị giữ lại và báo đúng tên ô. Chuyến mới có ô sai thì chưa vào web; chuyến đã có thì giữ số trên web ở ô đó.
+- Thiếu cột NGÀY, CHỦ HÀNG hoặc CƯỚC VÀO thì không đọc tháng đó. Thiếu cột khác thì giữ số trên web, không coi là 0.
+- Tháng đổi quá 20% số chuyến (và trên 10 chuyến), hoặc thiếu quá 20% (và trên 5 chuyến), phải bấm xác nhận mới ghi.
+- Giám đốc hoàn tác được từng lần nhập. Bị chặn khi tháng đã khóa sổ (423) hoặc chuyến đã sửa tay, đã nhập lần sau (409).
 
 ## Nghiệm thu các file cùng khuôn
 

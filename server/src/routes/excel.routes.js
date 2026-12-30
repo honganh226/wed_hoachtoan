@@ -3,6 +3,7 @@ import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import { readUploadedWorkbook } from '../services/excelReader.service.js';
 import { ExcelImportService } from '../services/excelImportService.js';
+import { previewSync, applySync, undoSync } from '../services/excelSync.service.js';
 import { successResponse, errorResponse, serverErrorResponse } from '../utils/response.js';
 import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/rbac.middleware.js';
@@ -90,13 +91,107 @@ router.post('/commit', (req, res) => {
   }
 });
 
+function sendSyncError(res, err) {
+  if (err && err.message && !err.message.includes('SqliteError')) {
+    const status = [400, 403, 404, 409, 410, 423, 429].includes(err.status) ? err.status : 400;
+    const body = { success: false, data: null, error: err.message };
+    if (err.code) body.code = err.code;
+    return res.status(status).json(body);
+  }
+  return serverErrorResponse(res, err);
+}
+
+/**
+ * POST /api/v1/excel/sync/preview
+ * Đọc toàn bộ sheet tháng trong file Excel, kiểm tra và so khớp với dữ liệu web hiện tại
+ */
+router.post(
+  '/sync/preview',
+  requireRole([USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT]),
+  uploadLimiter,
+  upload.single('file'),
+  async (req, res) => {
+    try {
+      if (!req.file) {
+        return errorResponse(res, 'Vui lòng chọn tệp Excel (.xlsx, .xls) để tải lên', 400);
+      }
+      const data = await previewSync({
+        buffer: req.file.buffer,
+        filename: req.file.originalname,
+        user: req.user,
+      });
+      return successResponse(res, data, 'Đối chiếu tệp Excel thành công');
+    } catch (err) {
+      return sendSyncError(res, err);
+    }
+  }
+);
+
+/**
+ * POST /api/v1/excel/sync/apply
+ * Áp dụng đồng bộ một sheet tháng vào hệ thống
+ */
+router.post(
+  '/sync/apply',
+  requireRole([USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT]),
+  (req, res) => {
+    try {
+      const { plan_id, sheet, run_id, confirm = false, choices = {} } = req.body || {};
+      const ipAddress = req.ip || req.connection?.remoteAddress || null;
+      const data = applySync({
+        plan_id,
+        sheet,
+        run_id,
+        confirm: confirm === true,
+        choices: choices && typeof choices === 'object' ? choices : {},
+        user: req.user,
+        ipAddress,
+      });
+      return successResponse(res, data, 'Đồng bộ sheet Excel thành công');
+    } catch (err) {
+      return sendSyncError(res, err);
+    }
+  }
+);
+
+/**
+ * POST /api/v1/excel/sync/undo
+ * Hoàn tác một đợt đồng bộ Excel (chỉ DIRECTOR)
+ */
+router.post(
+  '/sync/undo',
+  requireRole(USER_ROLES.DIRECTOR),
+  (req, res) => {
+    try {
+      const { batch_id } = req.body || {};
+      const data = undoSync({ batchId: batch_id, user: req.user });
+      return successResponse(res, data, 'Đã hoàn tác đợt đồng bộ Excel thành công');
+    } catch (err) {
+      return sendSyncError(res, err);
+    }
+  }
+);
+
 /**
  * GET /api/v1/excel/batches
  * Lấy lịch sử các đợt nhập file
  */
 router.get('/batches', (req, res) => {
   try {
-    const batches = db.prepare('SELECT * FROM import_batches ORDER BY created_at DESC LIMIT 20').all();
+    const batches = db.prepare('SELECT * FROM import_batches ORDER BY created_at DESC LIMIT 20').all().map(b => {
+      let sync = null;
+      try {
+        const notes = b.notes ? JSON.parse(b.notes) : null;
+        if (notes?.sync) {
+          sync = {
+            run_id: notes.sync.run_id ?? null,
+            added: Number(notes.sync.added || 0),
+            updated: Number(notes.sync.updated || 0),
+          };
+        }
+      } catch (_) {}
+      return { ...b, sync };
+    });
     return successResponse(res, batches, 'Lấy lịch sử đợt nhập thành công');
   } catch (err) {
     if (err.message && !err.message.includes('SqliteError')) {
@@ -112,6 +207,14 @@ router.get('/batches', (req, res) => {
  */
 router.post('/batches/:id/rollback', requireRole(USER_ROLES.DIRECTOR), (req, res) => {
   try {
+    // Đợt "tự cập nhật" gồm cả chuyến đã sửa: phải hoàn tác trọn đợt, không chỉ gỡ chuyến mới.
+    const batch = db.prepare('SELECT notes FROM import_batches WHERE id = ?').get(req.params.id);
+    let isSync = false;
+    try { isSync = Boolean(JSON.parse(batch?.notes || '{}')?.sync); } catch (_) {}
+    if (isSync) {
+      const done = undoSync({ batchId: req.params.id, user: req.user });
+      return successResponse(res, { success: true, batch_id: req.params.id, deleted_trips: done.removed, restored_trips: done.restored }, 'Đã hoàn tác đợt nhập Excel');
+    }
     const result = ExcelImportService.rollbackBatch({
       batchId: req.params.id,
       user: req.user,

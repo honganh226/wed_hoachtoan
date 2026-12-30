@@ -1,0 +1,26 @@
+# Bàn giao 31/12/2026: đưa Excel lên là web tự cập nhật
+
+Nền: `5a6789e` (nhánh `pc/2026-12-30`). Antigravity (Gemini) viết, build1 sửa và kiểm, MAIN duyệt và ghép. **Chưa lên web thật.** Quy tắc ở `CHUAN_FILE_KE_HOACH_2026.md`.
+
+**File sửa**
+- Mới: `server/src/services/excelSync.service.js` (so, ghi, hoàn tác), `server/src/utils/excelCheck.js` (đọc và kiểm từng ô), `client/src/components/ExcelSyncModal.jsx`, `server/src/tests/excelSync20261231.test.mjs`.
+- Sửa: `excelImportService.js` (`listMonthSheets`, `parseSheetForSync`, lỗi theo ô), `directorData.service.js` (`saveTripsBatch`), `excel.routes.js`, `App.jsx`, `api.js`, `server/package.json`.
+
+**API:** `POST /api/v1/excel/sync/preview` (file), `/sync/apply` (`plan_id, sheet, run_id, confirm, choices`), `/sync/undo` (`batch_id`, chỉ Giám đốc). Mã: 409 `NEED_CONFIRM`, 410 `PLAN_EXPIRED`, 423 khóa sổ. Kế hoạch giữ trong bộ nhớ 60 phút, máy chủ khởi động lại thì chọn lại file.
+
+**Dữ liệu:** không thêm bảng hay cột. Thêm khóa `excel_base` trong `trips.raw_data` và ghi chú `sync` trong `import_batches.notes`. Mỗi tháng là một lần ghi trọn vẹn.
+
+**Cần biết**
+- Cách nhập cũ vẫn còn, mở từ dòng "File không theo khuôn này? Dùng cách nhập cũ". Cách cũ nay cũng chặn ô ghi sai mà trước đây lọt.
+- `saveEntity` giữ nguyên cách chạy; phần ghi hàng loạt dùng tham số riêng.
+- Quay về bản trước: không mất tiền hay chuyến. Bản cũ bỏ qua `excel_base`.
+- Không ghép tự động khi chỉ giống STT hoặc số dòng; dòng như vậy được hỏi "chuyến cũ hay chuyến mới".
+
+**MAIN duyệt và sửa thêm (31/12/2026)**
+- Chèn dòng làm lệch STT rồi sửa số cont hoặc cước: bản đầu thêm thành chuyến mới (nhân đôi). Nay hỏi "chuyến cũ hay mới" khi dòng giống từ 3 trong 5 phần (ngày, khách, cont, tuyến, xe) với một chuyến chưa ghép; áp cả cho chuyến nhập tay cùng ngày.
+- Nút hoàn tác ở màn nhập cũ nay gỡ trọn đợt mới, gồm cả chuyến đã sửa.
+- Hoàn tác xong thì quay về màn chọn file, để không bấm nhầm "Áp dụng lựa chọn" ghi lại đợt vừa gỡ.
+- Thử ở `server/src/tests/excelSyncGhep20261231.test.mjs`. 32/32 file test (Node 24) và build đạt; đã bấm thử vai Giám đốc ở máy tính và 375px.
+- **Chưa kiểm:** Node 22/Linux (GitHub chạy khi mở yêu cầu gộp), RAM trong container 512 MB (đo trên Windows cao nhất 431 MB), dữ liệu thật trên web. Lần đưa file đầu trên web thật nên làm lúc vắng người và xem RAM trên Render.
+
+**Tóm tắt gửi Codex:** ghi nhiều chuyến một lúc dùng `saveTripsBatch`; đọc ô tiền trong Excel dùng `readNumericCell`; thêm trường đồng bộ thì sửa `SYNC_FIELDS` và `syncValues`.

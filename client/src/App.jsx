@@ -44,6 +44,7 @@ import TripCreateModal from './components/TripCreateModal.jsx';
 import DataManagementView from './components/DataManagementView.jsx';
 import BatchTripCreateModal from './components/BatchTripCreateModal.jsx';
 import ExcelImportModal from './components/ExcelImportModal.jsx';
+import ExcelSyncModal from './components/ExcelSyncModal.jsx';
 import AdvanceSettlementModal from './components/AdvanceSettlementModal.jsx';
 import ExpenseEntryModal from './components/ExpenseEntryModal.jsx';
 import EirPhotoModal from './components/EirPhotoModal.jsx';
@@ -127,6 +128,7 @@ export default function App() {
   const [isTripCreateOpen, setIsTripCreateOpen] = useState(false);
   const [isBatchTripCreateOpen, setIsBatchTripCreateOpen] = useState(false);
   const [isExcelImportOpen, setIsExcelImportOpen] = useState(false);
+  const [useOldExcelImport, setUseOldExcelImport] = useState(false);
   const [duplicateTargetTrip, setDuplicateTargetTrip] = useState(null);
   const [isAdvanceModalOpen, setIsAdvanceModalOpen] = useState(false);
   const [targetTripForAdvance, setTargetTripForAdvance] = useState(null);
@@ -332,6 +334,7 @@ export default function App() {
     }
     if (!canImportExcel) {
       setIsExcelImportOpen(false);
+      setUseOldExcelImport(false);
       setIsBatchPaymentOpen(false);
       setBatchPaymentCustomer('');
     }
@@ -1318,10 +1321,19 @@ export default function App() {
         } : undefined}
       />
 
+      {/* Modal Nhập Excel tự động đối chiếu (DIRECTOR & ACCOUNTANT) */}
+      <ExcelSyncModal
+        isOpen={canImportExcel && isExcelImportOpen && !useOldExcelImport}
+        onClose={() => { setIsExcelImportOpen(false); setUseOldExcelImport(false); }}
+        currentUser={currentUser}
+        onImportSuccess={() => { loadData(); }}
+        onOpenOldImport={() => setUseOldExcelImport(true)}
+      />
+
       {/* Modal Nhập bảng kê Excel (5 bước theo chuẩn tháng 1) */}
       <ExcelImportModal
-        isOpen={canImportExcel && isExcelImportOpen}
-        onClose={() => setIsExcelImportOpen(false)}
+        isOpen={canImportExcel && isExcelImportOpen && useOldExcelImport}
+        onClose={() => { setIsExcelImportOpen(false); setUseOldExcelImport(false); }}
         currentUser={currentUser}
         onImportSuccess={() => {
           setMsg('Đã nhập bảng kê Excel vào hệ thống thành công! Dữ liệu tổng quan đã được cập nhật.');
@@ -1330,10 +1342,12 @@ export default function App() {
         }}
         onSwitchToOneTrip={() => {
           setIsExcelImportOpen(false);
+          setUseOldExcelImport(false);
           setIsTripCreateOpen(true);
         }}
         onSwitchToBatch={() => {
           setIsExcelImportOpen(false);
+          setUseOldExcelImport(false);
           setIsBatchTripCreateOpen(true);
         }}
       />
