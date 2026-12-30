@@ -111,7 +111,7 @@ router.get('/trip/:id', requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, 
  * GET /api/v1/business/trips
  * Danh sách toàn bộ cuốc xe chuẩn hóa từ Excel tháng 1
  */
-router.get('/trips', requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USER_ROLES.AREA_MANAGER), (req, res) => {
+router.get('/trips', requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USER_ROLES.AREA_MANAGER, USER_ROLES.SECRETARY), (req, res) => {
   try {
     const isAreaManager = req.user.role === USER_ROLES.AREA_MANAGER;
     if (isAreaManager && !req.user.areaId?.trim()) {

@@ -1125,13 +1125,13 @@ export default function App() {
         {(activeTab === 'trips' || activeTab === 'all') && (
           <div className="space-y-5 animate-fade-in">
             <TripsListView
-              key={isAreaManager ? [currentUser.username, currentUser.area_id, activeTab].join('/') : undefined}
+              key={isAreaManager || isSecretary ? [currentUser.username, currentUser.role, currentUser.area_id, activeTab].join('/') : undefined}
               role={currentUser?.role}
               assistantFocus={assistantFocus}
               onAssistantFocusConsumed={() => setAssistantFocus(null)}
               onAssistantContext={setAssistantContext}
-              onOpenExpenseModal={() => setIsExpenseModalOpen(true)}
-              onOpenEirModal={() => setIsEirModalOpen(true)}
+              onOpenExpenseModal={!isSecretary ? () => setIsExpenseModalOpen(true) : undefined}
+              onOpenEirModal={!isSecretary ? () => setIsEirModalOpen(true) : undefined}
               onOpenExcelImport={canImportExcel ? () => setIsExcelImportOpen(true) : undefined}
             />
           </div>

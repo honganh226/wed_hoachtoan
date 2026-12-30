@@ -19,7 +19,7 @@ import PhoiRefundModal from './PhoiRefundModal.jsx';
 
 import { useModalEscape } from '../hooks/useModalEscape.js';
 export default function TripDetailDrawer({
-  isAreaManager,
+  canManagePhoi = true,
   revealButton,
   hideButton,
   selectedTrip,
@@ -440,7 +440,7 @@ export default function TripDetailDrawer({
                 </p>
               </div>
 
-              {!isAreaManager && (
+              {canManagePhoi && (
                 <button
                   type="button"
                   onClick={() => {
@@ -490,7 +490,7 @@ export default function TripDetailDrawer({
               </div>
             ) : (
               <div className="text-[11px] text-purple-800 bg-white/80 p-2.5 rounded-lg border border-purple-100">
-                Chuyến xe này chưa phát sinh khoản tiền phơi trả hộ.{!isAreaManager && <> Bấm <b>&quot;+ Ghi Nhận Tiền Phơi Trả Hộ&quot;</b> nếu cần theo dõi hoàn tiền phơi.</>}
+                Chuyến xe này chưa phát sinh khoản tiền phơi trả hộ.{canManagePhoi && <> Bấm <b>&quot;+ Ghi Nhận Tiền Phơi Trả Hộ&quot;</b> nếu cần theo dõi hoàn tiền phơi.</>}
               </div>
             )}
           </div>
@@ -538,7 +538,7 @@ export default function TripDetailDrawer({
 
       {/* Modal Hoàn Tiền Phơi / Đặt Ngày Hẹn Hoàn */}
       <PhoiRefundModal
-        isOpen={phoiModalOpen}
+        isOpen={canManagePhoi && phoiModalOpen}
         onClose={() => setPhoiModalOpen(false)}
         trip={selectedTrip}
         initialMode={phoiModalMode}

@@ -55,8 +55,8 @@ try {
   }
   assert.equal((await get('trips?customer=XbB', 200)).total, 0);
   for (const route of ['overview', 'debts', 'groups', 'financial-report']) await get(route, 403);
-  await get('trips', 403, 'SECRETARY');
-  for (const role of ['DIRECTOR', 'ACCOUNTANT']) {
+  for (const route of ['overview', 'groups', 'financial-report']) await get(route, 403, 'SECRETARY');
+  for (const role of ['SECRETARY', 'DIRECTOR', 'ACCOUNTANT']) {
     const { trips, total } = await get('trips', 200, role);
     assert.equal(total, 3);
     assert.deepEqual(trips.map(t => t.id).sort(), ['X0', 'XaA', 'XbB']);

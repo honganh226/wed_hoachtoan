@@ -136,9 +136,9 @@ export default function TripsListView({
   onOpenEirModal,
   onOpenExcelImport
 }) {
-  const isAreaManager = role === 'AREA_MANAGER';
+  const isMaskedRole = role === 'AREA_MANAGER' || role === 'SECRETARY';
   const [revealed, setRevealed] = useState(false);
-  const masked = isAreaManager && !revealed;
+  const masked = isMaskedRole && !revealed;
 
   // 1. Dữ liệu nguồn
   const [tripsData, setTripsData] = useState([]);
@@ -174,7 +174,7 @@ export default function TripsListView({
       •••••• <Eye className="w-4 h-4" aria-hidden="true" />
     </button>
   );
-  const hideButton = isAreaManager && revealed && (
+  const hideButton = isMaskedRole && revealed && (
     <button
       type="button"
       className="min-h-[44px] shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
@@ -199,7 +199,7 @@ export default function TripsListView({
       setError(null);
       const [tripsRes, groupsRes] = await Promise.all([
         fetchBusinessTripsApi().catch((err) => ({ success: false, error: err.message })),
-        isAreaManager ? null : fetchBusinessGroupsApi().catch(() => ({ success: false, data: [] }))
+        isMaskedRole ? null : fetchBusinessGroupsApi().catch(() => ({ success: false, data: [] }))
       ]);
 
       if (seq !== requestSeqRef.current) return;
@@ -219,7 +219,7 @@ export default function TripsListView({
         setLoading(false);
       }
     }
-  }, [isAreaManager]);
+  }, [isMaskedRole]);
 
   useEffect(() => {
     loadTrips();
@@ -1451,7 +1451,7 @@ export default function TripsListView({
       {/* 5. DRAWER CHI TIẾT CHUYẾN XE (TRIP DETAIL DRAWER ĐÃ NGHIỆM THU ĐỢT 1) */}
       {selectedTrip && (
         <TripDetailDrawer
-          isAreaManager={isAreaManager}
+          canManagePhoi={!isMaskedRole}
           revealButton={revealButton}
           hideButton={hideButton}
           selectedTrip={selectedTrip}

@@ -108,7 +108,7 @@ Codex viết phần lớn mã, Antigravity viết một phần giao diện, Clau
 
 **Quản lý khu xem danh sách chuyến:** `GET /business/trips` nay cho quản lý khu, máy chủ chỉ trả chuyến thuộc khu của họ; các báo cáo khác trong `/business` vẫn đóng. Trên màn hình, khoản trừ 17%, cước sau trừ 17% và chênh lệch được che, bấm một lần là hiện (theo ý chủ dự án); đây là che trên màn hình, dữ liệu vẫn được gửi về máy họ. Nút ghi nhận/thu hoàn phơi ẩn với vai này. Không đổi công thức, không đổi cấu trúc dữ liệu. Test mới `quanLyKhu20261230`; 27/27 file test và build đạt; đã bấm thử ở cỡ máy tính và điện thoại.
 
-**Lỗi còn mở:** thư ký mở tab Chuyến xe cũng trống vì cùng đường gọi (đã thấy trên trình duyệt, có từ trước). Chờ chủ dự án chọn thư ký được xem gì.
+**Thư ký xem danh sách chuyến:** `GET /business/trips` nay cho cả thư ký, thấy chuyến mọi khu; số lãi che và bấm để hiện như quản lý khu (chủ dự án chọn 30/12). Các báo cáo tài chính vẫn đóng; `GET /business/trip/:id` vẫn chỉ trả thông tin đối chiếu phơi. Ẩn nút nhập chi phí, ảnh EIR, ghi nhận/thu hoàn phơi trong tab này vì máy chủ không cho thư ký làm. 27/27 file test và build đạt; đã bấm thử trên trình duyệt cỡ máy tính.
 
 **Chưa kiểm:** iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
 
