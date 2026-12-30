@@ -20,6 +20,9 @@ import {
 import jwt from 'jsonwebtoken';
 
 const { default: app } = await import('../index.js');
+// Máy mới clone chưa có DB kiểm thử: nạp 77 cuốc tháng 1 (như các bộ test khác) để bài thống kê sao lưu có dữ liệu (30/12/2026)
+const { seedJanuaryIfMissing } = await import('../tests/helpers/seedJanuary.mjs');
+await seedJanuaryIfMissing();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../../../');
