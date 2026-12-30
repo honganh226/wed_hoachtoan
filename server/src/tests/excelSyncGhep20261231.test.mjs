@@ -106,6 +106,20 @@ await nhom("B16. nút hoàn tác ở màn cũ cũng gỡ trọn đợt mới", a
   const u = await api("gd_thu", "POST", `/excel/batches/${r.data?.batch_id}/rollback`, {});
   ok("hoàn tác từ màn cũ: về y như trước", u.ma === 200 && anh() === g, [u.ma, u.error, cont("ABCU1400001")?.tien_duong]);
 });
+await nhom("B17. ghi chuyến khác vào đúng dòng cũ: hỏi, không tự đè", async () => {
+  const v3 = Array.from({ length: 4 }, (_, i) => dong(i + 1, 3)), f3 = (a) => wb({ "T3-26": sheet(a) });
+  let p = (await gui("gd_thu", f3(v3))).data, r = await ap("gd_thu", p, "T3-26");
+  const g = anh();
+  p = (await gui("gd_thu", f3(sua(v3, (a) => {
+    a[1]["SỐ CONT"] = "KHAC1234567";
+    a[1]["CƯỚC VÀO"] = 91e5;
+    a[2]["SỐ CONT"] = "SUAU1234567";
+  })))).data;
+  const c = p.sheets[0].counts, n = p.items.filter((i) => i.suspect);
+  ok("đổi cả cont lẫn cước thì hỏi; chỉ đổi cont thì tự cập nhật", c.new === 0 && c.changed === 1 && n.length === 1 && n[0].key === "T3-26#3", [c, p.items.map((i) => [i.key, i.kind])]);
+  r = await ap("gd_thu", p, "T3-26", { choices: { "T3-26#3": { suspect: "NEW" } } });
+  ok("chọn chuyến mới: thêm, chuyến cũ còn nguyên", cont("KHAC1234567")?.cuoc_goc === 91e5 && cont("ABCU1300002")?.cuoc_goc === 52e5, [r.error, r.data?.added]);
+});
 sv.close?.();
 log(`KẾT QUẢ: ${dat} đạt, ${hong} hỏng`);
 try {

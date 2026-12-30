@@ -20,6 +20,9 @@ Nền: `5a6789e` (nhánh `pc/2026-12-30`). Antigravity (Gemini) viết, build1 s
 - Chèn dòng làm lệch STT rồi sửa số cont hoặc cước: bản đầu thêm thành chuyến mới (nhân đôi). Nay hỏi "chuyến cũ hay mới" khi dòng giống từ 3 trong 5 phần (ngày, khách, cont, tuyến, xe) với một chuyến chưa ghép; áp cả cho chuyến nhập tay cùng ngày.
 - Nút hoàn tác ở màn nhập cũ nay gỡ trọn đợt mới, gồm cả chuyến đã sửa.
 - Hoàn tác xong thì quay về màn chọn file, để không bấm nhầm "Áp dụng lựa chọn" ghi lại đợt vừa gỡ.
+- Ghi chuyến khác vào đúng dòng cũ (đổi cả số cont lẫn cước): nay hỏi, không tự đè.
+- build1 thử file thật trên bản chép với `2a116b1`: đưa lại không đổi gì, không nhân đôi, chỉ hỏi 13 khoản phơi. Chưa thử lại file thật sau chỗ sửa ở dòng trên.
+- **Chủ dự án chọn để sau (31/12/2026): chưa lên web cho tới khi chủ dự án nhắn.**
 - Thử ở `server/src/tests/excelSyncGhep20261231.test.mjs`. 32/32 file test (Node 24) và build đạt; đã bấm thử vai Giám đốc ở máy tính và 375px.
 - **Chưa kiểm:** Node 22/Linux (GitHub chạy khi mở yêu cầu gộp), RAM trong container 512 MB (đo trên Windows cao nhất 431 MB), dữ liệu thật trên web. Lần đưa file đầu trên web thật nên làm lúc vắng người và xem RAM trên Render.
 

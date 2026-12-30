@@ -693,6 +693,13 @@ function compareTuples(a, b) {
   return 0;
 }
 
+// Cùng dòng hoặc STT nhưng cả số cont lẫn cước đều khác: có thể là chuyến khác ghi vào chỗ cũ, để lượt nghi hỏi.
+function maybeReplaced(ex, trip) {
+  if (cuocMatches(ex, trip)) return false;
+  const web = normMatchText(trip.container_number) || normMatchText(trip._base.container_number);
+  return Boolean(web && normMatchText(ex.container_number) && !partMatches(ex, trip, 'container_number'));
+}
+
 // Ghép cặp tối ưu tham lam cho một lượt (hoàn tất toàn bộ sheet trước khi sang lượt kế).
 function runPass(rowEntries, candidates, unmatchedRowIdxs, matchedTripIds, rowMatch, scorer) {
   const pairs = [];
@@ -862,6 +869,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
   // Lượt b: cùng sheet, cùng STT nguồn, trùng từ 3 phần.
   runPass(rowEntries, sameSheetTrips, unmatchedRowIdxs, matchedTripIds, rowMatch, (entry, trip) => {
     if (!sameStt(entry.row, trip)) return null;
+    if (maybeReplaced(entry.excelVals, trip)) return null;
     const parts = countMatchingParts(entry.excelVals, trip);
     if (parts < 3) return null;
     return [
@@ -875,6 +883,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
   // Lượt c: cùng sheet, cùng source_row, trùng từ 3 phần.
   runPass(rowEntries, sameSheetTrips, unmatchedRowIdxs, matchedTripIds, rowMatch, (entry, trip) => {
     if (!sameSourceRow(entry.row, trip)) return null;
+    if (maybeReplaced(entry.excelVals, trip)) return null;
     const parts = countMatchingParts(entry.excelVals, trip);
     if (parts < 3) return null;
     return [-parts, -countMatchingSyncFields(entry.excelVals, trip)];
