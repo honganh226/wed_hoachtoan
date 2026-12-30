@@ -18,7 +18,7 @@ File sửa: `server/package.json`, `server/package-lock.json`, `client/package.j
 
 - `npm audit`: 0 lỗ hổng ở cả server và client. Client dựng được.
 - Đạt: `npm test`, `test:fixes`, `test:security`, `test:auth`, `test:collections`, `excelImportDates`.
-- `codexVerification33Cases`: 30/32. T10 và T32 không chạy được vì mã ghi cứng đường dẫn Playwright của laptop; trước khi vá cũng vậy. T33 (đăng nhập trang Render) cố ý không cho gọi ra web thật.
+- `codexVerification33Cases`: lúc đó đạt 30/32, vì T10 và T32 ghi cứng đường dẫn Playwright của laptop (đã sửa, xem dưới). T33 (đăng nhập trang Render) cố ý không cho gọi ra web thật.
 - Thử riêng `compression`, 400 lượt tải bị ngắt giữa chừng, đo trên cùng máy:
 
 | | 1.8.1 | 1.8.2 |
@@ -28,16 +28,38 @@ File sửa: `server/package.json`, `server/package-lock.json`, `client/package.j
 
 - Bản 1.8.2: tải đủ gzip và br đúng nội dung, đồng hồ băng thông khớp số byte nhận được, SSE không bị nén và tới ngay.
 
+## Đã làm: 5 lỗi giao diện
+
+| Lỗi | Đã sửa | File |
+|---|---|---|
+| Chưa đăng nhập vẫn mở được form Tạo chuyến | Ẩn nút, không dựng form; hết phiên hay đăng xuất thì form đóng | `App.jsx` |
+| Chưa đăng nhập mà ghi "Giám đốc" | Chỉ hiện nhãn đúng vai trò | `App.jsx` |
+| Chưa đăng nhập vẫn gọi 5 lượt dữ liệu | Chỉ gọi `/health` | `App.jsx` |
+| Trợ lý ảo hiện dấu sao, nhắc câu gợi ý khi không có | Chữ đậm thật; câu nhắc theo danh sách gợi ý | `AiChatBox.jsx` |
+| Điện thoại: nút gãy dòng, chữ ô nhập nhỏ, khóa phóng to | Nút một dòng, ô nhập 16px tới bề rộng 767px, bỏ khóa | `enterprise-ui.css`, `index.html` |
+
+Đã mở bằng Edge ở 320, 375 và 1100px với khách và giám đốc, ở 1100px với thư ký và kế toán: đạt hết, không lỗi trang. Chưa thử trên iPhone thật.
+
+## Đã làm: bộ 33 ca chạy được trên mọi máy
+
+T10 và T32 tự tìm Playwright và Edge/Chrome. Thiếu thì ghi SKIP, không tính là đạt. Trên PC: 32 đạt, 0 hỏng, T33 bỏ qua. Muốn chạy hai ca này trên máy chưa có Playwright: `cd server; npm i --no-save playwright-core`.
+
 ## Laptop cần làm
 
 1. `git fetch`, rồi `npm ci` ở cả `server` và `client` (bắt buộc, vì thư viện đã đổi).
-2. Chạy lại `codexVerification33Cases` để có đủ hai ca trình duyệt T10, T32.
-3. Chưa thử với Node 22 như trên Render. Nên chạy test bằng Node 22 trước khi gộp `main`.
+2. Chạy test bằng Node 22 trước khi gộp `main`. PC chạy Node 24, Render chạy Node 22.
+3. Mở web trên điện thoại thật, xem đầu trang, form Tạo chuyến và các bảng có ô nhập.
 
-## Việc còn mở
+## Cần lưu ý
 
-- `codexVerification33Cases` ghi cứng đường dẫn Playwright, nên chỉ chạy đủ trên laptop.
+- **`authRecovery` thỉnh thoảng dừng giữa chừng (mã 127), chưa rõ nguyên nhân.** 2 lần trong 49 lượt trên PC, đều khi chạy nhiều bộ cùng lúc qua Git Bash. Không có lỗi JavaScript hay bản ghi sập của Windows. Hai lần đó rơi vào bản đã sửa, nhưng mã máy chủ của bản đó giống hệt bản cũ. Nếu laptop cũng gặp thì cần tìm tiếp.
+- **T33 trong bộ 33 ca gọi ra web Render thật:** thử đăng nhập giám đốc, nếu vào được thì gửi cả lệnh `POST /data/seed` để xem có bị chặn không. Khi chỉ muốn thử trên máy, đặt `TEST_ONLINE_URL=http://127.0.0.1:9`.
+
+## Chờ chủ dự án quyết
+
+- Ẩn nút "Tạo chuyến" với thư ký: máy chủ không cho vai này tạo chuyến.
+- Ẩn Trợ lý khi chưa đăng nhập.
 
 ## Tóm tắt gửi Codex
 
-Đã nâng compression 1.8.2, semver 7.8.6 và 6.3.2, vite 6.4.6, postcss-selector-parser 6.1.6. Không đổi API, schema hay nghiệp vụ. Phải `npm ci` lại ở hai thư mục.
+Đã nâng compression 1.8.2, semver 7.8.6 và 6.3.2, vite 6.4.6, postcss-selector-parser 6.1.6 (phải `npm ci` lại). Sửa 5 lỗi giao diện ở `App.jsx`, `AiChatBox.jsx`, `enterprise-ui.css`, `index.html`. T10, T32 tự tìm trình duyệt. Không đổi API, schema, dữ liệu hay công thức tiền.

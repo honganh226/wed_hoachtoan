@@ -113,9 +113,46 @@ function fail(id, name, error) {
   console.error(`[FAIL] ${id}: ${name} ->`, error?.stack || error?.message || error);
 }
 
+function findBrowser() {
+  const packagePaths = [
+    process.env.PLAYWRIGHT_PACKAGE_JSON,
+    path.join(root, 'server/package.json'),
+    'C:/Users/mrdoa/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/package.json',
+  ];
+  let pw;
+  for (const packagePath of packagePaths) {
+    if (!packagePath) continue;
+    const load = createRequire(path.resolve(packagePath));
+    for (const pkg of ['playwright', 'playwright-core']) {
+      let resolved;
+      try {
+        resolved = load.resolve(pkg);
+      } catch (err) {
+        if (err.code !== 'MODULE_NOT_FOUND') throw err;
+        continue;
+      }
+      pw = load(resolved);
+      break;
+    }
+    if (pw) break;
+  }
+  if (!pw) return { skip: 'Không tìm thấy playwright hoặc playwright-core' };
+
+  const executablePath = [
+    process.env.BROWSER_EXECUTABLE,
+    ...[process.env.ProgramFiles || 'C:/Program Files', process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)'].flatMap(dir => [
+      path.join(dir, 'Microsoft/Edge/Application/msedge.exe'),
+      path.join(dir, 'Google/Chrome/Application/chrome.exe'),
+    ]),
+  ].find(file => file && fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+  if (!executablePath) return { skip: 'Không tìm thấy trình duyệt Edge hoặc Chrome' };
+  return { pw, executablePath };
+}
+
 async function runCase(id, name, fn) {
   try {
     const details = await fn();
+    if (details?.skip) return skip(id, name, details.skip);
     pass(id, name, details || '');
   } catch (err) {
     fail(id, name, err);
@@ -398,6 +435,8 @@ try {
 
   // T10 (kèm B04): Mở modal hoàn phơi trên trình duyệt thật (390px, 768px, 1366px), mất phản hồi rồi bấm lại -> Không cộng trùng
   await runCase('T10', 'Trình duyệt thật mở Modal hoàn phơi (390/768/1366px) & B04 retry khi mất phản hồi', async () => {
+    const config = findBrowser();
+    if (config.skip) return config;
     const tripT10 = createTrip({
       tripData: {
         trip_date: '2026-01-28',
@@ -413,11 +452,7 @@ try {
     const advT10 = eir.getAdvancesForTripMap().get(tripT10.id)[0];
     assert.equal(advT10.balance_due, 450000);
 
-    const pw = createRequire('C:/Users/mrdoa/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/package.json')('playwright');
-    const browser = await pw.chromium.launch({
-      executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-      headless: true,
-    });
+    const browser = await config.pw.chromium.launch({ executablePath: config.executablePath, headless: true });
 
     try {
       const token = jwt.sign(directorUser, process.env.JWT_SECRET);
@@ -1183,12 +1218,10 @@ try {
 
   // T32: Chạy trình duyệt thật trên 3 kích thước màn hình (390px, 768px, 1366px)
   await runCase('T32', 'Kiểm thử trình duyệt thật ở 3 kích thước 390px, 768px và 1366px', async () => {
+    const config = findBrowser();
+    if (config.skip) return config;
     assert.equal(fs.existsSync(path.join(clientDistDir, 'index.html')), true, 'Phải có bản build client/dist/index.html');
-    const pw = createRequire('C:/Users/mrdoa/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/package.json')('playwright');
-    const browser = await pw.chromium.launch({
-      executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-      headless: true,
-    });
+    const browser = await config.pw.chromium.launch({ executablePath: config.executablePath, headless: true });
 
     try {
       const token = jwt.sign(directorUser, process.env.JWT_SECRET);
@@ -1356,7 +1389,7 @@ const skipCount = testResults.filter((r) => r.status === 'SKIP').length;
 const failCount = testResults.filter((r) => r.status === 'FAIL').length;
 
 console.log('================================================================');
-console.log(`KẾT QUẢ KIỂM THỬ LOCAL: ${passCount}/32 CA ĐẠT | SKIP (ONLINE CHƯA DEPLOY): ${skipCount} | FAIL: ${failCount}`);
+console.log(`KẾT QUẢ KIỂM THỬ LOCAL: ${passCount}/${testResults.length} CA ĐẠT | SKIP: ${skipCount} | FAIL: ${failCount}`);
 console.log('================================================================');
 
 fs.writeFileSync(path.join(testRunDir, 'verification_33_results.json'), JSON.stringify(testResults, null, 2));
