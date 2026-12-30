@@ -154,7 +154,7 @@ export default function TripsListView({
   const [rangeEnd, setRangeEnd] = useState(todayInVietnam);
   const [vehicleFilter, setVehicleFilter] = useState('ALL'); // 'ALL' | 'INTERNAL_ALL' | 'SUBCONTRACTOR_ALL' | plate | subName
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'PAID' | 'TUOI' | 'UNPAID' | 'OFFSET'
-  const [warningFilter, setWarningFilter] = useState('ALL'); // 'ALL' | 'MISSING_FUEL' | 'GROUP'
+  const [warningFilter, setWarningFilter] = useState('ALL'); // 'ALL' | 'MISSING_FUEL' | 'MISSING_CONT' | 'GROUP'
   const [searchTerm, setSearchTerm] = useState('');
   const [sortKey, setSortKey] = useState('stt_asc'); // 'stt_asc' | 'stt_desc' | 'date_desc' | 'date_asc' | 'revenue_desc' | 'cost_desc' | 'profit_desc'
 
@@ -393,6 +393,7 @@ export default function TripsListView({
     const unpaidCount = scopedTrips.filter((t) => !t.is_customer_paid && !t.is_offset).length;
 
     const missingFuelCount = scopedTrips.filter((t) => t.is_fuel_price_missing).length;
+    const missingContCount = scopedTrips.filter((t) => !String(t.container_number || '').trim()).length;
     const groupedCount = scopedTrips.filter((t) => t.is_grouped).length;
 
     return {
@@ -406,6 +407,7 @@ export default function TripsListView({
       offsetCount,
       unpaidCount,
       missingFuelCount,
+      missingContCount,
       groupedCount,
     };
   }, [mappedTrips, scopedTrips]);
@@ -446,6 +448,7 @@ export default function TripsListView({
       // C. Lọc cảnh báo nghiệp vụ
       if (warningFilter !== 'ALL') {
         if (warningFilter === 'MISSING_FUEL' && !t.is_fuel_price_missing) return false;
+        if (warningFilter === 'MISSING_CONT' && String(t.container_number || '').trim() !== '') return false;
         if (warningFilter === 'GROUP' && !t.is_grouped) return false;
       }
 
@@ -870,6 +873,86 @@ export default function TripsListView({
 
       {/* 2. THANH CÔNG CỤ TÌM KIẾM, BỘ LỌC ĐA CHIỀU & SẮP XẾP */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs space-y-3">
+        {/* Nút xem nhanh */}
+        <div className="flex items-center gap-2 overflow-x-auto max-w-full pb-0.5">
+          {[
+            {
+              id: 'all',
+              testId: 'trip-quick-all',
+              label: 'Tất cả',
+              count: scopedTrips.length,
+              active: statusFilter === 'ALL' && warningFilter === 'ALL',
+              onClick: () => {
+                setStatusFilter('ALL');
+                setWarningFilter('ALL');
+              }
+            },
+            {
+              id: 'unpaid',
+              testId: 'trip-quick-unpaid',
+              label: 'Chưa thu',
+              count: filterCounts.unpaidCount,
+              active: statusFilter === 'UNPAID' && warningFilter === 'ALL',
+              onClick: () => {
+                if (statusFilter === 'UNPAID' && warningFilter === 'ALL') {
+                  setStatusFilter('ALL');
+                  setWarningFilter('ALL');
+                } else {
+                  setStatusFilter('UNPAID');
+                  setWarningFilter('ALL');
+                }
+              }
+            },
+            {
+              id: 'nocont',
+              testId: 'trip-quick-nocont',
+              label: 'Thiếu số cont',
+              count: filterCounts.missingContCount,
+              active: statusFilter === 'ALL' && warningFilter === 'MISSING_CONT',
+              onClick: () => {
+                if (statusFilter === 'ALL' && warningFilter === 'MISSING_CONT') {
+                  setStatusFilter('ALL');
+                  setWarningFilter('ALL');
+                } else {
+                  setStatusFilter('ALL');
+                  setWarningFilter('MISSING_CONT');
+                }
+              }
+            },
+            {
+              id: 'nofuel',
+              testId: 'trip-quick-nofuel',
+              label: 'Chưa có giá dầu',
+              count: filterCounts.missingFuelCount,
+              active: statusFilter === 'ALL' && warningFilter === 'MISSING_FUEL',
+              onClick: () => {
+                if (statusFilter === 'ALL' && warningFilter === 'MISSING_FUEL') {
+                  setStatusFilter('ALL');
+                  setWarningFilter('ALL');
+                } else {
+                  setStatusFilter('ALL');
+                  setWarningFilter('MISSING_FUEL');
+                }
+              }
+            }
+          ].map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              data-testid={btn.testId}
+              aria-pressed={btn.active}
+              onClick={btn.onClick}
+              className={`shrink-0 whitespace-nowrap min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                btn.active
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : `bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 ${btn.count === 0 ? 'opacity-50' : ''}`
+              }`}
+            >
+              {btn.label} ({btn.count})
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
           {/* Ô tìm kiếm thông minh */}
           <div className="md:col-span-4 relative">
@@ -944,6 +1027,7 @@ export default function TripsListView({
             >
               <option value="ALL">Tất cả cảnh báo nghiệp vụ</option>
               <option value="MISSING_FUEL">Chưa có đơn giá dầu ({filterCounts.missingFuelCount} cuốc)</option>
+              <option value="MISSING_CONT">Thiếu số cont ({filterCounts.missingContCount} cuốc)</option>
               <option value="GROUP">Thuộc nhóm chi phí ô gộp ({filterCounts.groupedCount} cuốc)</option>
             </select>
           </div>
@@ -951,7 +1035,7 @@ export default function TripsListView({
 
         {/* Dòng điều khiển phụ: Sắp xếp, Phân trang & Xóa lọc */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-2 min-w-0 max-w-full">
             <span className="text-slate-500 flex items-center space-x-1">
               <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
               <span>Sắp xếp:</span>
@@ -959,7 +1043,7 @@ export default function TripsListView({
             <select
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value)}
-              className="py-1 px-2 text-xs border border-slate-200 rounded-md bg-white text-slate-700"
+              className="min-w-0 max-w-full py-1 px-2 text-xs border border-slate-200 rounded-md bg-white text-slate-700"
             >
               <option value="stt_asc">Mặc định: Theo STT bảng kê (1 - {scopedTrips.length})</option>
               <option value="stt_desc">STT bảng kê giảm dần</option>
@@ -1044,25 +1128,25 @@ export default function TripsListView({
       )}
 
       {/* 3. BẢNG DỮ LIỆU CHUYẾN XE (DESKTOP VIEW) & DANH SÁCH THẺ (MOBILE VIEW) */}
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+      <div className="bg-white rounded-xl border border-slate-200 overflow-clip shadow-xs">
         {/* DESKTOP TABLE VIEW (HIỂN THỊ TỪ MD TRỞ LÊN) */}
         <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="w-full text-left text-xs border-separate border-spacing-0">
             <thead>
-              <tr className="bg-slate-50 text-slate-700 border-b border-slate-200 font-semibold select-none">
-                <th className="py-2.5 px-3 w-14 text-center">STT</th>
-                <th className="py-2.5 px-3 w-24">Ngày</th>
-                <th className="py-2.5 px-3 min-w-[140px]">Khách hàng</th>
-                <th className="py-2.5 px-3 min-w-[160px]">Tuyến đường</th>
-                <th className="py-2.5 px-3 min-w-[120px]">Xe / Đối tác</th>
-                <th className="py-2.5 px-3 min-w-[120px]">Số Cont / Loại</th>
-                <th className="py-2.5 px-3 text-right min-w-[100px]">Cước gốc</th>
-                <th className="py-2.5 px-3 text-right min-w-[100px]">Chi phí</th>
-                <th className="py-2.5 px-3 text-right min-w-[110px]">Chênh lệch</th>
-                <th className="py-2.5 px-3 text-center min-w-[90px]">Trạng thái</th>
+              <tr className="bg-slate-50 text-slate-700 font-semibold select-none">
+                <th className="sticky left-0 z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-2 w-[96px] min-w-[96px] max-w-[96px] text-center">STT</th>
+                <th className="sticky left-[96px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-3 w-[80px] min-w-[80px] max-w-[80px]">Ngày</th>
+                <th className="sticky left-[176px] z-20 bg-slate-50 border-b border-slate-200 border-r py-2.5 px-3 w-[176px] min-w-[176px] max-w-[176px]">Khách hàng</th>
+                <th className="border-b border-slate-200 py-2.5 px-3 min-w-[160px]">Tuyến đường</th>
+                <th className="border-b border-slate-200 py-2.5 px-3 min-w-[120px]">Xe / Đối tác</th>
+                <th className="border-b border-slate-200 py-2.5 px-3 min-w-[120px]">Số Cont / Loại</th>
+                <th className="border-b border-slate-200 py-2.5 px-3 text-right min-w-[100px]">Cước gốc</th>
+                <th className="border-b border-slate-200 py-2.5 px-3 text-right min-w-[100px]">Chi phí</th>
+                <th className="border-b border-slate-200 py-2.5 px-3 text-right min-w-[110px]">Chênh lệch</th>
+                <th className="border-b border-slate-200 py-2.5 px-3 text-center min-w-[90px]">Trạng thái</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {loading && tripsData.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="py-12 text-center text-slate-400">
@@ -1093,6 +1177,12 @@ export default function TripsListView({
                 paginatedTrips.map((t, index) => {
                   const f = t.financials;
                   const isSelected = selectedTrip?.id === t.id;
+                  const stickyBgClass = isSelected
+                    ? 'bg-blue-50 group-hover:bg-blue-100'
+                    : index % 2 === 1
+                    ? 'bg-slate-50 group-hover:bg-blue-50'
+                    : 'bg-white group-hover:bg-blue-50';
+                  const rowBorderClass = index < paginatedTrips.length - 1 ? 'border-b border-slate-100' : '';
 
                   return (
                     <tr
@@ -1100,41 +1190,45 @@ export default function TripsListView({
                       data-testid={`trip-row-${t.id}`}
                       data-trip-customer={t.customer_name}
                       onClick={() => setSelectedTrip(t)}
-                      className={`cursor-pointer transition-colors hover:bg-blue-50/50 ${
-                        isSelected ? 'bg-blue-50/80 font-medium' : index % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'
+                      className={`group cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-blue-50 hover:bg-blue-100 font-medium'
+                          : index % 2 === 1
+                          ? 'bg-slate-50 hover:bg-blue-50'
+                          : 'bg-white hover:bg-blue-50'
                       }`}
                     >
                       {/* 1. STT / Mã cuốc */}
-                      <td className="py-2.5 px-3 text-center font-mono">
+                      <td className={`sticky left-0 z-10 w-[96px] min-w-[96px] max-w-[96px] py-2.5 px-2 text-center font-mono transition-colors ${stickyBgClass} ${rowBorderClass}`}>
                         <div className="font-bold text-slate-800 text-xs">
                           #{t.stt ? String(t.stt).padStart(2, '0') : index + 1}
                         </div>
-                        <div className="text-[10px] text-slate-400 font-mono select-all" title={`Mã chuyến API: ${t.id}`}>
+                        <div className="text-[10px] text-slate-400 font-mono select-all truncate max-w-[80px] mx-auto" title={`Mã chuyến API: ${t.id}`}>
                           {t.id}
                         </div>
                       </td>
 
                       {/* 2. Ngày chạy */}
-                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap font-mono">
+                      <td className={`sticky left-[96px] z-10 w-[80px] min-w-[80px] max-w-[80px] py-2.5 px-3 text-slate-600 whitespace-nowrap font-mono transition-colors ${stickyBgClass} ${rowBorderClass}`}>
                         {t.trip_date ? t.trip_date.split('-').reverse().slice(0, 2).join('/') : '--'}
                       </td>
 
                       {/* 3. Khách hàng */}
-                      <td className="py-2.5 px-3 text-slate-900 font-medium">
-                        <div className="truncate max-w-[160px]" title={t.customer_name}>
+                      <td className={`sticky left-[176px] z-10 w-[176px] min-w-[176px] max-w-[176px] border-r border-r-slate-200 py-2.5 px-3 text-slate-900 font-medium transition-colors ${stickyBgClass} ${rowBorderClass}`}>
+                        <div className="truncate max-w-[151px]" title={t.customer_name}>
                           {t.customer_name || '--'}
                         </div>
                       </td>
 
                       {/* 4. Tuyến đường */}
-                      <td className="py-2.5 px-3 text-slate-600">
+                      <td className={`py-2.5 px-3 text-slate-600 ${rowBorderClass}`}>
                         <div className="truncate max-w-[180px]" title={t.route_name}>
                           {t.route_name || '--'}
                         </div>
                       </td>
 
                       {/* 5. Xe / Đối tác */}
-                      <td className="py-2.5 px-3">
+                      <td className={`py-2.5 px-3 ${rowBorderClass}`}>
                         {t.is_internal_vehicle ? (
                           <span className="inline-flex items-center space-x-1 font-mono font-bold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded text-[11px]">
                             <span>{t.vehicle_plate || 'Xe nhà'}</span>
@@ -1152,7 +1246,7 @@ export default function TripsListView({
                       </td>
 
                       {/* 6. Số Cont / Loại */}
-                      <td className="py-2.5 px-3">
+                      <td className={`py-2.5 px-3 ${rowBorderClass}`}>
                         <div className="flex items-center space-x-1.5">
                           <span className="font-mono text-slate-700 truncate max-w-[90px]" title={t.container_number}>
                             {t.container_number || '--'}
@@ -1166,17 +1260,17 @@ export default function TripsListView({
                       </td>
 
                       {/* 7. Cước gốc */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-900 font-semibold whitespace-nowrap">
+                      <td className={`py-2.5 px-3 text-right font-mono text-slate-900 font-semibold whitespace-nowrap ${rowBorderClass}`}>
                         {formatVnd(f.cuoc_goc)}
                       </td>
 
                       {/* 8. Chi phí ghi nhận */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-700 whitespace-nowrap">
+                      <td className={`py-2.5 px-3 text-right font-mono text-slate-700 whitespace-nowrap ${rowBorderClass}`}>
                         {formatVnd(f.chi_phi_cong_ty)}
                       </td>
 
                       {/* 9. Chênh lệch tạm tính (Nếu thuộc nhóm chưa phân bổ thì hiển thị Chờ phân bổ / Chưa đủ cơ sở) */}
-                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                      <td className={`py-2.5 px-3 text-right whitespace-nowrap ${rowBorderClass}`}>
                         {masked ? revealButton : f.chenh_lech_sau_tru_17 != null ? (
                           <span
                             className={`font-mono font-bold ${
@@ -1197,7 +1291,7 @@ export default function TripsListView({
                       </td>
 
                       {/* 10. Trạng thái */}
-                      <td className="py-2.5 px-3 text-center">
+                      <td className={`py-2.5 px-3 text-center ${rowBorderClass}`}>
                         {t.is_offset ? (
                           <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                             Đối trừ
@@ -1340,53 +1434,53 @@ export default function TripsListView({
         </div>
 
         {/* 4. CHÂN BẢNG TỔNG HỢP (PHÂN TÁCH RÕ TỔNG KẾT QUẢ ĐANG LỌC VÀ TỔNG TRANG HIỆN TẠI) */}
-        <div className="bg-slate-50 border-t border-slate-200 p-3 sm:px-4 text-xs space-y-2">
-          {/* Hàng 1: Tổng kết quả đang lọc toàn kỳ */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="font-bold text-slate-800">
-              Tổng kết quả đang lọc: <span className="text-blue-700">{filteredTotals.count} cuốc</span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-700 font-mono">
-              <span>
-                Cước gốc: <strong>{formatVnd(filteredTotals.sumGoc)}</strong>
-              </span>
-              <span>
-                VAT 8%: <strong>{formatVnd(filteredTotals.sumVat)}</strong>
-              </span>
-              <span>
-                Có VAT: <strong>{formatVnd(filteredTotals.sumCoVat)}</strong>
-              </span>
-              <span>
-                Sau trừ 17%: <strong className="text-blue-700">{revealButton || formatVnd(filteredTotals.sumSauTru17)}</strong>
-              </span>
-              <span>
-                Chi phí:{' '}
-                <strong>{formatVnd(filteredTotals.sumCost)}</strong>
-                {filteredTotals.hasPartialUnallocatedGroup && (
-                  <span className="text-[11px] text-amber-800 italic ml-1">
-                    (chưa gồm chi phí nhóm chưa phân bổ)
-                  </span>
-                )}
-              </span>
-              <span>
-                Chênh lệch:{' '}
-                {masked ? revealButton : filteredTotals.sumDiff !== null ? (
-                  <strong className={filteredTotals.sumDiff >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
-                    {filteredTotals.sumDiff >= 0 ? '+' : ''}
-                    {formatVnd(filteredTotals.sumDiff)}
-                  </strong>
-                ) : (
-                  <strong className="text-amber-800 italic bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                    Chưa đủ cơ sở — còn chi phí chung chưa phân bổ
-                  </strong>
-                )}
-              </span>
-            </div>
+        {/* Hàng 1: Tổng kết quả đang lọc toàn kỳ */}
+        <div className="bg-slate-50 border-t border-slate-200 p-3 sm:px-4 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:pr-36 md:sticky md:bottom-0 md:z-30 md:shadow-[0_-2px_6px_rgba(15,23,42,0.06)]">
+          <div className="font-bold text-slate-800 whitespace-nowrap">
+            Tổng kết quả đang lọc: <span className="text-blue-700">{filteredTotals.count} cuốc</span>
           </div>
 
-          {/* Hàng 2: Tóm tắt trang hiện tại & Điều khiển phân trang */}
-          <div className="pt-2 border-t border-slate-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-slate-500">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-700 font-mono">
+            <span>
+              Cước gốc: <strong>{formatVnd(filteredTotals.sumGoc)}</strong>
+            </span>
+            <span>
+              VAT 8%: <strong>{formatVnd(filteredTotals.sumVat)}</strong>
+            </span>
+            <span>
+              Có VAT: <strong>{formatVnd(filteredTotals.sumCoVat)}</strong>
+            </span>
+            <span>
+              Sau trừ 17%: <strong className="text-blue-700">{revealButton || formatVnd(filteredTotals.sumSauTru17)}</strong>
+            </span>
+            <span>
+              Chi phí:{' '}
+              <strong>{formatVnd(filteredTotals.sumCost)}</strong>
+              {filteredTotals.hasPartialUnallocatedGroup && (
+                <span className="text-[11px] text-amber-800 italic ml-1">
+                  (chưa gồm chi phí nhóm chưa phân bổ)
+                </span>
+              )}
+            </span>
+            <span>
+              Chênh lệch:{' '}
+              {masked ? revealButton : filteredTotals.sumDiff !== null ? (
+                <strong className={filteredTotals.sumDiff >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
+                  {filteredTotals.sumDiff >= 0 ? '+' : ''}
+                  {formatVnd(filteredTotals.sumDiff)}
+                </strong>
+              ) : (
+                <strong className="text-amber-800 italic bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                  Chưa đủ cơ sở — còn chi phí chung chưa phân bổ
+                </strong>
+              )}
+            </span>
+          </div>
+        </div>
+
+        {/* Hàng 2: Tóm tắt trang hiện tại, Điều khiển phân trang & Cảnh báo nhóm gộp */}
+        <div className="bg-slate-50 border-t border-slate-200/60 px-3 py-2.5 sm:px-4 text-xs space-y-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-slate-500">
             <div>
               Trang hiện tại ({paginatedTrips.length} cuốc): Cước gốc{' '}
               <strong className="text-slate-800 font-mono">{formatVnd(pageTotals.pGoc)}</strong> • Chi phí{' '}
@@ -1461,6 +1555,7 @@ export default function TripsListView({
           onNext={hasNextTrip ? handleNextTrip : null}
           hasPrev={hasPrevTrip}
           hasNext={hasNextTrip}
+          positionLabel={selectedTripIndex >= 0 ? `${selectedTripIndex + 1}/${filteredTrips.length}` : undefined}
           onTripUpdated={loadTrips}
         />
       )}

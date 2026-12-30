@@ -204,7 +204,8 @@ export default function ExcelSyncModal({
   const [monthLimit, setMonthLimit] = useState(PAGE_SIZE);
 
   const [openNhac, setOpenNhac] = useState(false);
-  const [nhacLimit, setNhacLimit] = useState(PAGE_SIZE);
+  const [openNhacGroups, setOpenNhacGroups] = useState({});
+  const [nhacGroupLimits, setNhacGroupLimits] = useState({});
   const [openMissing, setOpenMissing] = useState(false);
   const [missingLimit, setMissingLimit] = useState(PAGE_SIZE);
   const [openUnused, setOpenUnused] = useState(false);
@@ -262,7 +263,8 @@ export default function ExcelSyncModal({
     setChonLimit(PAGE_SIZE);
     setMonthLimit(PAGE_SIZE);
     setOpenNhac(false);
-    setNhacLimit(PAGE_SIZE);
+    setOpenNhacGroups({});
+    setNhacGroupLimits({});
     setOpenMissing(false);
     setMissingLimit(PAGE_SIZE);
     setOpenUnused(false);
@@ -484,6 +486,9 @@ export default function ExcelSyncModal({
     setUserChoices({});
     setExpandedChoiceGroups({});
     setChoiceGroupLimits({});
+    setOpenNhac(false);
+    setOpenNhacGroups({});
+    setNhacGroupLimits({});
     setAppliedStats({});
     setConfirmedSheets({});
     setAppliedBatches([]);
@@ -939,6 +944,64 @@ export default function ExcelSyncModal({
     }
     return list;
   }, [allItems]);
+
+  const nhacGroups = useMemo(() => {
+    const buckets = new Map();
+    for (const item of nhacEntries) {
+      const field = String(item.field || '').trim();
+      const cleanHeader = String(item.header || '').replace(/\s+/g, ' ').trim();
+      const normHeader = cleanHeader.toLowerCase();
+      const key = field || (normHeader ? `header:${normHeader}` : 'khac');
+      if (!buckets.has(key)) {
+        buckets.set(key, {
+          key,
+          testIdKey: field || (normHeader ? normHeader.replace(/\s+/g, '-') : 'khac'),
+          field,
+          items: [],
+          headerCounts: new Map()
+        });
+      }
+      const bucket = buckets.get(key);
+      bucket.items.push(item);
+      if (cleanHeader) {
+        const entry = bucket.headerCounts.get(normHeader) || { total: 0, forms: new Map() };
+        entry.total += 1;
+        entry.forms.set(cleanHeader, (entry.forms.get(cleanHeader) || 0) + 1);
+        bucket.headerCounts.set(normHeader, entry);
+      }
+    }
+    const groups = [];
+    for (const bucket of buckets.values()) {
+      let label = 'Khác';
+      if (bucket.field === 'container_size') {
+        label = 'Loại cont';
+      } else if (bucket.field === 'duplicate') {
+        label = 'Dòng giống nhau';
+      } else if (bucket.headerCounts.size > 0) {
+        let bestEntry = null;
+        for (const entry of bucket.headerCounts.values()) {
+          if (!bestEntry || entry.total > bestEntry.total) bestEntry = entry;
+        }
+        let bestForm = 'Khác';
+        let bestFormCount = 0;
+        for (const [form, count] of bestEntry.forms.entries()) {
+          if (count > bestFormCount) {
+            bestForm = form;
+            bestFormCount = count;
+          }
+        }
+        label = bestForm;
+      }
+      groups.push({
+        key: bucket.key,
+        testIdKey: bucket.testIdKey,
+        label,
+        items: bucket.items
+      });
+    }
+    groups.sort((a, b) => b.items.length - a.items.length);
+    return groups;
+  }, [nhacEntries]);
 
   const missingItems = useMemo(
     () => allItems.filter((item) => item.kind === 'MISSING'),
@@ -2267,6 +2330,7 @@ export default function ExcelSyncModal({
                   <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
                     <button
                       type="button"
+                      aria-expanded={openNhac}
                       onClick={() => setOpenNhac((v) => !v)}
                       className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-left"
                     >
@@ -2281,39 +2345,82 @@ export default function ExcelSyncModal({
                     </button>
 
                     {openNhac && (
-                      <div className="divide-y divide-slate-100">
-                        {nhacEntries.slice(0, nhacLimit).map((item) => (
-                          <div key={item.id} className="p-3 text-xs space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="px-1.5 py-0.5 rounded bg-slate-100 font-bold text-slate-800">
-                                {item.sheet}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 font-mono font-bold text-amber-900">
-                                Ô {item.cell}
-                              </span>
-                              <span className="text-slate-600">
-                                Đang ghi: <strong>{formatRawValue(item.value)}</strong>
-                              </span>
+                      <div className="divide-y divide-slate-200 border-t border-slate-200">
+                        {nhacGroups.map((group) => {
+                          const isGroupOpen = Boolean(openNhacGroups[group.key]);
+                          const groupLimit = nhacGroupLimits[group.key] || PAGE_SIZE;
+
+                          return (
+                            <div key={group.key}>
+                              <button
+                                type="button"
+                                data-testid={`xl-nhac-nhom-${group.testIdKey}`}
+                                aria-expanded={isGroupOpen}
+                                onClick={() =>
+                                  setOpenNhacGroups((prev) => ({
+                                    ...prev,
+                                    [group.key]: !prev[group.key]
+                                  }))
+                                }
+                                className="w-full min-h-[44px] px-4 py-2.5 bg-white hover:bg-slate-50 flex items-center justify-between gap-2 text-left"
+                              >
+                                <span className="text-xs sm:text-sm font-semibold text-slate-800 break-words">
+                                  {group.label}
+                                </span>
+                                <span className="inline-flex items-center gap-1.5 shrink-0 text-xs font-medium text-slate-500">
+                                  <span>{group.items.length} ô</span>
+                                  {isGroupOpen ? (
+                                    <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                                  )}
+                                </span>
+                              </button>
+
+                              {isGroupOpen && (
+                                <div className="divide-y divide-slate-100 border-t border-slate-100 bg-slate-50/30">
+                                  {group.items.slice(0, groupLimit).map((item) => (
+                                    <div key={item.id} className="p-3 text-xs space-y-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 font-bold text-slate-800">
+                                          {item.sheet}
+                                        </span>
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 font-mono font-bold text-amber-900">
+                                          Ô {item.cell}
+                                        </span>
+                                        <span className="text-slate-600">
+                                          Đang ghi: <strong>{formatRawValue(item.value)}</strong>
+                                        </span>
+                                      </div>
+                                      <p className="text-slate-700 break-words">{item.message}</p>
+                                      {!isEmptyVal(item.suggest) && (
+                                        <p className="text-emerald-700 font-semibold">
+                                          Gợi ý: {formatSuggestValue(item.field, item.suggest)}
+                                        </p>
+                                      )}
+                                    </div>
+                                  ))}
+                                  {group.items.length > groupLimit && (
+                                    <div className="p-3 bg-white">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setNhacGroupLimits((prev) => ({
+                                            ...prev,
+                                            [group.key]: groupLimit + PAGE_SIZE
+                                          }))
+                                        }
+                                        className="w-full min-h-[40px] py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                      >
+                                        Xem thêm (còn {group.items.length - groupLimit} dòng)
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <p className="text-slate-700 break-words">{item.message}</p>
-                            {!isEmptyVal(item.suggest) && (
-                              <p className="text-emerald-700 font-semibold">
-                                Gợi ý: {formatSuggestValue(item.field, item.suggest)}
-                              </p>
-                            )}
-                          </div>
-                        ))}
-                        {nhacEntries.length > nhacLimit && (
-                          <div className="p-3">
-                            <button
-                              type="button"
-                              onClick={() => setNhacLimit((n) => n + PAGE_SIZE)}
-                              className="w-full min-h-[40px] py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                            >
-                              Xem thêm (còn {nhacEntries.length - nhacLimit} dòng)
-                            </button>
-                          </div>
-                        )}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

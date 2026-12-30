@@ -18,3 +18,13 @@ GitHub kiểm đạt trên Linux/Node 22; build1 diễn tập lên web với Sup
 Chủ dự án đã kiểm trên web thật, báo đều đúng: tổng còn phải thu, đặt hạn rồi tải lại, ảnh phơi lưu trước lần cập nhật vẫn mở được. iPhone thật và in ra giấy chưa thử.
 
 **Tóm tắt gửi Codex:** thêm trường ngày cho chuyến phải đi qua `saveEntity`; tính tuổi nợ chỉ ở `debtAging.js`.
+
+## Giao diện: 4 việc nhỏ (31/12/2026, nhánh PC, chưa lên web)
+
+Antigravity viết, Claude duyệt và chỉnh. Chủ dự án duyệt danh sách. Chỉ sửa `ExcelSyncModal.jsx`, `TripsListView.jsx`, `TripDetailDrawer.jsx`; không đổi máy chủ, công thức, quyền, dữ liệu.
+
+- Nhập Excel: mục "Đã vào nhưng nên xem lại" gom theo loại ô, bấm mới mở.
+- Danh sách chuyến: nút Tất cả / Chưa thu / Thiếu số cont / Chưa có giá dầu kèm số đếm; ô chọn cảnh báo thêm "Thiếu số cont".
+- Danh sách chuyến trên máy tính: STT, Ngày, Khách đứng yên khi cuộn ngang; dòng "Tổng kết quả đang lọc" dính đáy khi cuộn dọc.
+- Ngăn chi tiết: nút Trước / Sau to hơn, có vị trí như 4/59.
+- Kiểm: 32/32 file test, build đạt; xem bằng tài khoản kế toán, dữ liệu giả, 1440, 1024 và 375 px. Chưa thử iPhone thật, chưa xem bằng vai trò khác.

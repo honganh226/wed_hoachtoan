@@ -28,6 +28,7 @@ export default function TripDetailDrawer({
   onNext,
   hasPrev,
   hasNext,
+  positionLabel,
   onTripUpdated
 }) {
   const dialogRef = useRef(null);
@@ -144,49 +145,65 @@ export default function TripDetailDrawer({
         className="fixed inset-y-0 right-0 w-full max-w-2xl h-full shadow-2xl flex flex-col border-l border-slate-200 z-10 bg-white"
       >
         {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50 text-slate-900">
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={onPrev}
-              disabled={!hasPrev}
-              className="p-1.5 rounded-lg border border-slate-300 hover:bg-slate-200 disabled:opacity-30 disabled:cursor-not-allowed text-slate-700 transition-colors"
-              title="Cuốc trước (Phím [)"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              onClick={onNext}
-              disabled={!hasNext}
-              className="p-1.5 rounded-lg border border-slate-300 hover:bg-slate-200 disabled:opacity-30 disabled:cursor-not-allowed text-slate-700 transition-colors"
-              title="Cuốc tiếp theo (Phím ])"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <div className="pl-1">
-              <div className="flex items-center space-x-2">
-                <h3 className="font-mono font-bold text-slate-900 text-sm sm:text-base">{tripCode}</h3>
-                <span className="text-[11px] text-slate-500 font-normal">• Ngày chạy: {tripDate}</span>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Dòng nguồn #{selectedTrip.row_index || selectedTrip.stt || selectedTrip.id} •{' '}
-                {selectedTrip.area_id === 'TUAN' ? 'Khu Tuân (Xe nhà)' : 'Toàn công ty'}
-              </p>
+        <div className="p-3 sm:p-5 border-b border-slate-200 bg-slate-50 text-slate-900 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={onPrev}
+                disabled={!hasPrev}
+                aria-label="Chuyến trước"
+                className="inline-flex items-center justify-center gap-1 min-h-[40px] min-w-[40px] px-2 sm:px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed text-slate-700 text-xs font-semibold transition-colors shrink-0"
+                title="Cuốc trước (Phím [)"
+              >
+                <ChevronLeft className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Trước</span>
+              </button>
+              <button
+                type="button"
+                onClick={onNext}
+                disabled={!hasNext}
+                aria-label="Chuyến sau"
+                className="inline-flex items-center justify-center gap-1 min-h-[40px] min-w-[40px] px-2 sm:px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed text-slate-700 text-xs font-semibold transition-colors shrink-0"
+                title="Cuốc tiếp theo (Phím ])"
+              >
+                <span className="hidden sm:inline">Sau</span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              </button>
+              {positionLabel && (
+                <span className="text-xs font-mono font-medium text-slate-500 pl-1 whitespace-nowrap">
+                  {positionLabel}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {isMergedGroup && (
+                <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 max-w-[120px] truncate">
+                  Ô gộp {groupId}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Đóng chi tiết"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition-colors shrink-0"
+                title="Đóng (Escape)"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
-            {isMergedGroup && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                Ô gộp {groupId}
-              </span>
-            )}
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition-colors"
-              title="Đóng (Escape)"
-            >
-              <X className="w-5 h-5" />
-            </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <h3 className="font-mono font-bold text-slate-900 text-sm sm:text-base break-all">{tripCode}</h3>
+              <span className="text-[11px] text-slate-500 font-normal">• Ngày chạy: {tripDate}</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5 truncate">
+              Dòng nguồn #{selectedTrip.row_index || selectedTrip.stt || selectedTrip.id} •{' '}
+              {selectedTrip.area_id === 'TUAN' ? 'Khu Tuân (Xe nhà)' : 'Toàn công ty'}
+            </p>
           </div>
         </div>
 
