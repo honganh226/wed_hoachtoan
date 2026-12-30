@@ -16,7 +16,7 @@ Ký hiệu: **[XM]** = đã xác minh trực tiếp từ mã/tài liệu/lệnh 
 - Mục "chờ xác nhận" trong tài liệu chưa phải quy tắc. Không tự chọn cách phân bổ ô gộp, đơn giá dầu, thuế suất.
 - Không đưa dữ liệu doanh nghiệp lên link công khai. Không in giá trị `.env`, mật khẩu, khóa, dữ liệu khách hàng.
 - Sau mỗi đợt làm việc: lập file bàn giao `.md` ở thư mục gốc (file sửa, thay đổi schema/DB, kết quả test, bước tiếp theo) kèm tóm tắt gửi Codex. [XM, AGENTS.md]
-- Repo: `honganh226/wed_hoachtoan` (**phải để Private**: có dữ liệu thật trong `tháng 1.xlsx`). Bản clone trên laptop: `C:/Users/mrdoa/repo_wed_hoachtoan`. `C:/WED_HOACHTOAN` (laptop) là thư mục làm việc cũ, KHÔNG phải repo git, có thay đổi chưa commit của chủ dự án — không chép đè. Deploy: Render `cong-ty-van-tai` từ nhánh `main` (đẩy `main` = web build lại). [XM 25/11/2026]
+- Repo: `honganh226/wed_hoachtoan` (**đang Public theo quyết định chủ dự án 30/12/2026**; `tháng 1.xlsx` có dữ liệu thật đã lộ sẵn — KHÔNG commit thêm dữ liệu thật, khóa, mật khẩu). Bản clone trên laptop: `C:/Users/mrdoa/repo_wed_hoachtoan`. `C:/WED_HOACHTOAN` (laptop) là thư mục làm việc cũ, KHÔNG phải repo git, có thay đổi chưa commit của chủ dự án — không chép đè. Deploy: Render `cong-ty-van-tai` từ nhánh `main` (đẩy `main` = web build lại). [XM 25/11/2026]
 - **Làm việc 2 máy (từ 30/12/2026)**: PC làm chính trên nhánh `pc/<ngày>`, cuối ngày lập `BAN_GIAO_PC_<ngày>.md` và đẩy nhánh; laptop kiểm tra rồi mới gộp `main`. Chỉ Render ghi Supabase; không máy nào nối Supabase thật. Chi tiết: `HUONG_DAN_LAM_VIEC_2_MAY.md`. Lịch sử và việc còn mở: `CLAUDE_BAN_GIAO_2026-11-26.md`. [XM 30/12/2026]
 
 ## 1. Dự án là gì

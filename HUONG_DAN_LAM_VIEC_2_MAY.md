@@ -2,12 +2,12 @@
 
 Lập 30/12/2026. Áp dụng khi cùng một dự án được làm trên **hai máy**: máy bàn (PC) làm chính trong ngày, laptop tiếp nhận vào cuối ngày để kiểm tra, gộp và triển khai.
 
-Kho mã: `honganh226/wed_hoachtoan` (GitHub). **Kho này PHẢI để riêng tư (Private)**: trong repo có `tháng 1.xlsx` là dữ liệu thật của công ty (chủ hàng, tuyến, số cont, biển số).
+Kho mã: `honganh226/wed_hoachtoan` (GitHub). **Kho đang để CÔNG KHAI (Public) theo quyết định của chủ dự án ngày 30/12/2026.** Ai có link cũng đọc được toàn bộ kho và lịch sử. `tháng 1.xlsx` (chủ hàng, tuyến, số cont, biển số của 77 cuốc tháng 1) đã nằm sẵn trong kho. Vì vậy **tuyệt đối không commit thêm bất cứ dữ liệu thật nào** (file Excel/CSV/DB, ảnh chụp có tên khách, sao lưu, log có dữ liệu khách); mã nguồn, test và tài liệu chỉ dùng dữ liệu giả.
 
 ## 1. Quy tắc vàng (đọc trước)
 
 1. **Render là nơi ghi dữ liệu thật duy nhất.** Không máy nào được chạy web nối vào Supabase thật (`SUPABASE_*`). Hai nơi cùng ghi sẽ ghi đè lẫn nhau và làm hỏng dữ liệu (đã từng suýt xảy ra ngày 01/12/2026).
-2. **Không đưa bí mật vào Git**: `server/.env`, khóa Supabase, `ENCRYPTION_KEY`, `JWT_SECRET`, mật khẩu, file `.db`, file Excel doanh nghiệp (trừ `tháng 1.xlsx` đã có sẵn). `.gitignore` đã chặn phần lớn; đừng dùng `git add -f`.
+2. **Không đưa bí mật hay dữ liệu thật vào Git** (kho công khai): `server/.env`, khóa Supabase, `ENCRYPTION_KEY`, `JWT_SECRET`, mật khẩu, file `.db`, file Excel doanh nghiệp (trừ `tháng 1.xlsx` đã có sẵn). `.gitignore` đã chặn phần lớn; đừng dùng `git add -f`. Trước mỗi lần đẩy, xem `git status` và `git diff --cached --stat`.
 3. **`main` tự deploy lên Render.** Mỗi lần đẩy lên `main`, Render build lại và web ngắt khoảng 3 phút. Vì vậy:
    - PC **không đẩy thẳng `main`**, chỉ đẩy nhánh riêng.
    - Laptop (hoặc người duyệt) kiểm tra rồi mới gộp vào `main`, vào lúc không ai dùng web.
@@ -25,7 +25,7 @@ git config core.autocrlf false
 cd server; npm ci; cd ..\client; npm ci; cd ..
 ```
 
-(Nếu kho Private, Git sẽ mở cửa sổ đăng nhập GitHub lần đầu.)
+Clone không cần đăng nhập (kho công khai). Muốn **đẩy** nhánh lên thì cần đăng nhập GitHub bằng tài khoản có quyền ghi (Git sẽ mở cửa sổ đăng nhập lần đầu).
 
 **Bản sao dữ liệu để thử trên PC (không nối Supabase):** không cần `.env`. Các bộ test tự tạo cơ sở dữ liệu tạm riêng. Chạy web để xem thử thì tạo `server/.env` với **chỉ** các dòng sau (đừng chép khóa Supabase):
 
