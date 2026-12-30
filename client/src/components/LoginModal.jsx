@@ -10,8 +10,10 @@ import {
   Crown, 
   Calculator, 
   MapPin, 
-  Truck 
+  Truck,
+  QrCode
 } from 'lucide-react';
+import LoginQrModal from './LoginQrModal.jsx';
 import { loginApi, setAuthToken, setStoredUser } from '../services/api.js';
 
 export default function LoginModal({ isOpen, onClose, onLoginSuccess, currentUser }) {
@@ -22,8 +24,9 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, currentUse
   const [successMsg, setSuccessMsg] = useState(null);
   const [connectionStatus, setConnectionStatus] = useState(null);
   const requestRef = useRef(null);
+  const [showQr, setShowQr] = useState(false);
   useEffect(() => {
-    setError(null);setSuccessMsg(null);setConnectionStatus(null);setLoading(false);
+    setError(null);setSuccessMsg(null);setConnectionStatus(null);setLoading(false);setShowQr(false);
     return () => requestRef.current?.abort();
   }, [isOpen]);
 
@@ -70,6 +73,8 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, currentUse
 
 
   return (
+    <>
+    <LoginQrModal isOpen={showQr} onClose={() => setShowQr(false)} />
     <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in overflow-y-auto">
       <div className="relative w-full max-w-lg my-auto bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)]">
         {/* Header modal */}
@@ -165,6 +170,11 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, currentUse
             </button>
           </form>
 
+          <button type="button" onClick={() => setShowQr(true)} className="mx-auto flex items-center gap-1.5 text-xs text-slate-400 hover:text-white">
+            <QrCode className="w-3.5 h-3.5" />
+            <span>Mã QR đăng nhập</span>
+          </button>
+
           {/* Ghi chú an toàn thông tin & bảo mật phân quyền */}
           <div className="pt-4 border-t border-slate-800 text-center space-y-1">
             <p className="text-xs text-slate-400">
@@ -177,5 +187,6 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, currentUse
         </div>
       </div>
     </div>
+    </>
   );
 }

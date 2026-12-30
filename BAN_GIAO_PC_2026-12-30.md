@@ -63,3 +63,12 @@ T10 và T32 tự tìm Playwright và Edge/Chrome. Thiếu thì ghi SKIP, không 
 ## Tóm tắt gửi Codex
 
 Đã nâng compression 1.8.2, semver 7.8.6 và 6.3.2, vite 6.4.6, postcss-selector-parser 6.1.6 (phải `npm ci` lại). Sửa 5 lỗi giao diện ở `App.jsx`, `AiChatBox.jsx`, `enterprise-ui.css`, `index.html`. T10, T32 tự tìm trình duyệt. Không đổi API, schema, dữ liệu hay công thức tiền.
+
+## Nút "Mã QR" đăng nhập (30/12/2026, đã commit trên nhánh PC, chưa đẩy)
+
+- File: `client/public/qr-dang-nhap.png` (ảnh chủ dự án gửi), `client/src/components/LoginQrModal.jsx` (mới), `client/src/App.jsx` (mục "Mã QR đăng nhập" trong menu tài khoản).
+- Mã QR trỏ tới `https://qrco.de/bh92ya` (dịch vụ ngoài), chuyển tiếp tới trang chủ web. Không chứa tài khoản/mật khẩu. Ai quản lý link qrco.de có thể đổi đích hoặc link có thể hết hạn.
+- Không đổi schema/DB. Kiểm tra: `npm run build` (client) thành công; chạy thử cục bộ (DB trống) thấy hộp mã trên khổ máy tính và điện thoại. Chưa quét thử bằng điện thoại thật từ màn hình này.
+- Bước tiếp: đẩy nhánh, laptop kiểm tra rồi gộp `main` để Render cập nhật.
+- Tóm tắt gửi Codex: thêm mục hiện mã QR mở trang web trong menu tài khoản; chỉ đổi giao diện.
+- Bổ sung: dòng nhỏ "Mã QR đăng nhập" ở màn hình chưa đăng nhập (`LoginModal.jsx` và thẻ đăng nhập trong `App.jsx`).

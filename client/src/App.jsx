@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
+  QrCode,
   Server, 
   Database, 
   ShieldCheck, 
@@ -37,6 +38,7 @@ import {
   getBackupDownloadUrl
 } from './services/api.js';
 import LoginModal from './components/LoginModal.jsx';
+import LoginQrModal from './components/LoginQrModal.jsx';
 import PeriodLockModal from './components/PeriodLockModal.jsx';
 import TripCreateModal from './components/TripCreateModal.jsx';
 import DataManagementView from './components/DataManagementView.jsx';
@@ -160,6 +162,7 @@ export default function App() {
     }
   }, [activeModule, subView]);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [isLoginQrOpen, setIsLoginQrOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState(() => {
     if (initialUrlTab === 'debts') return 'debts';
@@ -580,6 +583,13 @@ export default function App() {
                         <UserCheck className="w-3.5 h-3.5 text-blue-600" />
                         <span>Đổi tài khoản đăng nhập</span>
                       </button>
+                      <button
+                        onClick={() => { setIsUserMenuOpen(false); setIsLoginQrOpen(true); }}
+                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-50 text-slate-700 flex items-center space-x-2 font-medium"
+                      >
+                        <QrCode className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Mã QR đăng nhập</span>
+                      </button>
                     </div>
 
                     <div className="border-t border-slate-100 mt-2 pt-1">
@@ -646,6 +656,10 @@ export default function App() {
             >
               <LogIn className="w-4 h-4 text-amber-400" />
               <span>Đăng Nhập Ngay</span>
+            </button>
+            <button type="button" onClick={() => setIsLoginQrOpen(true)} className="mx-auto flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900">
+              <QrCode className="w-3.5 h-3.5" />
+              <span>Mã QR đăng nhập</span>
             </button>
             <div className="text-[11px] text-slate-400 pt-3 border-t border-slate-100">
               Phân quyền 4 vai trò & Token JWT an toàn
@@ -1229,6 +1243,8 @@ export default function App() {
         }}
         currentUser={currentUser}
       />
+
+      <LoginQrModal isOpen={isLoginQrOpen} onClose={() => setIsLoginQrOpen(false)} />
 
       {/* Modal Khóa sổ & lịch sử (Task 2.3) */}
       <PeriodLockModal
