@@ -1,6 +1,6 @@
 # Bàn giao PC 31/12/2026: gói đòi nợ
 
-Nhánh `pc/2026-12-30`. **Chưa lên web thật**; `main` vẫn là `f8a1a5b`. Codex và Antigravity viết, build1 kiểm, MAIN duyệt và ghép.
+Nhánh `pc/2026-12-30`. **Đã lên web thật 31/12/2026 khoảng 01:02 giờ Hàn**: `main` = `cad71e9`, yêu cầu gộp số 2, chủ dự án đồng ý. Codex và Antigravity viết, build1 kiểm, MAIN duyệt và ghép.
 
 **Làm gì:** màn Công nợ có nhóm nợ theo số ngày, hạn trả theo khách và theo chuyến, ngày khách hẹn trả, ngày khách trả tiền, lọc quá hạn và lỡ hẹn, sắp xếp nợ lâu nhất. Quy tắc ở `CHUAN_NGHIEP_VU_EXCEL.md`.
 
@@ -14,6 +14,7 @@ Nhánh `pc/2026-12-30`. **Chưa lên web thật**; `main` vẫn là `f8a1a5b`. C
 - Thu gộp nay từ chối ngày trống, sai hoặc ở tương lai.
 
 **Kết quả:** 30/30 file test và build đạt; đã bấm thử vai kế toán ở máy tính và 375px với dữ liệu giả; Thư ký, Quản lý khu không đọc hay sửa được. build1 đối chiếu 77 cuốc tháng 1: còn phải thu 163.400.000 ở cả bản cũ lẫn mới (dữ liệu thử đã đổi trạng thái).
-**Chưa kiểm:** Node 22/Linux cho bản này, Supabase thật, iPhone thật.
+GitHub kiểm đạt trên Linux/Node 22; build1 diễn tập lên web với Supabase giả đạt.
+**Còn phải kiểm trên web thật khi đăng nhập:** tổng còn phải thu, đặt hạn cho một khách rồi tải lại, mở lại ảnh phơi lưu trước lần cập nhật này. iPhone thật chưa thử.
 
-**Bước tiếp:** lên web cần chủ dự án đồng ý. **Tóm tắt gửi Codex:** thêm trường ngày cho chuyến phải đi qua `saveEntity`; tính tuổi nợ chỉ ở `debtAging.js`.
+**Tóm tắt gửi Codex:** thêm trường ngày cho chuyến phải đi qua `saveEntity`; tính tuổi nợ chỉ ở `debtAging.js`.
