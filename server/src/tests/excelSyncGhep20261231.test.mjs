@@ -120,6 +120,16 @@ await nhom("B17. ghi chuyến khác vào đúng dòng cũ: hỏi, không tự đ
   r = await ap("gd_thu", p, "T3-26", { choices: { "T3-26#3": { suspect: "NEW" } } });
   ok("chọn chuyến mới: thêm, chuyến cũ còn nguyên", cont("KHAC1234567")?.cuoc_goc === 91e5 && cont("ABCU1300002")?.cuoc_goc === 52e5, [r.error, r.data?.added]);
 });
+await nhom("B18. ô phơi ghi chữ có số tiền thì giữ lại; các ô đáng ngờ chỉ nhắc", async () => {
+  const H2 = ["STT", "NGÀY", "CHỦ HÀNG", "TUYẾN", "SỐ CONT", "BKS", "LOẠI", "NÂNG", "PHÍ NÂNG", "HẠ", "PHÍ HẠ", "PHƠI NÂNG HẠ", "DẦU", "TIỀN ĐƯỜNG", "NX NGOÀI", "PHÁT SINH", "CƯỚC RA", "CƯỚC VÀO", "ĐÃ TT", "TƯƠI"];
+  const g = (i, o = {}) => ({ STT: i, "NGÀY": `${10 + i}/04/2026`, "CHỦ HÀNG": "KHÁCH NHẮC " + i, "TUYẾN": "HP - HN", "SỐ CONT": "NHAC100000" + i, BKS: "15C-111.11", "LOẠI": "40HC", "NÂNG": "CẢNG A", "PHÍ NÂNG": 6e5, "HẠ": "BÃI B", "PHÍ HẠ": 4e5, "PHƠI NÂNG HẠ": 1e6, "TIỀN ĐƯỜNG": 3e5, "CƯỚC VÀO": 4e6, "ĐÃ TT": "ĐÃ TT", ...o });
+  const v = [g(1, { "PHƠI NÂNG HẠ": "1tr2" }), g(2, { "PHƠI NÂNG HẠ": "K MẤT" }), g(3, { "CƯỚC VÀO": 36e4 }), g(4, { "SỐ CONT": "NHAC 88991" }), g(5, { "SỐ CONT": null }), g(6, { "ĐÃ TT": "ĐẪ TT" }), g(7, { "TƯƠI": "CHƯA" }), g(8, { "NX NGOÀI": "NHÀ XE B", "CƯỚC RA": 5e6 }), g(9, { "PHƠI NÂNG HẠ": 12e5 }), g(10, { "SỐ CONT": "NHAC1000010", "NGÀY": "19/03/2026" }), g(11, { "SỐ CONT": "NHAC 100001-1" })];
+  const p = (await gui("gd_thu", wb({ "T4-26": sheet(v, H2) }))).data, r = await ap("gd_thu", p, "T4-26");
+  const x = (n) => (E.parseSheetForSync({ buffer: wb({ "T4-26": sheet(v, H2) }), filename: "k.xlsx", sheetName: "T4-26" }).rows.find((o) => o.source_row === n + 1)?.issues || []).map((i) => i.level + ":" + i.field + (i.suggest ? "=" + i.suggest : "")).join();
+  ok("chỉ ô phơi 1tr2 bị giữ, 10 chuyến còn lại vẫn vào", p.sheets[0].counts.held === 1 && p.sheets[0].counts.new === 10 && !cont("NHAC1000001"), [r.error, p.sheets[0].counts]);
+  const mong = ["LOI:phoi=1200000", "", "NHAC:cuoc_goc", "NHAC:container_number", "NHAC:container_number", "NHAC:customer_payment_status", "NHAC:payment_terms", "NHAC:cuoc_ra", "NHAC:phoi", "NHAC:trip_date", ""];
+  ok("mỗi ô đúng một lời nhắc, K MẤT và cont có dấu cách không nhắc", mong.every((m, i) => x(i + 1) === m), mong.map((m, i) => [i + 1, m, x(i + 1)]).filter((a) => a[1] !== a[2]));
+});
 sv.close?.();
 log(`KẾT QUẢ: ${dat} đạt, ${hong} hỏng`);
 try {

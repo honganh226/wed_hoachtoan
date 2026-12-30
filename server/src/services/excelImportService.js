@@ -485,6 +485,11 @@ export class ExcelImportService {
           pushIssue('LOI', 'trip_date', 'trip_date', dateShown, `${cellLabel('trip_date', 'NGÀY')} ghi "${dateShown}", muộn hơn hôm nay quá 7 ngày.${suggest ? ` Có phải ${ngayVn(suggest)}?` : ''}`, suggest);
         } else if (dateWarning) {
           pushIssue('NHAC', 'trip_date', 'trip_date', dateShown, `${cellLabel('trip_date', 'NGÀY')} ghi "${dateShown}": ${dateWarning}.`, null);
+        } else {
+          const thangSheet = /^T(0?[1-9]|1[0-2])[-_ ]/i.exec(String(selectedSheetName || '').trim())?.[1];
+          if (thangSheet && Number(thangSheet) !== Number(normalizedDate.slice(5, 7))) {
+            pushIssue('NHAC', 'trip_date', 'trip_date', dateShown, `${cellLabel('trip_date', 'NGÀY')} ghi "${dateShown}", không thuộc tháng ${Number(thangSheet)} của sheet.`, null);
+          }
         }
       }
 
@@ -495,6 +500,13 @@ export class ExcelImportService {
       const bksRaw = String(getCell('vehicle_plate', r)?.v || '').trim().toUpperCase();
       if (colMap.vehicle_plate && !bksRaw) {
         pushIssue('NHAC', 'vehicle_plate', 'vehicle_plate', '', `${cellLabel('vehicle_plate', 'BKS')} để trống biển kiểm soát.`, null);
+      }
+
+      const contGon = cont.replace(/[\s.-]/g, '');
+      if (colMap.container_number && !contGon) {
+        pushIssue('NHAC', 'container_number', 'container_number', '', `${cellLabel('container_number', 'SỐ CONT')} để trống số cont.`, null);
+      } else if (contGon && !/[A-Z]{4}\d{7}(?!\d)/.test(contGon)) {
+        pushIssue('NHAC', 'container_number', 'container_number', cont, `${cellLabel('container_number', 'SỐ CONT')} ghi "${cont}", không đủ 4 chữ và 7 số.`, null);
       }
 
       // 3. Loại cont (Bảo toàn 40FR, 40RF, 45, 20DC, 40DC, 40HC, và giá trị lạ như 15H00267)
@@ -555,11 +567,17 @@ export class ExcelImportService {
         if (phoiRes.error === 'TEXT') {
           phoiRawSource = phoiRes.rawDisplay;
           phoiIsNonFinancial = true; // Ví dụ: "K MẤT" -> không tạo nợ
+          // "1tr2" là tiền gõ bằng chữ, không phải ghi chú: báo lỗi thay vì lặng lẽ bỏ qua (31/12/2026)
+          if (hasMoneyInPhatSinhText(phoiRes.rawDisplay)) reportCellError(phoiRes, 'phoi_nang_ha', 'phoi', 'PHƠI NÂNG HẠ');
         } else if (phoiRes.error) {
           reportCellError(phoiRes, 'phoi_nang_ha', 'phoi', 'PHƠI NÂNG HẠ');
         } else {
           phoiAdvanceAmount = phoiRes.value;
         }
+      }
+
+      if (!phoiRes.error && phoiAdvanceAmount > 0 && liftOnFee > 0 && liftOffFee > 0 && phoiAdvanceAmount !== liftOnFee + liftOffFee) {
+        pushIssue('NHAC', 'phoi', 'phoi_nang_ha', phoiAdvanceAmount, `${cellLabel('phoi_nang_ha', 'PHƠI NÂNG HẠ')} ghi ${formatVnd(phoiAdvanceAmount)}, khác phí nâng cộng phí hạ (${formatVnd(liftOnFee + liftOffFee)}).`, null);
       }
 
       // 6. DẦU (Lít) & Tiền dầu theo ngày chạy
@@ -631,6 +649,11 @@ export class ExcelImportService {
         pushIssue('LOI', 'cuoc_goc', 'base_revenue', cuocGoc, `${cellLabel('base_revenue', 'CƯỚC VÀO')} ghi ${formatVnd(cuocGoc)}, nhỏ hơn 100.000đ (thường do gõ thiếu số 0).`, null);
       } else if (!cuocVaoRes.error && cuocGoc > 50000000) {
         pushIssue('NHAC', 'cuoc_goc', 'base_revenue', cuocGoc, `${cellLabel('base_revenue', 'CƯỚC VÀO')} ghi ${formatVnd(cuocGoc)}, vượt 50.000.000đ. Kiểm tra lại số tiền.`, null);
+      } else if (!cuocVaoRes.error && cuocGoc > 0 && cuocGoc < 1000000) {
+        pushIssue('NHAC', 'cuoc_goc', 'base_revenue', cuocGoc, `${cellLabel('base_revenue', 'CƯỚC VÀO')} ghi ${formatVnd(cuocGoc)}, thấp hơn 1.000.000đ. Có gõ thiếu số 0 không?`, null);
+      }
+      if (cuocGoc > 0 && cuocRa > cuocGoc) {
+        pushIssue('NHAC', 'cuoc_ra', 'subcontractor_cost', cuocRa, `${cellLabel('subcontractor_cost', 'CƯỚC RA')} ghi ${formatVnd(cuocRa)}, cao hơn cước vào ${formatVnd(cuocGoc)}. Có gõ ngược hai cột không?`, null);
       }
       const fareCalc = calculateFareBreakdown(cuocGoc);
 
@@ -643,6 +666,8 @@ export class ExcelImportService {
       let customerPaymentStatus = pClassified.status;
       if (!pClassified.understood) {
         pushIssue('NHAC', 'customer_payment_status', 'customer_paid', pClassified.rawDisplay, `${cellLabel('customer_paid', 'ĐÃ TT')} ghi "${pClassified.rawDisplay}", không rõ trạng thái thanh toán.`, null);
+      } else if (pClassified.status === 'DA_TT' && !/^ĐÃ\s*(?:TT|THANH TOÁN)/.test(pClassified.rawDisplay.normalize('NFC').toUpperCase())) {
+        pushIssue('NHAC', 'customer_payment_status', 'customer_paid', pClassified.rawDisplay, `${cellLabel('customer_paid', 'ĐÃ TT')} ghi "${pClassified.rawDisplay}", web hiểu là ĐÃ TT (khách đã trả). Sai thì sửa lại ô này.`, null);
       }
 
       const qRaw = String(getCell('payment_timing', r)?.v ?? '').trim();
@@ -676,6 +701,9 @@ export class ExcelImportService {
       } else if (isLater && customerPaymentStatus === 'CHUA_TT' && (foldedTiming === 'X' || foldedTiming.includes('CHUA'))) {
         // X / "chưa" = trả sau, CHƯA thu. Không ghi đè cột ĐÃ TT đã ghi thanh toán hoặc "ĐỐI TRỪ" (P22/Q22 tháng 1).
         customerPaymentStatus = 'X';
+      }
+      if (pClassified.status === 'DA_TT' && foldedTiming.includes('CHUA')) {
+        pushIssue('NHAC', 'payment_terms', timingColKey, timingRaw, `${cellLabel(timingColKey, 'TƯƠI')} ghi "${timingRaw}" nhưng cột ĐÃ TT ghi khách đã trả. Web đang lấy là đã trả.`, null);
       }
       if (timing && !isValidPaymentTiming(timingRaw)) {
         pushIssue('NHAC', 'payment_terms', timingColKey, timingRaw, `${cellLabel(timingColKey, 'TƯƠI')} ghi "${timingRaw}", không thuộc giá trị hạn thanh toán chuẩn.`, null);

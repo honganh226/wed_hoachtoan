@@ -23,6 +23,10 @@ Nền: `5a6789e` (nhánh `pc/2026-12-30`). Antigravity (Gemini) viết, build1 s
 - Ghi chuyến khác vào đúng dòng cũ (đổi cả số cont lẫn cước): nay hỏi, không tự đè.
 - build1 thử file thật trên bản chép với `2a116b1`: đưa lại không đổi gì, không nhân đôi, chỉ hỏi 13 khoản phơi. Chưa thử lại file thật sau chỗ sửa ở dòng trên.
 - **Chủ dự án chọn để sau (31/12/2026): chưa lên web cho tới khi chủ dự án nhắn.**
+- Thử bằng 2 file Excel giả (Antigravity soạn, 3 tháng, 42 chuyến, 22 tình huống): nhận đúng, không nhân đôi. Sau đó chủ dự án duyệt sửa thêm:
+  - Ô phơi ghi chữ có số tiền ("1tr2") nay bị giữ lại kèm gợi ý; "K MẤT" vẫn là ghi chú.
+  - Chỉ nhắc, chuyến vẫn vào: cước dưới 1.000.000, cước ra cao hơn cước vào, ngày khác tháng của sheet, số cont trống hoặc sai dạng, ĐÃ TT gõ sai dấu, ĐÃ TT đi cùng "CHƯA", phơi khác phí nâng cộng phí hạ.
+  - Chạy phần đọc file thật (chỉ đếm): 1.064 dòng, thêm khoảng 24 lời nhắc, không thêm dòng nào bị giữ.
 - Thử ở `server/src/tests/excelSyncGhep20261231.test.mjs`. 32/32 file test (Node 24) và build đạt; đã bấm thử vai Giám đốc ở máy tính và 375px.
 - **Chưa kiểm:** Node 22/Linux (GitHub chạy khi mở yêu cầu gộp), RAM trong container 512 MB (đo trên Windows cao nhất 431 MB), dữ liệu thật trên web. Lần đưa file đầu trên web thật nên làm lúc vắng người và xem RAM trên Render.
 
