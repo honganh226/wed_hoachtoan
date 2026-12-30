@@ -15,7 +15,7 @@
  * - Lương chưa tính trong giai đoạn này; lãi ghi rõ "chưa trừ lương".
  * - Ô chi phí trống là không phát sinh (không tạo cảnh báo thiếu dữ liệu).
  * - Cột P: thông tin thanh toán khách (ĐÃ THANH TOÁN, ĐÃ TT, ĐỐI TRỪ XONG).
- * - Dòng 22: Khách VẠN ĐẠT THÁI BÌNH, cước 3.600.000 đ, ĐỐI TRỪ XONG (giảm công nợ, không tăng tiền thu thực tế).
+ * - ĐỐI TRỪ XONG (giảm công nợ, không tăng tiền thu thực tế).
  * - 16 dòng năm 2025 là lỗi đánh máy: chuẩn hóa thành 2026, lưu giá trị nguồn.
  * - Lưu phân bổ bền vững ra đĩa JSON; khởi động lại backend vẫn giữ nguyên.
  * - Chỉ sử dụng dữ liệu thực tế từ tháng 1; không tự thêm giao dịch từ ảnh tham khảo.
@@ -1323,24 +1323,6 @@ export class ExcelMonthService {
 
     // 3. Phần B: Cần chú ý
     const attentionItems = [
-      {
-        id: 'GROUP_63_64',
-        title: 'Chia lãi nhóm cuốc kết hợp 63–64 (HÀ PHƯƠNG)',
-        desc: 'Cước gốc 5.6M (2.2M + 3.4M), Cước có VAT 6.048M, Cước sau trừ 17% 5.019.840đ, Cước ra gộp 4.8M',
-        impact: 'Cước ra gộp 4.800.000 đ',
-        severity: 'high',
-        btnText: 'Mở chia lãi nhóm',
-        action_target: 'GROUP-63-64'
-      },
-      {
-        id: 'OFFSET_P22',
-        title: 'Khoản đối trừ P22 (Khách VẠN ĐẠT THÁI BÌNH)',
-        desc: 'Cuốc hàng 22 ghi chú ĐỐI TRỪ XONG: 3.600.000 đ (gốc) giảm nợ khách nhưng không tăng tiền mặt thực thu',
-        impact: 'Đối trừ 3.600.000 đ',
-        severity: 'medium',
-        btnText: 'Xem Công Nợ',
-        action_target: 'DEBTS'
-      },
       {
         id: 'FUEL_LITERS',
         title: scopedMissingFuelCount > 0

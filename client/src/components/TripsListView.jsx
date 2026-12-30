@@ -23,6 +23,7 @@ import {
 import { fetchBusinessTripsApi, fetchBusinessGroupsApi } from '../services/api.js';
 import { calculateTripFinancials, toIntVnd, getTripAccountingMonth } from '../utils/tripFinancials.js';
 import { formatVnd } from '../data/unifiedBusinessData';
+import { todayInVietnam } from '../utils/businessDate.js';
 import TripDetailDrawer from './TripDetailDrawer.jsx';
 
 // Helper bỏ dấu tiếng Việt để tìm kiếm thông minh
@@ -150,7 +151,7 @@ export default function TripsListView({
   const [dateFilter, setDateFilter] = useState('all'); // 'month' | 'month_01'..'month_12' | 'single_day' | 'range' | 'all'
   const [exactDate, setExactDate] = useState('2026-01-09');
   const [rangeStart, setRangeStart] = useState('2026-01-01');
-  const [rangeEnd, setRangeEnd] = useState('2026-11-30');
+  const [rangeEnd, setRangeEnd] = useState(todayInVietnam);
   const [vehicleFilter, setVehicleFilter] = useState('ALL'); // 'ALL' | 'INTERNAL_ALL' | 'SUBCONTRACTOR_ALL' | plate | subName
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'PAID' | 'TUOI' | 'UNPAID' | 'OFFSET'
   const [warningFilter, setWarningFilter] = useState('ALL'); // 'ALL' | 'MISSING_FUEL' | 'GROUP'

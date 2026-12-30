@@ -143,8 +143,8 @@
   .ha-brand > div:last-child > div:first-child > span:nth-child(2), .ha-brand > div:last-child > div:last-child { display: none; }
   .ha-header-actions { gap: 6px; }
   .ha-header-actions > button[title="Mở Trợ lý ảo AI nội bộ"] { display: none; }
-  .ha-header-actions > .relative:first-child > button { padding: 7px; width: 32px; }
-  .ha-header-actions > .relative:first-child > button > svg:last-child { display: none; }
+  .ha-header-actions > .relative:first-child:not(:last-child) > button { padding: 7px; width: 32px; }
+  .ha-header-actions > .relative:first-child:not(:last-child) > button > svg:last-child { display: none; }
   .ha-header-actions > .relative:last-child > button { padding: 5px; }
   .ha-header-actions > .relative:last-child > button > svg { display: none; }
   .ha-header-actions > button { padding-left: 8px; padding-right: 8px; font-size: 11px; min-height: 32px; }
@@ -202,9 +202,9 @@
 }
 
 @media (max-width: 767px) {
-  .ha-app input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
-  .ha-app select,
-  .ha-app textarea {
+  body input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  body select,
+  body textarea {
     font-size: 16px !important;
   }
 

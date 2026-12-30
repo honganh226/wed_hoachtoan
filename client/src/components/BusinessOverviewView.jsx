@@ -625,7 +625,7 @@ export default function BusinessOverviewView({
     };
   }, [scopedTrips, subcontractorPartners, effectiveDebts]);
 
-  // 7. Nhóm ô gộp 63–64 (HÀ PHƯƠNG) - Tính toán hoàn toàn động
+  // 7. Nhóm ô gộp 63–64 - Tính toán hoàn toàn động
   const group63_64 = useMemo(() => {
     return groupsData.find((g) => g.group_key === 'GROUP-63-64') || null;
   }, [groupsData]);
@@ -1617,7 +1617,7 @@ export default function BusinessOverviewView({
               <div className="p-3 bg-rose-50/60 border border-rose-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="font-bold text-slate-900">
-                    1. Chia lãi nhóm cuốc kết hợp GROUP-63-64 ({group63_64?.vehicle_or_partner || 'HÀ PHƯƠNG'})
+                    1. Chia lãi nhóm cuốc kết hợp GROUP-63-64 ({group63_64?.vehicle_or_partner || 'Đối tác thuê ngoài'})
                   </div>
                   <div className="text-slate-600 text-[11px] leading-relaxed">
                     Cước gốc {formatVnd(group63_64Financials.goc)}, Cước sau trừ 17%: {formatVnd(group63_64Financials.sauTru)}. Cước ra thuê ngoài {formatVnd(group63_64Financials.sharedCost)} dùng chung cho {group63_64Financials.tripsCount} cuốc.
@@ -1629,7 +1629,7 @@ export default function BusinessOverviewView({
                     openDrawer(
                       {
                         type: 'GROUP_DETAIL',
-                        title: `Phân tích nhóm ô gộp: GROUP-63-64 (${group63_64?.vehicle_or_partner || 'HÀ PHƯƠNG'})`,
+                        title: `Phân tích nhóm ô gộp: GROUP-63-64 (${group63_64?.vehicle_or_partner || 'Đối tác thuê ngoài'})`,
                         subtitle: `Bao gồm ${group63_64Financials.tripsCount} cuốc kẹp dùng chung chi phí thuê ngoài ${formatVnd(group63_64Financials.sharedCost)}`,
                         group: group63_64,
                         trips: group63_64Trips,
@@ -2072,7 +2072,7 @@ export default function BusinessOverviewView({
                   <div className="space-y-4 text-xs">
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
                       <div>Mã nhóm: <strong>{activeDrawer.group?.group_key || 'GROUP-63-64'}</strong></div>
-                      <div>Đối tác: <strong>{activeDrawer.group?.vehicle_or_partner || 'HÀ PHƯƠNG'}</strong></div>
+                      <div>Đối tác: <strong>{activeDrawer.group?.vehicle_or_partner || 'Đối tác thuê ngoài'}</strong></div>
                       <div>Dòng nguồn: <strong>{activeDrawer.trips?.map((t) => `#${t.id}`).join(' & ')}</strong></div>
                     </div>
 

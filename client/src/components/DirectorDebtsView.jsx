@@ -20,6 +20,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { formatVnd } from '../data/unifiedBusinessData';
+import { todayInVietnam } from '../utils/businessDate.js';
 import { fetchBusinessDebtsApi, fetchEirRemindersApi } from '../services/api.js';
 import PhoiRefundModal from './PhoiRefundModal.jsx';
 import { calculateFareBreakdown } from '../utils/tripFinancials.js';
@@ -162,7 +163,7 @@ export default function DirectorDebtsView({
   const [dateFilter, setDateFilter] = useState('all'); // 'all' | 'month_01'..'month_12' | 'q_1'..'q_4' | 'single_day' | 'range'
   const [exactDate, setExactDate] = useState('2026-01-09');
   const [rangeStart, setRangeStart] = useState('2026-01-01');
-  const [rangeEnd, setRangeEnd] = useState('2026-11-30');
+  const [rangeEnd, setRangeEnd] = useState(todayInVietnam);
   const [periodStatsCache, setPeriodStatsCache] = useState(null);
 
   // 3. Tìm kiếm và lọc trạng thái
@@ -356,7 +357,7 @@ export default function DirectorDebtsView({
         phoi_refunded_total: c.phoi_total_refunded ?? 0,
         phoi_remaining: phoiDue,
         total_customer_due: c.total_combined_due ?? (fareDue + phoiDue),
-        has_special_item: Boolean(c.has_special_item || (c.customer_name || '').includes('VẠN ĐẠT')),
+        has_special_item: (c.total_offset ?? 0) > 0,
         trips: c.trips || []
       };
     });
@@ -896,7 +897,7 @@ export default function DirectorDebtsView({
                 {isDataCurrent ? formatVnd(recSummary.total_received) : 'Đang tải...'}
               </p>
               <span className="text-[11px] text-amber-700 block mt-0.5 font-medium">
-                Khoản đối trừ (P22): {isDataCurrent ? formatVnd(recSummary.total_offset) : '--'}
+                Khoản đối trừ: {isDataCurrent ? formatVnd(recSummary.total_offset) : '--'}
               </span>
             </div>
 
@@ -925,18 +926,18 @@ export default function DirectorDebtsView({
             </div>
           </div>
 
-          {/* CẢNH BÁO ĐỐI TRỪ SỔ SÁCH VẠN ĐẠT THÁI BÌNH (P22) */}
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <p className="font-bold flex items-center space-x-1.5">
+          {/* Khoản đối trừ sổ sách: lấy từ dữ liệu của kỳ đang xem */}
+          {isDataCurrent && recSummary.total_offset > 0 && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+              <p className="font-bold flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>Khoản đối trừ sổ sách: VẠN ĐẠT THÁI BÌNH (3.600.000 đ tại cuốc #22)</span>
+                <span>Khoản đối trừ sổ sách: {formatVnd(recSummary.total_offset)}</span>
               </p>
               <p className="text-[11px] text-amber-800 mt-0.5">
-                Khoản cước 3.600.000 đ ghi chú "ĐỐI TRỪ XONG" được hạch toán giảm nợ cho khách hàng, không phát sinh tiền mặt thực nhận vào quỹ công ty.
+                Khoản này giảm nợ cho khách hàng, không phải tiền mặt công ty nhận được. Chọn &quot;Có khoản đối trừ&quot; ở ô lọc bên dưới để xem từng khách.
               </p>
             </div>
-          </div>
+          )}
 
           {/* THANH TÌM KIẾM & BỘ LỌC KHÁCH HÀNG */}
           <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
@@ -967,7 +968,7 @@ export default function DirectorDebtsView({
               >
                 <option value="ALL">Tất cả khách hàng ({normalizedCustomers.length})</option>
                 <option value="UNPAID">Khách hàng còn nợ ({unpaidCustomers.length})</option>
-                <option value="OFFSET">Có khoản đối trừ (1)</option>
+                <option value="OFFSET">Có khoản đối trừ</option>
                 <option value="PAID">Đã tất toán ({paidCustomers.length})</option>
               </select>
             </div>
