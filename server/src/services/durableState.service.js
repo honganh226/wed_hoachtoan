@@ -19,6 +19,8 @@ let pendingDelta = null;
 const getSupabaseKey = () => (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim();
 const configured = () => Boolean(process.env.SUPABASE_URL && getSupabaseKey());
 
+export { getSupabaseKey, key as getEncryptionKey };
+
 function sanitizeError(msg) {
   let s = String(msg || '');
   const key = getSupabaseKey();

@@ -21,6 +21,9 @@ import {
   Maximize2
 } from 'lucide-react';
 import { 
+  fetchEirPhotoStatus,
+  fetchEirPhoto,
+  fetchTrips,
   uploadEirPhotoApi, 
   updateEirStatusApi, 
   deleteEirPhotoApi, 
@@ -35,6 +38,7 @@ export default function EirPhotoModal({
   targetTrip = null,
   allTrips = [],
   currentUser = null,
+  role = currentUser?.role,
   onUpdated = () => {}
 }) {
   const [selectedTripId, setSelectedTripId] = useState(targetTrip?.id || (allTrips[0]?.id || ''));
@@ -42,6 +46,13 @@ export default function EirPhotoModal({
   const [activeTab, setActiveTab] = useState('CAPTURE'); // 'CAPTURE' hoặc 'OVERDUE_MONITOR'
 
   // Trạng thái ảnh
+  const canCheckPhotos = role === 'DIRECTOR' || role === 'ACCOUNTANT';
+  const [photoStatus, setPhotoStatus] = useState(null);
+  const [statusVersion, refreshStatus] = React.useReducer(n => n + 1, 0);
+  const [extraTrip, setExtraTrip] = useState(null);
+  const [download, setDownload] = useState(null);
+  const [retry, retryDownload] = React.useReducer(n => n + 1, 0);
+  const [askDelete, setAskDelete] = useState(false);
   const [photoPreview, setPhotoPreview] = useState(null);
   const [originalFileSize, setOriginalFileSize] = useState(null);
   const [compressedFileSize, setCompressedFileSize] = useState(null);
@@ -70,6 +81,7 @@ export default function EirPhotoModal({
   activeTabRef.current = activeTab;
   const matches = trip => String(trip.id) === String(selectedTripId);
   const selectedTrip =
+    (extraTrip && matches(extraTrip) && extraTrip) ||
     allTrips.find(matches) ||
     pendingTrips.find(matches) ||
     (targetTrip && matches(targetTrip) ? targetTrip : undefined);
@@ -81,6 +93,7 @@ export default function EirPhotoModal({
   useEffect(() => {
     if (!isOpen) {
       setPendingTrips([]);
+      setExtraTrip(null);
       loadedTripIdRef.current = null;
       localSavedMapRef.current.clear();
       setSelectedTripId('');
@@ -160,6 +173,71 @@ export default function EirPhotoModal({
       loadPendingTrips();
     }
   }, [isOpen, activeTab]);
+
+  useEffect(() => {
+    setPhotoStatus(null);
+    if (!isOpen || !canCheckPhotos) return;
+    const controller = new AbortController();
+    fetchEirPhotoStatus(controller.signal).then(res => {
+      if (!controller.signal.aborted) setPhotoStatus(res.data || { failed: true });
+    }).catch(() => {
+      if (!controller.signal.aborted) setPhotoStatus({ failed: true });
+    });
+    return () => controller.abort();
+  }, [isOpen, canCheckPhotos, statusVersion]);
+
+  const localPreview = photoPreview?.startsWith('data:image/');
+  const previewSrc = localPreview ? photoPreview : download?.url === photoPreview && download.src;
+  const photoError = download?.url === photoPreview && download.error;
+  useEffect(() => {
+    setAskDelete(false);
+    setDownload(null);
+    if (!isOpen || !photoPreview || localPreview) return;
+    const controller = new AbortController();
+    let src;
+    async function load() {
+      try {
+        const response = await fetchEirPhoto(photoPreview, controller.signal);
+        if (!response.ok) {
+          if (!controller.signal.aborted) setDownload({ url: photoPreview, error: response.status });
+          return;
+        }
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        src = URL.createObjectURL(blob);
+        setDownload({ url: photoPreview, src });
+      } catch {
+        if (!controller.signal.aborted) setDownload({ url: photoPreview, error: 502 });
+      }
+    }
+    load();
+    return () => {
+      controller.abort();
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [isOpen, photoPreview, localPreview, retry]);
+
+  // Chuyến cũ có thể nằm ngoài danh sách đang mở. Lấy đủ trạng thái trước khi cho sửa.
+  const selectMissing = async (item) => {
+    const attempt = beginSubmit();
+    if (!attempt) return;
+    try {
+      const res = await fetchTrips(100, item.trip_code);
+      if (!attempt.current()) return;
+      const trip = res.data?.find(t => String(t.id) === String(item.trip_id));
+      if (!trip) throw Error('Không tìm thấy chuyến.');
+      setMsg(null);
+      setErr(null);
+      loadedTripIdRef.current = null;
+      setExtraTrip(trip);
+      setSelectedTripId(trip.id);
+      setActiveTab('CAPTURE');
+    } catch {
+      if (attempt.current()) setErr('Chưa mở được chuyến, vui lòng thử lại.');
+    } finally {
+      attempt.release();
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -279,6 +357,7 @@ export default function EirPhotoModal({
         setEirStatus('DA_TRA');
         setCompressedBase64(null);
         setPhotoPreview(nextPhotoUrl);
+        refreshStatus();
         setCurrentTrip((prev) => (prev && String(prev.id) === sid ? { ...prev, ...patch } : prev));
         setPendingTrips((prev) =>
           prev.map((p) => (String(p.id) === sid ? { ...p, ...patch } : p))
@@ -341,7 +420,7 @@ export default function EirPhotoModal({
 
   const handleDeletePhoto = async () => {
     if (saving || !hasValidTrip) return;
-    if (!window.confirm('Bạn có chắc chắn muốn xóa ảnh phiếu phơi này không?')) return;
+    setAskDelete(false);
 
     const attempt = beginSubmit();
     if (!attempt) return;
@@ -367,6 +446,7 @@ export default function EirPhotoModal({
         setPendingTrips((prev) =>
           prev.map((p) => (String(p.id) === sid ? { ...p, ...patch } : p))
         );
+        refreshStatus();
         setMsg('Đã xóa ảnh phiếu phơi thành công.');
         onUpdated();
       } else {
@@ -459,7 +539,7 @@ export default function EirPhotoModal({
                   setErr(null);
                   setSelectedTripId(e.target.value);
                 }}
-                className="text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-semibold text-emerald-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 max-w-[240px]"
+                className="text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-semibold text-emerald-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 min-w-0 max-w-[240px]"
               >
                 {!hasValidTrip && (
                   <option value={selectedTripId || ''}>-- Chưa chọn / Không có cuốc --</option>
@@ -480,7 +560,43 @@ export default function EirPhotoModal({
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1">
+        <div className="p-3 sm:p-6 overflow-y-auto space-y-4 flex-1">
+          {canCheckPhotos && photoStatus && (photoStatus.failed || photoStatus.warning || photoStatus.missing.length > 0) && (
+            <section className="rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800">
+              {photoStatus.failed ? (
+                <button type="button" className="min-h-11 text-left" onClick={refreshStatus}>
+                  Chưa kiểm tra được kho ảnh · Thử lại
+                </button>
+              ) : (
+                <>
+                  {photoStatus.warning && (
+                    <p role="status" className="pt-3 font-semibold text-amber-800">
+                      Kho ảnh đã dùng {Math.floor(100 * photoStatus.usedBytes / photoStatus.limitBytes)}% dung lượng.
+                    </p>
+                  )}
+                  {photoStatus.missing.length ? (
+                    <details>
+                      <summary className="cursor-pointer py-3 font-semibold">
+                        {photoStatus.missing.length} chuyến mất ảnh phơi
+                      </summary>
+                      <div className="max-h-44 overflow-y-auto">
+                        {photoStatus.missing.map(item => (
+                          <button type="button" key={item.trip_id} disabled={saving}
+                            className="block min-h-11 w-full break-words border-t border-slate-300 py-2 text-left disabled:opacity-50"
+                            onClick={e => {
+                              e.currentTarget.closest('details').open = false;
+                              selectMissing(item);
+                            }}>
+                            <strong>{item.trip_code}</strong> · {item.vehicle_plate || 'Chưa có biển số'} · {item.trip_date}
+                          </button>
+                        ))}
+                      </div>
+                    </details>
+                  ) : <div className="pb-3" />}
+                </>
+              )}
+            </section>
+          )}
           {/* Thông báo Alert */}
           {msg && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center space-x-2">
@@ -634,10 +750,24 @@ export default function EirPhotoModal({
                   </h3>
 
                   <div className="border-2 border-dashed border-slate-300 rounded-2xl p-4 bg-slate-50 text-center min-h-[260px] flex flex-col items-center justify-center relative overflow-hidden group">
-                    {photoPreview ? (
+                    {photoError ? (
+                      <div role="status" className="text-sm font-medium text-slate-800">
+                        {photoError === 404 ? 'Ảnh không còn, cần chụp lại' : (
+                          <>
+                            <p>Chưa tải được ảnh, thử lại</p>
+                            <button type="button" onClick={retryDownload} className="mt-3 min-h-11 rounded-xl bg-blue-700 px-5 text-white">
+                              Thử lại
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ) : photoPreview && !previewSrc ? (
+                      <p className="text-sm text-slate-600">Đang tải ảnh…</p>
+                    ) : previewSrc ? (
                       <div className="relative w-full h-full flex flex-col items-center">
                         <img
-                          src={photoPreview}
+                          src={previewSrc}
+                          onError={() => setDownload({ url: photoPreview, error: 502 })}
                           alt="Phiếu phơi container"
                           className="max-h-64 object-contain rounded-xl shadow-xs border border-slate-200"
                         />
@@ -651,7 +781,7 @@ export default function EirPhotoModal({
                           </button>
                           <button
                             type="button"
-                            onClick={handleDeletePhoto}
+                            onClick={() => setAskDelete(true)}
                             disabled={saving || !hasValidTrip}
                             className="p-1 text-white hover:text-rose-400 disabled:opacity-50"
                             title="Gỡ ảnh phơi"
@@ -672,6 +802,14 @@ export default function EirPhotoModal({
                       </div>
                     )}
                   </div>
+
+                  {askDelete && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-800">
+                      Gỡ ảnh phơi này?
+                      <button type="button" className="min-h-11 px-3" onClick={() => setAskDelete(false)}>Hủy</button>
+                      <button type="button" disabled={saving} className="min-h-11 rounded-xl bg-rose-700 px-4 text-white" onClick={handleDeletePhoto}>Gỡ ảnh</button>
+                    </div>
+                  )}
 
                   {/* Nút chụp ảnh Camera & Tải ảnh */}
                   <div className="grid grid-cols-2 gap-2.5">
@@ -808,7 +946,7 @@ export default function EirPhotoModal({
       </div>
 
       {/* Modal Zoom Xem Ảnh Phơi To */}
-      {hasValidTrip && isZoomOpen && photoPreview && (
+      {hasValidTrip && isZoomOpen && previewSrc && (
         <div
           role="dialog"
           aria-modal="true"
@@ -829,7 +967,7 @@ export default function EirPhotoModal({
             className="relative max-w-full sm:max-w-4xl max-h-[85dvh] flex items-center justify-center"
           >
             <img
-              src={photoPreview}
+              src={previewSrc}
               alt="Phóng to phiếu phơi"
               className="max-h-[82dvh] max-w-full object-contain rounded-lg shadow-2xl"
             />

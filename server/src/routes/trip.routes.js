@@ -12,12 +12,10 @@
  * ============================================================
  */
 import { Router } from 'express';
-import { createHash, randomUUID } from 'node:crypto';
-import { imageExtension } from '../utils/uploadSecurity.js';
+import { createHash } from 'node:crypto';
+import { getPhotoStatus, maxPhotoBytes, storePhoto } from '../services/eirPhotoStore.service.js';
 import { excelMonthService } from '../services/excelMonthService.js';
 import multer from 'multer';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import fs from 'fs';
 import { eirUploadsDirectory } from '../utils/uploadPaths.js';
 import { db } from '../db/database.js';
@@ -35,6 +33,7 @@ import {
 } from '../services/trip.service.js';
 import {
   getPendingEirTrips,
+  writablePhotoTrip,
   saveTripEirPhoto,
   updateTripEirStatus,
   removeTripEirPhoto
@@ -46,22 +45,11 @@ import { requireRole } from '../middlewares/rbac.middleware.js';
 import { checkPeriodLock } from '../middlewares/periodLock.middleware.js';
 import { USER_ROLES } from '../db/schema.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const eirUploadDir = eirUploadsDirectory;
-if (!fs.existsSync(eirUploadDir)) {
-  fs.mkdirSync(eirUploadDir, { recursive: true });
-}
-
-const eirStorage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, eirUploadDir),
-  filename: (req, file, cb) => {
-    const ext = { 'image/jpeg':'jpg', 'image/png':'png', 'image/webp':'webp' }[file.mimetype];
-    cb(null, `eir_${randomUUID()}.${ext}`);
-  }
-});
+fs.mkdirSync(eirUploadsDirectory, { recursive: true });
 const uploadEir = multer({
-  storage: eirStorage,
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => fs.mkdir(eirUploadsDirectory, { recursive: true }, err => cb(err, eirUploadsDirectory))
+  }),
   fileFilter: (req, file, callback) => {
     if (!['image/jpeg','image/png','image/webp'].includes(file.mimetype)) {
       const error = new Error('Chỉ nhận ảnh JPEG, PNG hoặc WebP.'); error.status = 400;
@@ -69,10 +57,18 @@ const uploadEir = multer({
     }
     callback(null, true);
   },
-  limits: { fileSize: 15 * 1024 * 1024 } // 15MB
+  limits: { fileSize: maxPhotoBytes, files: 1, fields: 8 }
 });
 
 const router = Router();
+
+router.get('/eir-photo-status', authenticateToken, requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT), async (_req, res) => {
+  try {
+    return successResponse(res, await getPhotoStatus());
+  } catch {
+    return errorResponse(res, 'Chưa kiểm tra được kho ảnh phơi. Vui lòng thử lại.', 503);
+  }
+});
 
 /**
  * GET /api/v1/trips/pending-eir
@@ -325,64 +321,48 @@ function afterPhotoSave(res) {
   return fn => res.once('finish', () => { if (res.statusCode < 400) fn(); });
 }
 
-/**
- * POST /api/v1/trips/:id/eir-photo
- * Tải lên ảnh phiếu phơi / phiếu hạ (Task 3.5)
- * Hỗ trợ multipart/form-data (photo file) hoặc JSON base64 (photo_base64)
- */
-router.post(
-  '/:id/eir-photo',
-  authenticateToken,
+// Chạy sau protectApi, trước hàng đợi snapshot và giao dịch chống ghi trùng.
+export const prepareEirPhoto = [
   (req, res, next) => {
-    if (!db.prepare('SELECT id FROM trips WHERE id=?').get(req.params.id)) return errorResponse(res, 'Không tìm thấy cuốc xe.', 404);
-    next();
-  },
-  checkPeriodLock({ tableName: 'trips' }),
-  (req, res, next) => {
-    const contentType = req.headers['content-type'] || '';
-    if (contentType.includes('multipart/form-data')) {
-      return uploadEir.single('photo')(req, res, next);
-    }
-    next();
-  },
-  (req, res) => {
     try {
-      const tripId = req.params.id;
-      const ipAddress = req.ip || req.connection.remoteAddress;
-
-      let result;
-      if (req.file) {
-        if (!imageExtension(fs.readFileSync(req.file.path))) {
-          fs.unlinkSync(req.file.path);
-          return errorResponse(res, 'Nội dung tệp không phải ảnh hợp lệ.', 400);
-        }
-        result = saveTripEirPhoto({
-          afterSave: afterPhotoSave(res),
-          tripId,
-          filename: req.file.filename,
-          user: req.user,
-          ipAddress
-        });
-      } else if (req.body && (req.body.photo_base64 || req.body.image_base64)) {
-        result = saveTripEirPhoto({
-          afterSave: afterPhotoSave(res),
-          tripId,
-          base64Data: req.body.photo_base64 || req.body.image_base64,
-          user: req.user,
-          ipAddress
-        });
-      } else {
-        return errorResponse(res, 'Vui lòng cung cấp file ảnh phơi hoặc chuỗi photo_base64.', 400);
-      }
-
-      return successResponse(res, result, 'Đã lưu và cập nhật ảnh phiếu phơi thành công!');
+      writablePhotoTrip(req.params.id, req.user);
     } catch (err) {
-      if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      if (err.status && err.status < 500) return errorResponse(res, err.message, err.status);
-      return serverErrorResponse(res, err);
+      return err.status ? errorResponse(res, err.message, err.status) : next(err);
     }
+    next();
+  },
+  uploadEir.single('photo'),
+  async (req, res, next) => {
+    try {
+      const raw = req.body?.photo_base64 || req.body?.image_base64;
+      const bytes = req.file ? fs.readFileSync(req.file.path) :
+        typeof raw === 'string' ? Buffer.from(raw.replace(/^data:[^,]+;base64,/i, ''), 'base64') : null;
+      writablePhotoTrip(req.params.id, req.user);
+      req.eirPhotoUrl = await storePhoto(bytes);
+    } catch (err) {
+      if (err.status && err.status < 500) return errorResponse(res, err.message, err.status);
+      return errorResponse(res, 'Chưa lưu được ảnh phơi. Vui lòng chụp hoặc gửi lại ảnh.', 503);
+    } finally {
+      if (req.file) fs.unlink(req.file.path, () => {});
+    }
+    if (!res.destroyed) next();
   }
-);
+];
+
+const photoRoles = requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USER_ROLES.AREA_MANAGER);
+
+router.post('/:id/eir-photo', authenticateToken, photoRoles, (req, res) => {
+  try {
+    const result = saveTripEirPhoto({
+      tripId: req.params.id, user: req.user, ipAddress: req.ip,
+      photoUrl: req.eirPhotoUrl, afterSave: afterPhotoSave(res)
+    });
+    return successResponse(res, result, 'Đã lưu và cập nhật ảnh phiếu phơi thành công!');
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, err.status);
+    return serverErrorResponse(res, err);
+  }
+});
 
 /**
  * PUT /api/v1/trips/:id/eir-status
@@ -420,7 +400,7 @@ router.put(
 router.delete(
   '/:id/eir-photo',
   authenticateToken,
-  checkPeriodLock({ tableName: 'trips' }),
+  photoRoles,
   (req, res) => {
     try {
       const tripId = req.params.id;

@@ -7,7 +7,7 @@
  * - API POST/PUT: Bỏ qua SW, xử lý hàng đợi qua IndexedDB Sync Engine
  */
 
-const CACHE_NAME = 'wed-hoachtoan-cache-v4';
+const CACHE_NAME = 'wed-hoachtoan-cache-v5';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -86,6 +86,7 @@ self.addEventListener('fetch', (event) => {
 
   // 1. Đối với API GET danh mục (/api/v1/data/*, /api/v1/vehicles, /api/v1/trips, /api/v1/help/*):
   // Thử Network trước để lấy số mới nhất, nếu mất mạng (offline ngoài bãi) thì fallback sang Cache đã lưu
+  if (/^\/uploads(\/|$)/i.test(url.pathname)) return; // Ảnh phơi cần đăng nhập và đúng khu, không giữ trên máy.
   if (url.pathname.startsWith('/api/v1/')) return; // Authenticated business data stays out of shared app-shell caches.
 
   // 2. Đối với Static Assets (JS, CSS, HTML, Fonts, Images):

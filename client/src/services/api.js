@@ -564,6 +564,17 @@ export async function fetchExpenseAnalytics(params = {}) {
 }
 
 // ================= EIR PHOTO & CONTAINER EIR APIS (TASK 3.5) =================
+export async function fetchEirPhotoStatus(signal) {
+  const res = await fetch(API_BASE + '/trips/eir-photo-status', { headers: authHeaders(), signal });
+  if (!res.ok) throw Error('Chưa kiểm tra được kho ảnh phơi.');
+  return res.json();
+}
+
+export function fetchEirPhoto(url, signal) {
+  if (!/^\/uploads\/eir\/[\w.-]+$/i.test(url)) throw Error('Đường dẫn ảnh không hợp lệ.');
+  return fetch(url, { headers: authHeaders(), signal, redirect: 'error' });
+}
+
 export async function fetchPendingEirTrips(minDays = 3) {
   const res = await fetch(`${API_BASE}/trips/pending-eir?minDays=${minDays}`, {
     headers: authHeaders()

@@ -5,47 +5,19 @@
  * ============================================================
  * Quy chuẩn:
  * - Ảnh phơi chụp từ mobile camera hoặc upload file
- * - Nén ảnh lưu trữ tối ưu trong server/uploads/eir/
+ * - Lưu URL ảnh sau khi đã cất ảnh
  * - Cập nhật trạng thái: DA_TRA (Đã trả) / CHUA_TRA (Chưa trả)
  * - Vòng đời chuyến chuyển tiếp sang EIR_SUBMITTED
  * - Cảnh báo đọng phơi: diffDays > 3 ngày chưa trả phơi
  * - Kiểm tra Khóa Sổ Kỳ và Ghi vết Audit Log
  * ============================================================
  */
-import fs from 'fs';
-import { eirUploadsDirectory } from '../utils/uploadPaths.js';
-import { randomUUID } from 'node:crypto';
-import { imageExtension } from '../utils/uploadSecurity.js';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import { canWritePhotos, photoCommitted } from './eirPhotoStore.service.js';
 import { db } from '../db/database.js';
 import { recordAuditLog, AUDIT_ACTIONS } from '../services/audit.service.js';
 import { isPeriodLocked } from '../services/periodLock.service.js';
 import { EIR_STATUSES, EIR_PAID_STATUSES, TRIP_STATUSES } from '../db/schema.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const UPLOADS_EIR_DIR = eirUploadsDirectory;
-
-// Đảm bảo thư mục lưu ảnh tồn tại
-if (!fs.existsSync(UPLOADS_EIR_DIR)) {
-  fs.mkdirSync(UPLOADS_EIR_DIR, { recursive: true });
-}
-
-// Chỉ dọn ảnh sau khi SQLite và (nếu có) Supabase đã xác nhận thay đổi URL.
-function retirePhoto(url, afterSave) {
-  if (!url?.startsWith('/uploads/eir/')) return;
-  const filename = url.slice('/uploads/eir/'.length);
-  if (path.basename(filename) !== filename || !/\.(jpg|jpeg|png|webp)$/i.test(filename)) return;
-  afterSave(() => {
-    try {
-      if (db.prepare('SELECT 1 FROM trips WHERE eir_photo_url=?').get(url)) return;
-      fs.unlinkSync(path.join(UPLOADS_EIR_DIR, filename));
-    } catch (e) {
-      if (e.code !== 'ENOENT') console.warn('[EIR] Lỗi khi xóa file ảnh vật lý:', e.message);
-    }
-  });
-}
 
 /**
  * Lấy danh sách các chuyến xe đọng phơi (> 3 ngày chưa nộp/trả phơi)
@@ -124,59 +96,22 @@ export function getPendingEirTrips({ minDaysOverdue = 3, user = null } = {}) {
   };
 }
 
-/**
- * Lưu ảnh phơi dạng Base64 hoặc từ File Upload và cập nhật cuốc xe
- */
-export function saveTripEirPhoto({ tripId, filename, base64Data = null, user = null, afterSave = fn => fn(), ipAddress = null }) {
-  const trip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
-  if (!trip) {
-    const error = new Error('Không tìm thấy cuốc xe.'); error.status = 404; throw error;
+export function writablePhotoTrip(tripId, user) {
+  if (!canWritePhotos()) throw Object.assign(Error('Chưa thể ghi ảnh phơi. Vui lòng gửi lại.'), { status: 503 });
+  const trip = db.prepare('SELECT * FROM trips WHERE id=?').get(tripId);
+  if (!trip) throw Object.assign(Error('Không tìm thấy cuốc xe.'), { status: 404 });
+  if (user.role === 'AREA_MANAGER' && (!user.areaId || user.areaId !== trip.area_id)) {
+    throw Object.assign(Error('Chuyến xe ngoài khu vực được phép.'), { status: 403 });
   }
-
-  // Kiểm tra Khóa Sổ Kỳ
-  if (isPeriodLocked(trip.trip_date)) {
-    const err = new Error(`Kỳ kế toán tháng ${trip.trip_date.slice(0, 7)} đã bị khóa sổ.`);
-    err.status = 423;
-    throw err;
+  if (trip.is_locked || isPeriodLocked(trip.trip_date)) {
+    throw Object.assign(Error('Kỳ kế toán đã bị khóa sổ.'), { status: 423 });
   }
+  return trip;
+}
 
-  let finalRelativeUrl = '';
-
-  if (base64Data) {
-    // Tách header data:image/jpeg;base64, nếu có
-    const matches = base64Data.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-    let buffer;
-    let ext = 'jpg';
-
-    if (matches && matches.length === 3) {
-      const mime = matches[1];
-      if (mime.includes('png')) ext = 'png';
-      else if (mime.includes('webp')) ext = 'webp';
-      buffer = Buffer.from(matches[2], 'base64');
-    } else {
-      buffer = Buffer.from(base64Data, 'base64');
-    }
-
-    const detectedExtension = imageExtension(buffer);
-    if (!detectedExtension || buffer.length > 15 * 1024 * 1024) {
-      const error = new Error('Ảnh phải là JPEG, PNG hoặc WebP hợp lệ, tối đa 15 MB.');
-      error.status = 400;
-      throw error;
-    }
-    ext = detectedExtension;
-    const safeTripCode = trip.trip_code.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const safeFilename = `eir_${safeTripCode}_${randomUUID()}.${ext}`;
-    const filePath = path.join(UPLOADS_EIR_DIR, safeFilename);
-
-    fs.writeFileSync(filePath, buffer);
-    finalRelativeUrl = `/uploads/eir/${safeFilename}`;
-  } else if (filename) {
-    if (path.basename(filename) !== filename || !/\.(jpg|jpeg|png|webp)$/i.test(filename)) throw new Error('Tên ảnh không hợp lệ.');
-    // Nếu upload qua multer diskStorage
-    finalRelativeUrl = `/uploads/eir/${filename}`;
-  } else {
-    throw new Error('Dữ liệu ảnh phơi không hợp lệ.');
-  }
+export function saveTripEirPhoto({ tripId, photoUrl: finalRelativeUrl, user, afterSave, ipAddress }) {
+  const trip = writablePhotoTrip(tripId, user);
+  if (!finalRelativeUrl) throw Error('Chưa lưu ảnh phơi.');
 
   const nowIso = new Date().toISOString();
 
@@ -218,7 +153,7 @@ export function saveTripEirPhoto({ tripId, filename, base64Data = null, user = n
     ipAddress
   });
 
-  retirePhoto(trip.eir_photo_url, afterSave);
+  afterSave(() => photoCommitted(trip.eir_photo_url));
   return {
     trip: updatedTrip,
     photoUrl: finalRelativeUrl
@@ -315,17 +250,8 @@ export function updateTripEirStatus({ tripId, eirStatus, eirPaidStatus, notes, u
 /**
  * Xóa ảnh phiếu phơi của cuốc xe
  */
-export function removeTripEirPhoto({ tripId, user = null, afterSave = fn => fn(), ipAddress = null }) {
-  const trip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
-  if (!trip) {
-    const error = new Error('Không tìm thấy cuốc xe.'); error.status = 404; throw error;
-  }
-
-  if (isPeriodLocked(trip.trip_date)) {
-    const err = new Error(`Kỳ kế toán tháng ${trip.trip_date.slice(0, 7)} đã bị khóa sổ.`);
-    err.status = 423;
-    throw err;
-  }
+export function removeTripEirPhoto({ tripId, user, afterSave, ipAddress }) {
+  const trip = writablePhotoTrip(tripId, user);
 
   const nowIso = new Date().toISOString();
 
@@ -356,6 +282,6 @@ export function removeTripEirPhoto({ tripId, user = null, afterSave = fn => fn()
     ipAddress
   });
 
-  retirePhoto(trip.eir_photo_url, afterSave);
+  afterSave(() => photoCommitted(trip.eir_photo_url));
   return updated;
 }

@@ -110,6 +110,15 @@ Codex viết phần lớn mã, Antigravity viết một phần giao diện, Clau
 
 **Thư ký xem danh sách chuyến:** `GET /business/trips` nay cho cả thư ký, thấy chuyến mọi khu; số lãi che và bấm để hiện như quản lý khu (chủ dự án chọn 30/12). Các báo cáo tài chính vẫn đóng; `GET /business/trip/:id` vẫn chỉ trả thông tin đối chiếu phơi. Ẩn nút nhập chi phí, ảnh EIR, ghi nhận/thu hoàn phơi trong tab này vì máy chủ không cho thư ký làm. 27/27 file test và build đạt; đã bấm thử trên trình duyệt cỡ máy tính.
 
+**Ảnh phơi lưu vào Supabase Storage (chủ dự án chọn 30/12, chưa lên web thật):**
+- Trước đây ảnh chỉ nằm trên ổ tạm của Render nên mất sau mỗi lần cập nhật web. Nay ảnh được mã hóa (`ENCRYPTION_KEY`), cất vào kho riêng tư `eir-photos` xong mới ghi dữ liệu; ổ máy chủ chỉ là bản đệm. Mã: `server/src/services/eirPhotoStore.service.js`. Không đổi bảng dữ liệu, định dạng snapshot hay công thức.
+- Cất lỗi thì báo gửi lại, ảnh cũ còn nguyên. Ảnh bị thay hoặc gỡ vào `trash/<ngày>/`, giữ 30 ngày. Giám đốc, kế toán thấy danh sách chuyến mất ảnh và cảnh báo khi kho dùng từ 80%.
+- Biến tùy chọn: `EIR_PHOTO_BUCKET` (`eir-photos`), `EIR_STORAGE_LIMIT_MB` (1024), `EIR_TRASH_KEEP_DAYS` (30). Đổi hoặc mất `ENCRYPTION_KEY` thì không mở được ảnh cũ.
+- `client/public/sw.js` không giữ ảnh phơi trên máy người dùng nữa và xóa bản lưu cũ. `server/uploads/` đã vào `.gitignore`.
+- 28/28 file test và build đạt; đã bấm thử lưu, xem, thay, gỡ, kho lỗi, mất ảnh với kho giả. **Chưa thử với Supabase thật.**
+- **Trước khi đưa lên web thật:** tải về các ảnh còn xem được, vì lần cập nhật đó xóa ổ tạm. **Sau khi lên:** lưu thử một ảnh, khởi động lại dịch vụ rồi mở lại ảnh; mở danh sách mất ảnh để bổ sung.
+- Còn biết: nếu ghi dữ liệu lỗi sau khi đã cất ảnh, kho có thể thừa một ảnh không dùng. Script cũ `server/src/scripts/verifyTasks34and35.js` gọi cách lưu ảnh cũ nên không chạy được nữa.
+
 **Chưa kiểm:** iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
 
 **Lưu ý khi lên web:** số "đã thu" ở báo cáo lãi lỗ, KPI và lương có thể khác trước, vì trước đây tính cả chuyến hủy và chuyến `PAID` chưa thu. Sau khi gộp, đối chiếu lại tổng đã thu và còn phải thu.

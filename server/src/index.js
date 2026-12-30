@@ -31,7 +31,8 @@ import dataRoutes from './routes/data.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import periodLockRoutes from './routes/periodLock.routes.js';
 import auditRoutes from './routes/audit.routes.js';
-import tripRoutes from './routes/trip.routes.js';
+import { ensurePhotoCached, startEirCleanup } from './services/eirPhotoStore.service.js';
+import tripRoutes, { prepareEirPhoto } from './routes/trip.routes.js';
 import advanceRoutes from './routes/advance.routes.js';
 import expenseRoutes from './routes/expense.routes.js';
 import plRoutes from './routes/pl.routes.js';
@@ -131,16 +132,21 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // Serve file upload (ảnh phơi container, chứng từ): Bắt buộc người dùng có phiên đăng nhập hợp lệ
-app.use('/uploads', (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); }, authenticateToken, (req, res, next) => {
-  const photoPath = decodePathPart(req.path).replace(/^\/eir\//i, '/eir/');
-  if (!/^\/eir\/[^/\\]+\.(?:jpg|jpeg|png|webp)$/i.test(photoPath)) return res.status(404).end();
-  res.setHeader('Cache-Control', 'private, no-store');
-  if (req.user.role === 'AREA_MANAGER') {
-    const photo = db.prepare('SELECT area_id FROM trips WHERE eir_photo_url=?').get('/uploads' + photoPath);
-    if (!req.user.areaId || !photo || photo.area_id !== req.user.areaId) return res.status(403).end();
+app.use('/uploads', (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); }, authenticateToken, async (req, res, next) => {
+  try {
+    const photoPath = decodePathPart(req.path).replace(/^\/eir\//i, '/eir/');
+    if (!/^\/eir\/[^/\\]+\.(?:jpg|jpeg|png|webp)$/i.test(photoPath)) return res.status(404).end();
+    const url = '/uploads' + photoPath;
+    if (req.user.role === 'AREA_MANAGER') {
+      const photo = db.prepare('SELECT area_id FROM trips WHERE eir_photo_url=?').get(url);
+      if (!req.user.areaId || !photo || photo.area_id !== req.user.areaId) return res.status(403).end();
+    }
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    if (!['GET', 'HEAD'].includes(req.method) || !await ensurePhotoCached(url)) return res.status(404).end();
+    next();
+  } catch (err) {
+    return res.status(err.status === 400 ? 400 : 502).end();
   }
-  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-  next();
 }, express.static(uploadsRoot, { dotfiles: 'deny', index: false }));
 
 // =============================================
@@ -151,6 +157,7 @@ app.use('/uploads', (_req, res, next) => { res.setHeader('Cache-Control', 'priva
 app.use('/api/v1', durableReadiness);
 app.use('/api/v1', readOnlyTest);
 app.use('/api/v1', protectApi);
+app.post('/api/v1/trips/:id/eir-photo', prepareEirPhoto);
 app.use('/api/v1', durableWrites);
 app.use('/api/v1', idempotentWrites);
 app.use('/api/v1/health', healthRoutes);
@@ -293,14 +300,16 @@ if (process.env.NODE_ENV !== 'test' || process.env.SERVE_TEST === 'true') {
   });
   let backupTask = null;
   let dailyTask = null;
+  let eirTask = null;
   const bandwidthTask = startBandwidthPersistence();
   const recovery = startDurableRecovery({ onReady(success) {
     if (success) loadBandwidthFromDb(); // lấy mốc số đếm từ dữ liệu vừa khôi phục
     if (process.env.ONLINE_EDITING === 'true') process.env.RENDER_READ_ONLY = success ? 'false' : 'true';
     if ((success || !durabilityStatus().configured) && process.env.RENDER_READ_ONLY !== 'true' && !backupTask) backupTask = initOffsiteBackupScheduler();
+    if (success && !eirTask) eirTask = startEirCleanup();
     if (success && !dailyTask) dailyTask = initDailySnapshotScheduler();
   }});
-  server.once('close', () => { recovery.stop(); backupTask?.stop?.(); dailyTask?.stop?.(); bandwidthTask.stop(); diagnostics?.stop(); });
+  server.once('close', () => { recovery.stop(); clearInterval(eirTask); backupTask?.stop?.(); dailyTask?.stop?.(); bandwidthTask.stop(); diagnostics?.stop(); });
 }
 
 export default app;

@@ -184,6 +184,9 @@ try {
   const cloud = new Map();
   let failures = 0, checks = 0, posts = 0, mode = '', tick;
   globalThis.fetch = async (url, { method, body }) => {
+    if (new URL(url).pathname.startsWith('/storage/v1/')) {
+      return Response.json(method === 'GET' ? { public: false } : {});
+    }
     const params = new URL(url).searchParams;
     const filter = params.get('id'), select = params.get('select');
     if (method === 'POST') {

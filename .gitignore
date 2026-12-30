@@ -3,6 +3,7 @@
 **/.env*
 **/*.db*
 server/data/
+server/uploads/
 *.log
 
 **/security-audit.json
