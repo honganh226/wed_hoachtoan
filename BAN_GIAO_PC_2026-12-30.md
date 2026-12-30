@@ -104,7 +104,11 @@ Codex viết phần lớn mã, Antigravity viết một phần giao diện, Clau
 
 **Kiểm tra** (Windows, Node 24.22.3): 26/26 file test đạt, build đạt. Test mới: `suaLoiQuyen20261230`, `suaLoiTien20261230` (có trong `npm run test:fixes`). Ba test cũ được chỉnh dữ liệu giả lập cho đúng thực tế: `baseFareCollections`, `baseFareDebts.integration`, `codexVerification33Cases` (T29). Trên trình duyệt với dữ liệu giả: khách chưa đăng nhập, thư ký, giám đốc; lọc quý và tháng khớp phép tính tay; bấm lưu ba lần chỉ tạo một chuyến; hộp hoàn phơi, ảnh phơi, chi phí ở 375px.
 
-**Chưa kiểm:** kế toán và quản lý khu trên trình duyệt, iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
+**Soát lại giao diện (tối 30/12):** Antigravity soát, Claude kiểm. Giữ mã chống trùng khi đóng form giữa chừng rồi gửi lại; ảnh phơi mở được cho chuyến ngoài danh sách; trạng thái thu để trống không hiện là đã thanh toán; Escape không đóng hai lớp cùng lúc; hàng đợi mất mạng gửi đúng kiểu JSON. 26/26 file test và build đạt. Đã mở đủ các tab của kế toán trên trình duyệt.
+
+**Lỗi còn mở:** quản lý khu mở tab chuyến xe thì danh sách trống, vì `GET /business/trips` chỉ cho giám đốc và kế toán (có từ trước đợt sửa). Thư ký cũng có tab này và dùng cùng đường gọi. Chờ chủ dự án chọn vai nào được xem số tiền nào.
+
+**Chưa kiểm:** iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
 
 **Lưu ý khi lên web:** số "đã thu" ở báo cáo lãi lỗ, KPI và lương có thể khác trước, vì trước đây tính cả chuyến hủy và chuyến `PAID` chưa thu. Sau khi gộp, đối chiếu lại tổng đã thu và còn phải thu.
 

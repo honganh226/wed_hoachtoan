@@ -69,7 +69,10 @@ export default function EirPhotoModal({
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   const matches = trip => String(trip.id) === String(selectedTripId);
-  const selectedTrip = allTrips.find(matches) || pendingTrips.find(matches);
+  const selectedTrip =
+    allTrips.find(matches) ||
+    pendingTrips.find(matches) ||
+    (targetTrip && matches(targetTrip) ? targetTrip : undefined);
   const hasValidTrip = Boolean(selectedTripId && selectedTrip && currentTrip && matches(currentTrip));
 
   useModalEscape(isOpen, onClose);

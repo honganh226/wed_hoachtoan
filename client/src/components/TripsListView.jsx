@@ -70,9 +70,8 @@ export function mapTripData(raw = {}, groupsMap = new Map()) {
     String(raw.payment_status_p || '').toUpperCase().includes('ĐỐI TRỪ')
   );
   const paymentStatus = String(raw.customer_payment_status || raw.payment_timing_q || '').trim().toUpperCase();
-  const isTuoi = paymentStatus !== 'X' && Boolean(raw.is_tuoi || ['TUOI', 'TƯƠI'].includes(paymentStatus));
-  const isPaid = paymentStatus !== 'X' && Boolean(
-    (!isOffset && !paymentStatus && ('payment_timing_q' in raw || 'customer_payment_status' in raw)) ||
+  const isTuoi = !isOffset && paymentStatus !== 'X' && Boolean(raw.is_tuoi || ['TUOI', 'TƯƠI'].includes(paymentStatus));
+  const isPaid = !isOffset && paymentStatus !== 'X' && Boolean(
     raw.is_customer_paid ||
     isTuoi ||
     paymentStatus === 'DA_TT' ||

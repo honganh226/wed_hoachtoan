@@ -324,7 +324,7 @@ export default function CorporateFinancialReportView({
   embedded = false
 }) {
   const [loadedTrips, setTripsData] = useState(initialTripsData || []);
-  const tripsData = embedded ? initialTripsData : loadedTrips;
+  const tripsData = embedded ? (initialTripsData || []) : loadedTrips;
   const [debtsData, setDebtsData] = useState(null);
   const [loading, setLoading] = useState(!initialTripsData);
   const [refreshing, setRefreshing] = useState(false);
@@ -537,7 +537,7 @@ export default function CorporateFinancialReportView({
 
   // Nhãn hiển thị của kỳ đang chọn
   const activePeriodLabel = useMemo(() => {
-    if (embedded) return embeddedPeriodLabel;
+    if (embedded && embeddedPeriodLabel) return embeddedPeriodLabel;
     if (selectedPeriod === 'all') return `Cả Năm ${selectedYear}`;
     if (selectedPeriod.startsWith('month_')) {
       const mCode = selectedPeriod.slice(6);

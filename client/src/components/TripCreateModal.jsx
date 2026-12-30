@@ -148,7 +148,6 @@ export default function TripCreateModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    requestRef.current = null;
     setErr(null);
     setMsg(null);
     resetForm();
@@ -577,6 +576,7 @@ export default function TripCreateModal({
       if (!attempt.current()) return;
       if (res.success) {
         attempt.finish(900);
+        requestRef.current = null;
         setMsg(
           `Đã tạo chuyến xe ${res.data.trip_code}! Cước có VAT: ${formatVnd(fin.cuoc_co_vat)} | Chênh lệch sau trừ 17%: ${formatVnd(fin.chenh_lech_sau_tru_17)}`
         );

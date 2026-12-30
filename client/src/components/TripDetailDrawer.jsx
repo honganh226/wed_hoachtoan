@@ -35,6 +35,11 @@ export default function TripDetailDrawer({
   const handlers = useRef({ onPrev, onNext, hasPrev, hasNext, phoiModalOpen });
   handlers.current = { onPrev, onNext, hasPrev, hasNext, phoiModalOpen };
   useModalEscape(open, onClose);
+  const tripKey = selectedTrip ? (selectedTrip.id ?? selectedTrip.trip_code ?? null) : null;
+  // Đóng hộp phơi khi đóng ngăn kéo hoặc đổi chuyến, tránh mở lại tự động cho chuyến khác.
+  useEffect(() => {
+    setPhoiModalOpen(false);
+  }, [tripKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -94,8 +99,8 @@ export default function TripDetailDrawer({
   const liftOffFee = selectedTrip.phi_ha ?? selectedTrip.lift_off_fee ?? 0;
   const fuelLiters = selectedTrip.dau_liters ?? selectedTrip.dau_lit ?? selectedTrip.fuel_liters ?? 0;
   const fuelUnitPrice = selectedTrip.don_gia_dau ?? selectedTrip.fuel_unit_price ?? null;
-  const phoiAdvanceAmount = selectedTrip.phoi_total_advance ?? selectedTrip.phoi_tra_ho ?? selectedTrip.phoi_advance_amount ?? 0;
-  const phoiRefundedAmount = selectedTrip.phoi_total_refunded ?? selectedTrip.phoi_da_hoan ?? selectedTrip.phoi_refunded_amount ?? 0;
+  const phoiAdvanceAmount = Number(selectedTrip.phoi_total_advance ?? selectedTrip.phoi_tra_ho ?? selectedTrip.phoi_advance_amount ?? 0) || 0;
+  const phoiRefundedAmount = Number(selectedTrip.phoi_total_refunded ?? selectedTrip.phoi_da_hoan ?? selectedTrip.phoi_refunded_amount ?? 0) || 0;
   const phoiDueDate = selectedTrip.phoi_ngay_hen_hoan || selectedTrip.phoi_due_date || null;
   const phoiStatus = selectedTrip.phoi_trang_thai || (phoiAdvanceAmount > 0 ? (phoiRefundedAmount >= phoiAdvanceAmount ? 'DA_HOAN' : phoiRefundedAmount > 0 ? 'HOAN_MOT_PHAN' : 'CHUA_HOAN') : 'KHONG_PHAT_SINH');
 
@@ -495,7 +500,7 @@ export default function TripDetailDrawer({
                 <span className="font-semibold text-slate-800">
                   {paymentStatus === 'X' ? 'X – Khách trả sau, chưa thu'
                     : paymentStatus === 'DOI_TRU' || selectedTrip.is_offset ? 'Đã đối trừ'
-                    : ['', 'TUOI', 'TƯƠI', 'DA_TT'].includes(paymentStatus) || selectedTrip.is_customer_paid
+                    : ['TUOI', 'TƯƠI', 'DA_TT'].includes(paymentStatus) || selectedTrip.is_customer_paid || (!paymentStatus && selectedTrip.da_tra_khach)
                       ? 'Đã thanh toán cước' : 'Còn nợ tiền cước'}
                 </span>
               </div>

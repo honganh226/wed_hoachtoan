@@ -196,7 +196,7 @@ export async function syncOfflineQueue(apiSyncHandlers = {}) {
         // Fallback fetch API trực tiếp
         const res = await fetch('/api/v1/trips', {
           method: 'POST',
-          headers: { ...authHeaders(), 'Idempotency-Key': trip.client_id },
+          headers: { 'Content-Type': 'application/json', ...authHeaders(), 'Idempotency-Key': trip.client_id },
           body: JSON.stringify(trip)
         });
         const result = await res.json();
@@ -218,7 +218,7 @@ export async function syncOfflineQueue(apiSyncHandlers = {}) {
       } else {
         const res = await fetch(`/api/v1/trips/${eir.trip_id}/eir-photo`, {
           method: 'POST',
-          headers: authHeaders(),
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({
             photo_base64: eir.photo_base64 ?? eir.photoBase64,
             note: eir.note || 'Tải lên từ hàng đợi ngoại tuyến ngoài bãi cảng'

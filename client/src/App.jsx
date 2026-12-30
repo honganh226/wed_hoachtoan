@@ -327,9 +327,14 @@ export default function App() {
     if (!canCreateTrip) {
       setIsTripCreateOpen(false);
       setIsBatchTripCreateOpen(false);
+      setIsAiDispatchOpen(false);
       setDuplicateTargetTrip(null);
     }
-    if (!canImportExcel) setIsExcelImportOpen(false);
+    if (!canImportExcel) {
+      setIsExcelImportOpen(false);
+      setIsBatchPaymentOpen(false);
+      setBatchPaymentCustomer('');
+    }
     if (!currentUser) return;
     if (currentUser.role === 'DRIVER') {
       return;

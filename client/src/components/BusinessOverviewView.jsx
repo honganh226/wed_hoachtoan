@@ -262,7 +262,7 @@ export default function BusinessOverviewView({
     onAssistantContext?.({ period, scope: scopeFilter, entity });
   }, [dateFilter, rangeStart, rangeEnd, scopeFilter, selectedTrip, onAssistantContext]);
 
-  useModalEscape(Boolean(activeDrawer), () => closeDrawer());
+  useModalEscape(Boolean(activeDrawer) && !selectedTrip, () => closeDrawer());
   useModalEscape(printModalOpen, () => setPrintModalOpen(false));
 
   const openDrawer = (drawerConfig, triggerEl = null) => {

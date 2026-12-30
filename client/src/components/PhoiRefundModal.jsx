@@ -89,13 +89,14 @@ export default function PhoiRefundModal({
 
   const [selectedAdvanceId, setSelectedAdvanceId] = useState(initialAdvId);
 
+  // Chỉ chọn lại khoản phơi khi mở hộp hoặc đổi chuyến; tải lại nền (balance đổi) không được nhảy sang khoản khác.
   useEffect(() => {
-    setSelectedAdvanceId(initialAdvId);
-  }, [initialAdvId, isOpen]);
+    if (isOpen) setSelectedAdvanceId(initialAdvId);
+  }, [isOpen, trip?.id ?? trip?.trip_code, advance?.id]);
 
   useModalEscape(isOpen, onClose);
+  // Giữ khóa chống trùng khi đóng giữa chừng/lỗi để gửi lại không tạo bản ghi thứ hai; chỉ xóa khi thành công.
   useEffect(() => {
-    if (!isOpen) clearOpKey();
     return () => { detailRequest.current++; };
   }, [isOpen]);
 
@@ -175,6 +176,7 @@ export default function PhoiRefundModal({
       const res = await recordEirRefundApi(detail.id, payload, reqId);
       if (!attempt.current()) return;
       if (res.success) {
+        clearOpKey();
         attempt.finish(700);
         setMsg(`Đã ghi nhận hoàn ${formatVnd(amt)} thành công!`);
         if (onSuccess) onSuccess(res.data);
@@ -211,6 +213,7 @@ export default function PhoiRefundModal({
       const res = await updateEirAdvanceApi(detail.id, payload, reqId);
       if (!attempt.current()) return;
       if (res.success) {
+        clearOpKey();
         attempt.finish(700);
         setMsg('Đã cập nhật thông tin & lịch hẹn hoàn tiền phơi!');
         if (onSuccess) onSuccess(res.data);
@@ -251,6 +254,7 @@ export default function PhoiRefundModal({
       const res = await createEirAdvanceApi(payload, reqId);
       if (!attempt.current()) return;
       if (res.success) {
+        clearOpKey();
         attempt.finish(700);
         setMsg('Đã tạo khoản tiền phơi trả hộ thành công!');
         if (onSuccess) onSuccess(res.data);
@@ -300,7 +304,7 @@ export default function PhoiRefundModal({
 
   const modalContent = (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center space-x-2.5">

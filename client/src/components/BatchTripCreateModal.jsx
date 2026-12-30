@@ -64,7 +64,6 @@ export default function BatchTripCreateModal({
   useModalEscape(isOpen && editingRowIndex !== null, () => setEditingRowIndex(null));
   useEffect(() => {
     if (isOpen) {
-      requestRef.current = null;
       setSelectedRowIndices(new Set());
       setEditingRowIndex(null);
       setErr(null);
@@ -470,6 +469,7 @@ export default function BatchTripCreateModal({
       if (!attempt.current()) return;
       if (res.success && !res.data.failed) {
         attempt.finish();
+        requestRef.current = null;
         setSubmitResult(res.data);
         localStorage.removeItem('hoachtoan_batch_trip_draft_' + (currentUser?.id || currentUser?.username || 'local'));
         setMsg(`Đã nhập thành công ${res.data.inserted} cuốc xe vào hệ thống!`);
