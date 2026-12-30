@@ -31,14 +31,14 @@ Nền: `5a6789e` (nhánh `pc/2026-12-30`). Antigravity (Gemini) viết, build1 s
 - Thử ở `server/src/tests/excelSyncGhep20261231.test.mjs`. 32/32 file test (Node 24) và build đạt; đã bấm thử vai Giám đốc ở máy tính và 375px.
 - **Chưa kiểm:** Node 22/Linux (GitHub chạy khi mở yêu cầu gộp), RAM trong container 512 MB (đo trên Windows cao nhất 431 MB), dữ liệu thật trên web. Lần đưa file đầu trên web thật nên làm lúc vắng người và xem RAM trên Render.
 
-**Kiểm lại và sửa đợt 2 (31/12/2026, trên nhánh PC, CHƯA lên web)**
+**Kiểm lại và sửa đợt 2 (31/12/2026, đã lên web 06:12 KST, `main` = `fce286c`)**
 - Codex và Antigravity rà lại, Claude kiểm từng mục; sửa hết 12 mục máy chủ, 10 mục màn nhập Excel và 5 mục danh sách chuyến. Claude tìm thêm và Codex sửa: không gỡ được trọn khi vừa thêm chuyến vừa chọn phơi trong cùng lần nhập.
 - API `sync/apply`: thêm `attempt_id` (gọi lại trả kết quả cũ), `run_batches` (các đợt của lần nhập), mã 409 `STALE` (web vừa đổi, kèm số mới).
 - `import_batches.notes.sync` thêm `trip_versions`, `trip_before`, `undo_history_ids`; không thêm bảng hay cột. Đợt nhập cũ thiếu các mốc này giữ cách chặn cũ.
 - Test: 33/33 file đạt, 3 bộ Excel 228 mục đạt; `excelSyncSua20261231.test.mjs` đã vào `test:collections`. Build đạt.
 - Bấm thử vai Giám đốc, dữ liệu giả, máy tính và 375px: đứt mạng giữa chừng, web đổi giữa chừng, chọn phơi, hoàn tác trọn, hoàn tác một phần, đưa lại file đã sửa, tháng khóa sổ. Đều đúng.
 - Bản sửa đầu đọc file thật trên máy này (chỉ đếm): như bản trước, 1.064 dòng, giữ lại 29.
-- **Chưa kiểm:** Node 22/Linux, dữ liệu thật trên web, RAM trên Render, iPhone thật.
-- **Không đưa file thật lên web cho tới khi bản này lên web.**
+- GitHub kiểm đạt (Linux, Node 22).
+- **Chưa kiểm:** dữ liệu thật trên web, RAM trên Render, iPhone thật. Lần đưa file đầu nên làm lúc vắng người.
 
 **Tóm tắt gửi Codex:** ghi nhiều chuyến một lúc dùng `saveTripsBatch`; đọc ô tiền trong Excel dùng `readNumericCell`; thêm trường đồng bộ thì sửa `SYNC_FIELDS` và `syncValues`.

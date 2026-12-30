@@ -35,9 +35,10 @@ Antigravity viết, Claude duyệt và chỉnh. Chủ dự án duyệt danh sác
 - Kiểm web thật không đăng nhập: bản mới đã chạy, health 200, các đường dữ liệu và nhập Excel đều trả 401 khi chưa đăng nhập. Tài khoản thư ký đã xem trên bản thử, số lãi vẫn che.
 - Chưa kiểm: màn hình sau đăng nhập trên web thật, đưa file Excel thật lên, bộ nhớ Render lúc đó. Lần đầu nên làm lúc vắng người dùng và xem bộ nhớ trên Render.
 
-## Sửa sau khi rà lại (31/12/2026, nhánh PC, chưa lên web)
+## Sửa sau khi rà lại (31/12/2026, đã lên web)
 
 - Phần nhập Excel: xem mục "Kiểm lại và sửa đợt 2" trong `BAN_GIAO_EXCEL_2026-12-31.md`.
 - Danh sách chuyến: số trên nút xem nhanh tính theo xe và ô tìm kiếm; mở chi tiết bằng bàn phím; bấm Trước / Sau thì bảng nhảy đúng trang; bàn phím không rơi ra ngoài ngăn; trình đọc màn hình báo vị trí chuyến.
 - Không đổi công thức tiền, quyền hay cấu trúc bảng.
-- Bước tiếp: chủ dự án duyệt thì mở yêu cầu gộp, GitHub kiểm đạt mới đẩy `main`.
+- Chủ dự án duyệt "Đưa lên web". Yêu cầu gộp số 4, GitHub kiểm đạt, `main` = `fce286c`, web chạy bản mới lúc 06:12 KST.
+- Kiểm web thật khi chưa đăng nhập: health 200, các đường dữ liệu và nhập Excel trả 401. Chưa kiểm màn hình sau đăng nhập và đưa file thật.
