@@ -23,9 +23,9 @@
 .ha-brand > div:last-child > div:first-child > span:first-child { font-size: 15px; letter-spacing: .055em; }
 .ha-brand > div:last-child > div:last-child { margin-top: 2px; color: var(--ha-muted); }
 .ha-brand .animate-pulse { animation: none; background: #648879; }
-.ha-header-actions { display: flex; align-items: center; gap: 10px; }
-.ha-header-actions > button { min-height: 36px; border-radius: 6px; box-shadow: none; }
-.ha-header-actions > .relative > button { min-height: 36px; border-radius: 6px; box-shadow: none; }
+.ha-header-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.ha-header-actions > button { min-height: 36px; border-radius: 6px; box-shadow: none; white-space: nowrap; flex-shrink: 0; }
+.ha-header-actions > .relative > button { min-height: 36px; border-radius: 6px; box-shadow: none; white-space: nowrap; flex-shrink: 0; }
 .ha-main { max-width: 1360px; margin: auto; padding: 0 32px 56px; }
 .ha-main-navigation { gap: 0; margin-bottom: 32px; border-bottom: 1px solid var(--ha-line); }
 .ha-primary-tabs { display: flex; gap: 24px; min-width: max-content; }
@@ -142,6 +142,7 @@
   .ha-brand > div:last-child > div:first-child > span:first-child { font-size: 12px; white-space: nowrap; }
   .ha-brand > div:last-child > div:first-child > span:nth-child(2), .ha-brand > div:last-child > div:last-child { display: none; }
   .ha-header-actions { gap: 6px; }
+  .ha-header-actions > button[title="Mở Trợ lý ảo AI nội bộ"] { display: none; }
   .ha-header-actions > .relative:first-child > button { padding: 7px; width: 32px; }
   .ha-header-actions > .relative:first-child > button > svg:last-child { display: none; }
   .ha-header-actions > .relative:last-child > button { padding: 5px; }
@@ -201,6 +202,12 @@
 }
 
 @media (max-width: 767px) {
+  .ha-app input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  .ha-app select,
+  .ha-app textarea {
+    font-size: 16px !important;
+  }
+
   .ha-table-scroll > table th,
   .ha-table-scroll > table .text-right,
   .ha-table-scroll > table .font-mono {

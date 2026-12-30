@@ -115,6 +115,7 @@ export default function App() {
   const isSecretary = currentUser?.role === 'SECRETARY';
   const isAreaManager = currentUser?.role === 'AREA_MANAGER';
   const isDriver = currentUser?.role === 'DRIVER';
+  const roleLabel = isDriver ? 'Lái xe' : isAreaManager ? `Quản lý khu (${currentUser?.area_id || 'Tuân'})` : isSecretary ? 'Thư ký' : isAccountant ? 'Kế toán' : isDirector ? 'Giám đốc' : null;
   const canViewPL = Boolean(currentUser && (isDirector || isAccountant));
 
   const [isLoginOpen, setIsLoginOpen] = useState(() => !getStoredUser());
@@ -207,6 +208,12 @@ export default function App() {
     const requestToken = getAuthToken();
     try {
       setErr(null);
+      if (!requestToken) {
+        const hRes = await fetchHealth();
+        if (requestToken !== getAuthToken()) return;
+        if (hRes.success) setHealth(hRes.data);
+        return;
+      }
       const [hRes, sRes, lRes, sumRes, vRes, tRes, meRes] = await Promise.all([
         fetchHealth(),
         fetchBackupStats().catch(() => ({ success: false })),
@@ -235,6 +242,8 @@ export default function App() {
 
   useEffect(() => {
     const expired = () => {
+      setIsTripCreateOpen(false);
+      setDuplicateTargetTrip(null);
       setCurrentUser(null);setSampleTrips([]);setVehicles([]);setDataSummary(null);setStats(null);setBackups([]);
       setIsLoginOpen(true);setErr(null);setMsg('Phiên đăng nhập đã hết hạn hoặc không còn hợp lệ. Vui lòng đăng nhập lại.');
     };
@@ -251,6 +260,8 @@ export default function App() {
     setAuthToken(null);
     setStoredUser(null);
     setCurrentUser(null);
+    setIsTripCreateOpen(false);
+    setDuplicateTargetTrip(null);
     setSampleTrips([]);
     setVehicles([]);
     setDataSummary(null);
@@ -470,17 +481,19 @@ export default function App() {
             <div>
               <div className="flex items-center space-x-2">
                 <span className="font-bold text-slate-900 text-sm tracking-tight">QUẢN LÝ VẬN TẢI</span>
-                <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
-                  isDriver
-                    ? 'bg-purple-50 text-purple-700 border-purple-200'
-                    : isAreaManager
-                    ? 'bg-blue-50 text-blue-700 border-blue-200'
-                    : isAccountant
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-slate-100 text-slate-600 border-slate-200'
-                }`}>
-                  {isDriver ? 'Lái xe' : isAreaManager ? `Quản lý khu (${currentUser?.area_id || 'Tuân'})` : isSecretary ? 'Thư ký' : isAccountant ? 'Kế toán' : 'Giám đốc'}
-                </span>
+                {roleLabel && (
+                  <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                    isDriver
+                      ? 'bg-purple-50 text-purple-700 border-purple-200'
+                      : isAreaManager
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : isAccountant
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}>
+                    {roleLabel}
+                  </span>
+                )}
               </div>
               <div className="text-[11px] text-slate-400 flex items-center space-x-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -492,7 +505,7 @@ export default function App() {
           {/* Action Buttons & Profile Controls */}
           <div className="ha-header-actions">
             {/* Nút Tạo Chuyến Xe Mới (Chỉ hiển thị cho Quản lý khu, Kế toán, Giám đốc) */}
-            {!isDriver && (
+            {currentUser && !isDriver && (
               <button
                 onClick={() => {
                   setDuplicateTargetTrip(null);
@@ -1228,28 +1241,30 @@ export default function App() {
       />
 
       {/* Modal Tạo Chuyến Xe Mới & Nhân Bản (Task 3.1) */}
-      <TripCreateModal
-        isOpen={isTripCreateOpen}
-        onClose={() => {
-          setIsTripCreateOpen(false);
-          setDuplicateTargetTrip(null);
-        }}
-        currentUser={currentUser}
-        duplicateFromTrip={duplicateTargetTrip}
-        onTripCreated={(newTrip) => {
-          setMsg(`Đã lưu cuốc xe [${newTrip.trip_code}] thành công! Lãi tạm tính: ${new Intl.NumberFormat('vi-VN').format(newTrip.chenh_lech_sau_tru_17 ?? newTrip.temp_profit ?? 0)} ₫`);
-          loadData();
-          setTimeout(() => setMsg(null), 5000);
-        }}
-        onSwitchToBatch={() => {
-          setIsTripCreateOpen(false);
-          setIsBatchTripCreateOpen(true);
-        }}
-        onSwitchToExcelImport={() => {
-          setIsTripCreateOpen(false);
-          setIsExcelImportOpen(true);
-        }}
-      />
+      {currentUser && (
+        <TripCreateModal
+          isOpen={isTripCreateOpen}
+          onClose={() => {
+            setIsTripCreateOpen(false);
+            setDuplicateTargetTrip(null);
+          }}
+          currentUser={currentUser}
+          duplicateFromTrip={duplicateTargetTrip}
+          onTripCreated={(newTrip) => {
+            setMsg(`Đã lưu cuốc xe [${newTrip.trip_code}] thành công! Lãi tạm tính: ${new Intl.NumberFormat('vi-VN').format(newTrip.chenh_lech_sau_tru_17 ?? newTrip.temp_profit ?? 0)} ₫`);
+            loadData();
+            setTimeout(() => setMsg(null), 5000);
+          }}
+          onSwitchToBatch={() => {
+            setIsTripCreateOpen(false);
+            setIsBatchTripCreateOpen(true);
+          }}
+          onSwitchToExcelImport={() => {
+            setIsTripCreateOpen(false);
+            setIsExcelImportOpen(true);
+          }}
+        />
+      )}
 
       {/* Modal Nhập Nhiều Cuốc Xe (Spreadsheet Grid) */}
       <BatchTripCreateModal

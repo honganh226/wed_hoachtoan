@@ -14,6 +14,15 @@ export default function AiChatBox(props) {
   return props.currentUser?.role === 'DIRECTOR' ? <DirectorAssistantBox {...props} /> : <LegacyAiChatBox {...props} />;
 }
 
+function renderBoldText(text) {
+  if (typeof text !== 'string' || !text.includes('**')) return text;
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, idx) =>
+    part.startsWith('**') && part.endsWith('**') && part.length > 4
+      ? <strong key={idx}>{part.slice(2, -2)}</strong>
+      : part
+  );
+}
+
 function LegacyAiChatBox({ currentUser, isOpen, onClose }) {
   const [messages, setMessages] = useState([
     {
@@ -24,11 +33,7 @@ function LegacyAiChatBox({ currentUser, isOpen, onClose }) {
 Tôi có thể hỗ trợ tra cứu theo quyền truy cập của bạn:
 - 🚛 Tình trạng đội xe, cảnh báo hạn đăng kiểm, bảo hiểm, chu kỳ thay dầu máy.
 - 📋 Chuyến xe, tra cứu tuyến đường và cảnh báo đọng phơi EIR.
-- 📦 Chuẩn kiểm tra số container ISO 6346 và nghiệp vụ cont kẹp 2x20'.
-${currentUser?.role === 'DIRECTOR' ? '- 📊 Báo cáo tài chính Real-time P&L, dòng tiền thực thu vs công nợ.' : ''}
-${currentUser?.role === 'DRIVER' ? '- 💵 Tra cứu chuyến xe, tạm ứng và thu nhập cá nhân của bạn.' : ''}
-
-Bạn có thể chọn câu hỏi gợi ý bên dưới hoặc gõ trực tiếp câu hỏi nhé!`,
+- 📦 Chuẩn kiểm tra số container ISO 6346 và nghiệp vụ cont kẹp 2x20'.${currentUser?.role === 'DIRECTOR' ? '\n- 📊 Báo cáo tài chính Real-time P&L, dòng tiền thực thu vs công nợ.' : ''}${currentUser?.role === 'DRIVER' ? '\n- 💵 Tra cứu chuyến xe, tạm ứng và thu nhập cá nhân của bạn.' : ''}`,
       blocked: false,
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
     }
@@ -214,7 +219,14 @@ Bạn có thể chọn câu hỏi gợi ý bên dưới hoặc gõ trực tiếp
 
                 {/* Nội dung tin nhắn (hỗ trợ hiển thị ngắt dòng và markdown cơ bản) */}
                 <div className="whitespace-pre-wrap font-sans">
-                  {m.text}
+                  {isUser ? m.text : (
+                    <>
+                      {renderBoldText(m.text)}
+                      {m.id === 'welcome' && (
+                        `\n\n${suggestions.length > 0 ? 'Bạn có thể chọn câu hỏi gợi ý bên dưới hoặc gõ trực tiếp câu hỏi nhé!' : 'Bạn gõ câu hỏi vào ô bên dưới nhé!'}`
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
 
