@@ -15,6 +15,6 @@ Nhánh `pc/2026-12-30`. **Đã lên web thật 31/12/2026 khoảng 01:02 giờ H
 
 **Kết quả:** 30/30 file test và build đạt; đã bấm thử vai kế toán ở máy tính và 375px với dữ liệu giả; Thư ký, Quản lý khu không đọc hay sửa được. build1 đối chiếu 77 cuốc tháng 1: còn phải thu 163.400.000 ở cả bản cũ lẫn mới (dữ liệu thử đã đổi trạng thái).
 GitHub kiểm đạt trên Linux/Node 22; build1 diễn tập lên web với Supabase giả đạt.
-**Còn phải kiểm trên web thật khi đăng nhập:** tổng còn phải thu, đặt hạn cho một khách rồi tải lại, mở lại ảnh phơi lưu trước lần cập nhật này. iPhone thật chưa thử.
+Chủ dự án đã kiểm trên web thật, báo đều đúng: tổng còn phải thu, đặt hạn rồi tải lại, ảnh phơi lưu trước lần cập nhật vẫn mở được. iPhone thật và in ra giấy chưa thử.
 
 **Tóm tắt gửi Codex:** thêm trường ngày cho chuyến phải đi qua `saveEntity`; tính tuổi nợ chỉ ở `debtAging.js`.
