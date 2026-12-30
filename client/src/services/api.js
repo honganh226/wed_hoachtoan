@@ -1075,6 +1075,44 @@ export async function fetchBusinessDebtsApi(params = {}) {
   return sharedGetJson(`${API_BASE}/business/debts${query ? '?'+query : ''}`);
 }
 
+export async function saveCustomerTermsApi(payload) {
+  try {
+    const requestId = globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2);
+    const res = await fetch(`${API_BASE}/business/customer-terms`, {
+      method: 'PUT',
+      headers: { ...authHeaders(), 'Idempotency-Key': requestId },
+      body: JSON.stringify(payload)
+    });
+    const result = await safeJson(res);
+    if (result.success) {
+      clearSharedGetCache();
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('business-data-changed'));
+    }
+    return { ...result, status: res.status };
+  } catch {
+    return { success: false, error: 'Không thể lưu hạn nợ. Vui lòng kiểm tra kết nối.' };
+  }
+}
+
+export async function saveTripDueDateApi(payload) {
+  try {
+    const requestId = globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2);
+    const res = await fetch(`${API_BASE}/business/trip-due-date`, {
+      method: 'PUT',
+      headers: { ...authHeaders(), 'Idempotency-Key': requestId },
+      body: JSON.stringify(payload)
+    });
+    const result = await safeJson(res);
+    if (result.success) {
+      clearSharedGetCache();
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('business-data-changed'));
+    }
+    return { ...result, status: res.status };
+  } catch {
+    return { success: false, error: 'Không thể lưu hạn trả của chuyến. Vui lòng kiểm tra kết nối.' };
+  }
+}
+
 async function safeJson(res) {
   const text = await res.text();
   try {

@@ -597,6 +597,7 @@ export function syncTripOverlay(trip, keys, resetPayment, resetSub = false) {
   if (resetPayment) {
     patch.customer_payment_status = trip.customer_payment_status;
     patch.received_amount = ['DA_TT','TUOI'].includes(trip.customer_payment_status) ? trip.trip_revenue : 0;
+    if (!['DA_TT','TUOI'].includes(trip.customer_payment_status)) patch.customer_paid_date = null;
     patch.offset_amount = trip.customer_payment_status === 'DOI_TRU' ? trip.trip_revenue : 0;
   }
   if (resetSub) patch.sub_paid_amount = trip.subcontractor_payment_status === 'DA_TT' ? trip.subcontractor_cost : 0;
@@ -1115,7 +1116,10 @@ export function batchPayTrips({
     throw new Error('Vui lòng chọn ít nhất 1 chuyến xe để thanh toán');
   }
 
-  const effectiveDate = paymentDate || getVietnamTodayIso();
+  const today = getVietnamTodayIso();
+  const effectiveDate = paymentDate ?? today;
+  if (!isValidCalendarDate(effectiveDate) || effectiveDate !== effectiveDate.trim()) throw Error('Ngày khách trả tiền không hợp lệ');
+  if (effectiveDate > today) throw Error('Ngày khách trả tiền không được ở tương lai');
   const now = new Date().toISOString();
 
   // Tra cứu toàn bộ chuyến trong danh sách
@@ -1164,7 +1168,7 @@ export function batchPayTrips({
     // saveEntity: đặt DA_TT, received_amount = cước gốc, đồng bộ bảng trips, kiểm khóa sổ, ghi lịch sử.
     for (const t of trips) {
       const row = ledger.get(String(t.id));
-      saveEntity('trips', row.id, { customer_payment_status: 'DA_TT' }, row._version, user, batchReason);
+      saveEntity('trips', row.id, { customer_payment_status: 'DA_TT', customer_paid_date: effectiveDate }, row._version, user, batchReason);
     }
     const updateStmt = db.prepare('UPDATE trips SET status = ?, updated_at = ? WHERE id = ?');
     for (const t of trips) {
@@ -1184,6 +1188,7 @@ export function batchPayTrips({
         status: t.status,
         customer_payment_status: ledger.get(String(t.id)).customer_payment_status,
         received_amount: ledger.get(String(t.id)).received_amount,
+        customer_paid_date: ledger.get(String(t.id)).customer_paid_date,
         trip_revenue: t.trip_revenue
       })),
       newValues: {

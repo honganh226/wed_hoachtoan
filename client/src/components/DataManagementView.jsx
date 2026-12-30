@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { todayInVietnam } from '../utils/businessDate.js';
 import { getAuthToken } from '../services/api.js';
 import { calculateTripFinancials } from '../utils/tripFinancials.js';
 import { historyFieldChanges, historyValue } from '../utils/historyPresentation.js';
@@ -98,6 +99,9 @@ export default function DataManagementView({ assistantFocus, onAssistantFocusCon
     const fieldId = `manage-field-${f.key}`;
     const change = value => setDraft(d => {
       const next = { ...d, [f.key]: value };
+      if (f.key === 'customer_payment_status') {
+        next.customer_paid_date = value === 'DA_TT' ? d.customer_paid_date || todayInVietnam() : '';
+      }
       if (f.key === 'cuoc_goc') next.cuoc_vao = value;
       if (f.key === 'cuoc_vao') next.cuoc_goc = value;
       return next;

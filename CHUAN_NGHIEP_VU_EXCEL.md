@@ -24,6 +24,14 @@ Dữ liệu Excel tháng 1: cước gốc 338.200.000 đ = đã thu 334.600.000 
 - Trong dữ liệu tổng hợp nghiệp vụ, dùng `fare_balance_base`, `balance` và `balance_due` cho công nợ. Các trường `fare_balance_with_vat`/`balance_with_vat` chỉ có ý nghĩa đối chiếu, không phải số phải thu.
 - `vat_reconciliation_diff` và `total_vat_reconciliation_diff` được giữ bằng 0 để tương thích API cũ.
 
+### Hạn trả và số ngày nợ — chủ dự án chốt 31/12/2026
+
+- Hạn trả tính từ **cuối tháng của chuyến** cộng số ngày cho nợ. Đổi được theo khách (mốc "Cuối tháng" hoặc "Ngày chạy", số ngày 0–365) và theo từng chuyến.
+- Thứ tự ưu tiên: hạn riêng nhập tay của chuyến, số ngày "CN … NGÀY" ghi trên chuyến, số ngày của khách. Không có gì thì là "Chưa có hạn"; không tự đặt số ngày.
+- Nhóm nợ 0–30, 31–60, 61–90, trên 90 ngày tính từ **ngày chạy** đến hôm nay (giờ Việt Nam), chỉ gồm cước gốc còn phải thu. Tổng các nhóm bằng tổng còn phải thu.
+- Ngày khách trả tiền chỉ lấy khi người dùng ghi, không ở tương lai. Dữ liệu cũ hiện "Chưa ghi ngày", không suy ra từ ngày chạy hay ngày sửa.
+- Các ngày này chỉ để theo dõi, không đổi công thức công nợ.
+
 Tài liệu này ghi quy tắc Đợt 8 đã được cung cấp trong cuộc trò chuyện; các tài liệu bàn giao cũ có nội dung trái với quy tắc này không còn áp dụng cho tiền thu/công nợ khách.
 
 Ngày rà soát: 11/10/2026 — **Cập nhật chuẩn hóa mới nhất: 28/10/2026**.

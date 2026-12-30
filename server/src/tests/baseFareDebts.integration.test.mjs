@@ -78,7 +78,7 @@ test('unpaid-trip list and batch collection agree on base fare, stored VAT remai
   assert.equal(unpaid.total_receivable, 1000000);
   assert.equal(unpaid.trips[0].total_revenue, 1000000);
   assert.equal(unpaid.trips[0].total_revenue_with_vat, 1080000);
-  const batch = batchPayTrips({ tripIds: [t.id], customerName: customer, paymentDate: '2099-06-11', user });
+  const batch = batchPayTrips({ tripIds: [t.id], customerName: customer, paymentDate: '2026-12-15', user });
   assert.equal(batch.total_amount, 1000000);
   const stored = db.prepare('SELECT trip_revenue,total_revenue,status FROM trips WHERE id=?').get(t.id);
   assert.equal(stored.trip_revenue, 1000000);
@@ -92,7 +92,7 @@ test('batch collection writes the customer payment status, leaves EIR status alo
   let rowB = listEntity('trips').find(t => t.id === b.id);
   saveEntity('trips', b.id, { received_amount: 500000 }, rowB._version, user, 'Thu trước một phần');
   const eirBefore = db.prepare('SELECT eir_paid_status FROM trips WHERE id=?').get(a.id).eir_paid_status;
-  const batch = batchPayTrips({ tripIds: [a.id, b.id], customerName: customer, paymentDate: '2099-07-11', paymentNote: 'UNC-TEST', user });
+  const batch = batchPayTrips({ tripIds: [a.id, b.id], customerName: customer, paymentDate: '2026-12-15', paymentNote: 'UNC-TEST', user });
   assert.equal(batch.total_amount, 4500000); // 2.000.000 + phần còn thiếu 2.500.000
   for (const id of [a.id, b.id]) {
     const sql = db.prepare('SELECT customer_payment_status,eir_paid_status,status FROM trips WHERE id=?').get(id);

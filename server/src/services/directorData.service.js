@@ -5,7 +5,7 @@ import { excelMonthService, invalidateExcelMonthCache } from './excelMonthServic
 import { createTrip, updateTrip } from './trip.service.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
 import { legacyDemoIds } from './demoData.service.js';
-import { calculateFareBreakdown, calculateFuelCost, calculateTripFinancials, normalizeContainerType, toIntVnd } from '../utils/tripFinancials.js';
+import { calculateFareBreakdown, calculateFuelCost, calculateTripFinancials, normalizeContainerType, toIntVnd, getVietnamTodayIso, isValidCalendarDate } from '../utils/tripFinancials.js';
 import { getFuelPriceMap } from './fuelPrice.service.js';
 import { getAdvancesForTripMap, summarizeTripAdvances } from './eirAdvance.service.js';
 import { assertPeriodOpen, assertTripOpen, assertTripDocumentsOpen, isPeriodLocked } from './periodLock.service.js';
@@ -64,7 +64,7 @@ const paymentOptions=['CHUA_TT','TUOI','X','DA_TT','DOI_TRU'];
 export { syncTripExpenseComponent } from './expenseComponents.service.js';
 
 export const entities={
- trips:{label:'Chuyến xe & công nợ',business:true,fields:[field('trip_date','Ngày chạy','date',true),field('customer_name','Khách hàng', 'text',true),field('route_name','Tuyến'),field('vehicle_plate','Biển số'),field('driver_name','Tài xế'),field('container_number','Số container'),field('container_size','Loại container'),field('is_subcontractor','Xe thuê ngoài','boolean'),field('subcontractor_name','Nhà xe ngoài'),money('cuoc_goc','Cước vào gốc — chưa VAT'),money('cuoc_vao','Cước vào — chưa VAT (nguồn)'),field('lift_on_location','Nơi nâng'),money('lift_on_fee','Phí nâng'),field('lift_off_location','Nơi hạ'),money('lift_off_fee','Phí hạ'),money('cuoc_ra','Cước ra'),money('tien_duong','Phí cầu đường'),money('port_fee','Phí cảng gộp cũ (chưa tách)'),money('parking_fee','Phí bến bãi'),money('handling_fee','Bốc xếp'),money('meal_allowance','Tiền ăn / phụ cấp'),money('other_costs','Chi phí khác'),field('dau_liters','Dầu cấp (lít)','number'),field('customer_payment_status','Thanh toán khách','select',false,paymentOptions),field('subcontractor_payment_status','Thanh toán nhà xe','select',false,['CHUA_TT','DA_TT']),money('received_amount','Tiền khách đã trả'),money('offset_amount','Khoản đối trừ'),money('sub_paid_amount','Tiền đã trả nhà xe'),field('payment_terms','Điều khoản công nợ (VD: CN 30 NGÀY)'),field('notes_r','Ghi chú')]},
+ trips:{label:'Chuyến xe & công nợ',business:true,fields:[field('trip_date','Ngày chạy','date',true),field('customer_name','Khách hàng', 'text',true),field('route_name','Tuyến'),field('vehicle_plate','Biển số'),field('driver_name','Tài xế'),field('container_number','Số container'),field('container_size','Loại container'),field('is_subcontractor','Xe thuê ngoài','boolean'),field('subcontractor_name','Nhà xe ngoài'),money('cuoc_goc','Cước vào gốc — chưa VAT'),money('cuoc_vao','Cước vào — chưa VAT (nguồn)'),field('lift_on_location','Nơi nâng'),money('lift_on_fee','Phí nâng'),field('lift_off_location','Nơi hạ'),money('lift_off_fee','Phí hạ'),money('cuoc_ra','Cước ra'),money('tien_duong','Phí cầu đường'),money('port_fee','Phí cảng gộp cũ (chưa tách)'),money('parking_fee','Phí bến bãi'),money('handling_fee','Bốc xếp'),money('meal_allowance','Tiền ăn / phụ cấp'),money('other_costs','Chi phí khác'),field('dau_liters','Dầu cấp (lít)','number'),field('customer_payment_status','Thanh toán khách','select',false,paymentOptions),field('subcontractor_payment_status','Thanh toán nhà xe','select',false,['CHUA_TT','DA_TT']),money('received_amount','Tiền khách đã trả'),field('customer_paid_date','Ngày khách trả tiền','date'),money('offset_amount','Khoản đối trừ'),money('sub_paid_amount','Tiền đã trả nhà xe'),field('payment_terms','Điều khoản công nợ (VD: CN 30 NGÀY)'),field('customer_due_date','Hạn trả riêng của chuyến','date'),field('notes_r','Ghi chú')]},
  vehicles:{label:'Đầu xe',table:'vehicles',fields:[field('plate_number','Biển số','text',true),field('vehicle_type','Loại xe'),field('status','Trạng thái'),field('default_driver_id','Tài xế mặc định','ref',false,'drivers'),field('inspection_expiry','Hạn đăng kiểm','date'),field('insurance_expiry','Hạn bảo hiểm','date'),field('current_km','Số km','number'),field('last_maintenance_km','Km bảo dưỡng gần nhất','number'),field('oil_change_interval_km','Chu kỳ thay dầu (km)','number'),field('notes','Ghi chú')]},
  drivers:{label:'Tài xế',table:'drivers',fields:[field('full_name','Tên tài xế','text',true),field('area_id','Khu vực'),field('default_vehicle_id','Xe mặc định','ref',false,'vehicles'),field('license_expiry','Hạn bằng lái','date'),money('kpi_target','Mục tiêu doanh thu'),field('is_active','Đang hoạt động','boolean'),field('notes','Ghi chú')]},
  salaries:{label:'Lương cứng theo kỳ',table:'salary_settings',fields:[field('driver_id','Tài xế','ref',true,'drivers'),field('effective_month','Tháng bắt đầu áp dụng','month',true),money('amount','Lương cứng đã xác nhận')]},
@@ -79,7 +79,15 @@ export const entities={
  containers:{label:'Container & các chặng',table:'containers',fields:[field('trip_id','Chuyến','ref',true,'dbtrips'),field('container_number','Số container'),field('container_size','Kích cỡ'),field('container_type','Loại container'),field('is_second_cont','Container thứ hai','boolean'),field('pickup_yard','Điểm lấy'),field('dropoff_yard','Điểm trả'),money('lift_on_fee','Phí nâng'),money('lift_off_fee','Phí hạ'),field('notes','Ghi chú')]},
  eir_advances:{label:'Tiền phơi trả hộ',table:'eir_advances',fields:[field('trip_id','Chuyến','ref',true,'dbtrips'),field('customer_name','Chủ hàng','text',true),money('advance_amount','Tiền phơi trả hộ'),field('advance_date','Ngày ứng','date',true),field('payment_term_type','Điều khoản hoàn tiền','select',false,['CHUA_DAT','TUOI','NGAY_CO_DINH','SO_NGAY_SAU_CHUYEN']),field('due_date','Ngày hẹn hoàn','date'),field('refund_status','Trạng thái hoàn','select',false,['CHUA_HOAN','HOAN_MOT_PHAN','DA_HOAN']),money('refunded_amount','Đã hoàn'),field('notes','Ghi chú')]}
 };
-const version=row=>createHash('sha256').update(JSON.stringify(row)).digest('hex');
+function version(row) {
+  // Lịch sử trước khi có ngày thu dùng cùng phiên bản với ngày thu null.
+  if (row?.customer_paid_date === null || row?.customer_due_date === null) {
+    row = { ...row };
+    if (row.customer_paid_date === null) delete row.customer_paid_date;
+    if (row.customer_due_date === null) delete row.customer_due_date;
+  }
+  return createHash('sha256').update(JSON.stringify(row)).digest('hex');
+}
 
 export function overlayBusiness(rows){
  const patches=new Map(db.prepare("SELECT record_id,value FROM director_records WHERE entity='trips'").all().map(r=>[r.record_id,JSON.parse(r.value)]));
@@ -189,6 +197,8 @@ export function overlayBusiness(rows){
   r.payment_status_p = r.is_offset ? 'ĐỐI TRỪ XONG' : r.is_customer_paid ? 'ĐÃ THANH TOÁN' : 'CHƯA TT';
   r.payment_timing_q = r.customer_payment_status === 'TUOI' ? 'TƯƠI' : r.customer_payment_status === 'X' ? 'X' : (r.payment_terms || '');
   // Bảo toàn số tiền đã thu và đối trừ; không tự sửa dữ liệu lịch sử.
+  r.customer_paid_date ??= null;
+  r.customer_due_date ??= null;
   r.received_amount ??= r.is_customer_paid ? r.cuoc_goc : 0;
   r.offset_amount ??= r.is_offset ? r.cuoc_goc : 0;
   r.sub_paid_amount ??= r.subcontractor_payment_status === 'DA_TT' ? r.cuoc_ra : 0;
@@ -239,6 +249,15 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason='',{hist
      if(values.received_amount===undefined||clean.received_amount===old?.received_amount)clean.received_amount=['TUOI','DA_TT'].includes(clean.customer_payment_status)?fare.cuoc_goc:0;
      if(values.offset_amount===undefined||clean.offset_amount===old?.offset_amount)clean.offset_amount=clean.customer_payment_status==='DOI_TRU'?fare.cuoc_goc:0;
    }
+   if (values.customer_paid_date !== undefined && clean.customer_paid_date) {
+     if (!isValidCalendarDate(clean.customer_paid_date)) throw Error('Ngày khách trả tiền không hợp lệ');
+     if (clean.customer_paid_date > getVietnamTodayIso()) throw Error('Ngày khách trả tiền không được ở tương lai');
+   }
+   if (!clean.received_amount || !clean.customer_paid_date) clean.customer_paid_date = null;
+   if (values.customer_due_date !== undefined && clean.customer_due_date) {
+     if (!isValidCalendarDate(clean.customer_due_date)) throw Error('Hạn trả không hợp lệ');
+   }
+   if (!clean.customer_due_date) clean.customer_due_date = null;
    if(values.subcontractor_payment_status && values.subcontractor_payment_status!==old?.subcontractor_payment_status)clean.sub_paid_amount=clean.subcontractor_payment_status==='DA_TT'?clean.cuoc_ra:0;
  }
  if (entity === 'expenses') {

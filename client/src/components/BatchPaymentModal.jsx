@@ -114,7 +114,7 @@ export default function BatchPaymentModal({
       const allIds = new Set(tripsOfCustomer.map(t => t.id));
       setSelectedTripIds(allIds);
       // Tự gợi ý ghi chú bảng kê
-      const todayStr = new Date().toLocaleDateString('vi-VN');
+      const todayStr = todayInVietnam().split('-').reverse().join('/');
       setPaymentNote(`Bảng kê thanh toán đợt ${todayStr} - ${selectedCustomer}`);
     } else {
       setSelectedTripIds(new Set());

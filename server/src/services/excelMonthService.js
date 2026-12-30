@@ -21,6 +21,7 @@
  * - Chỉ sử dụng dữ liệu thực tế từ tháng 1; không tự thêm giao dịch từ ảnh tham khảo.
  * ============================================================
  */
+import { readCustomerTerms } from './customerTerms.service.js';
 import xlsx from 'xlsx';
 import path from 'path';
 import fs from 'fs';
@@ -847,10 +848,12 @@ export class ExcelMonthService {
     // 1. Phải thu theo khách hàng (Tách rõ: Công nợ cước, Công nợ tiền phơi trả hộ, Tổng phải thu)
     const customerMap = new Map();
 
+    const termsFor = readCustomerTerms();
     function customer(cName) {
       if (!customerMap.has(cName)) {
         customerMap.set(cName, {
           customer_name: cName,
+          terms: termsFor(cName),
           trip_count: 0,
           total_revenue: 0, // Cước gốc chưa VAT (tương thích ngược)
           total_revenue_pre_vat: 0,
@@ -924,6 +927,8 @@ export class ExcelMonthService {
         is_offset: r.is_offset,
         is_paid: r.is_customer_paid,
         received_amount: received,
+        paid_date: r.customer_paid_date || null,
+        due_date: r.customer_due_date || null,
         offset_amount: offset,
         balance: effectiveDue,
         balance_pre_vat: balancePreVat,
@@ -942,7 +947,7 @@ export class ExcelMonthService {
         const line = owner === cName ? detail : {
           id: r.id, row_index: r.row_index, trip_date: r.trip_date, route_name: r.route_name,
           container_number: r.container_number, cuoc_goc: 0, cuoc_vao: 0, balance: 0,
-          received_amount: 0, offset_amount: 0, balance_pre_vat: 0, balance_with_vat: 0
+          paid_date: null, due_date: null, received_amount: 0, offset_amount: 0, balance_pre_vat: 0, balance_with_vat: 0
         };
         account.trips.push({ ...line, ...phoi, total_combined_due: line.balance + phoi.phoi_balance_due });
       }

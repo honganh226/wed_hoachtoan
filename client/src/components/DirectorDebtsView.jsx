@@ -6,13 +6,8 @@ import {
   ChevronDown,
   ChevronUp,
   AlertTriangle,
-  CheckCircle2,
   RefreshCw,
-  Info,
-  ArrowLeftRight,
   CreditCard,
-  FileText,
-  Loader2,
   Clock,
   Calendar,
   X,
@@ -25,7 +20,11 @@ import { fetchBusinessDebtsApi, fetchEirRemindersApi } from '../services/api.js'
 import PhoiRefundModal from './PhoiRefundModal.jsx';
 import { calculateFareBreakdown } from '../utils/tripFinancials.js';
 import { customerFareTotals, receivableFareTotals } from '../utils/debtFareTotals.js';
+import { DEBT_BUCKETS, customerAging, summarizeAging, tripAging } from '../utils/debtAging.js';
 import TripDetailDrawer from './TripDetailDrawer.jsx';
+import DebtAgingPanel from './DebtAgingPanel.jsx';
+import CustomerTermsForm from './CustomerTermsForm.jsx';
+import TripDueDateCell from './TripDueDateCell.jsx';
 
 const MONTHS_LIST = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
 const QUARTERS_LIST = [
@@ -81,6 +80,21 @@ function getPeriodDisplayLabel(filterKey, customStart, customEnd, exactDate) {
 function toIntVnd(val) {
   const n = Number(val);
   return Number.isFinite(n) ? Math.round(n) : 0;
+}
+
+function formatDdMmYyyy(iso) {
+  if (!iso || typeof iso !== 'string') return '';
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return iso;
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function getAgingFilterLabel(filterKey) {
+  if (filterKey === 'OVERDUE') return 'Quá hạn';
+  if (filterKey === 'PROMISE_TODAY') return 'Hẹn trả hôm nay';
+  if (filterKey === 'PROMISE_MISSED') return 'Lỡ hẹn';
+  const bucket = DEBT_BUCKETS.find((b) => b.key === filterKey);
+  return bucket ? bucket.label : filterKey;
 }
 
 /**
@@ -169,6 +183,9 @@ export default function DirectorDebtsView({
   // 3. Tìm kiếm và lọc trạng thái
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('ALL'); // 'ALL' | 'UNPAID' | 'PAID' | 'OFFSET' | 'OVERDUE' | 'HOAN_MOT_PHAN' | 'NO_DUE_DATE'
+  const [agingFilter, setAgingFilter] = useState(null);
+  const [sortBy, setSortBy] = useState('debt_desc');
+  const [showAllTripsByCustomer, setShowAllTripsByCustomer] = useState({});
   const [expandedCustomer, setExpandedCustomer] = useState(null);
   const [expandedSubcontractor, setExpandedSubcontractor] = useState(null);
   const [showPaidCustomers, setShowPaidCustomers] = useState(false);
@@ -338,6 +355,7 @@ export default function DirectorDebtsView({
 
   const receivables = effectiveDebts?.receivables || {};
   const payables = effectiveDebts?.payables || {};
+  const today = todayInVietnam();
 
   // 1. Chuẩn hóa danh sách khách hàng (Đọc trực tiếp các trường chuẩn từ API)
   const normalizedCustomers = useMemo(() => {
@@ -358,10 +376,17 @@ export default function DirectorDebtsView({
         phoi_remaining: phoiDue,
         total_customer_due: c.total_combined_due ?? (fareDue + phoiDue),
         has_special_item: (c.total_offset ?? 0) > 0,
-        trips: c.trips || []
+        trips: c.trips || [],
+        terms: c.terms || { credit_days: null, credit_from: 'MONTH_END', promise_date: null, promise_note: '', _version: null },
+        aging: customerAging(c, today)
       };
     });
-  }, [receivables.customers]);
+  }, [receivables.customers, today]);
+
+  const agingSummary = useMemo(() => {
+    if (!isDataCurrent || !receivables.customers) return null;
+    return summarizeAging(receivables.customers, today);
+  }, [isDataCurrent, receivables.customers, today]);
 
   // Phân chia khách hàng: Còn nợ (ưu tiên hiển thị) và Đã tất toán (gom gọn)
   const { unpaidCustomers, paidCustomers } = useMemo(() => {
@@ -378,7 +403,7 @@ export default function DirectorDebtsView({
     return { unpaidCustomers: unpaid, paidCustomers: paid };
   }, [normalizedCustomers]);
 
-  // Lọc danh sách khách hàng theo tìm kiếm và bộ lọc trạng thái
+  // Lọc danh sách khách hàng theo tìm kiếm, bộ lọc trạng thái, lọc tuổi nợ và sắp xếp
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     let list = normalizedCustomers;
@@ -391,12 +416,53 @@ export default function DirectorDebtsView({
       list = normalizedCustomers.filter((c) => c.total_offset > 0 || c.has_special_item);
     }
 
+    if (agingFilter) {
+      if (agingFilter === 'OVERDUE') {
+        list = list.filter((c) => (c.aging?.overdueAmount ?? 0) > 0);
+      } else if (agingFilter === 'PROMISE_TODAY') {
+        list = list.filter(
+          (c) => (c.aging?.total ?? 0) > 0 && c.aging?.promise?.state === 'TODAY'
+        );
+      } else if (agingFilter === 'PROMISE_MISSED') {
+        list = list.filter(
+          (c) => (c.aging?.total ?? 0) > 0 && c.aging?.promise?.state === 'MISSED'
+        );
+      } else {
+        list = list.filter((c) => (c.aging?.buckets?.[agingFilter] ?? 0) > 0);
+      }
+    }
+
     if (q) {
       list = list.filter((c) => c.name.toLowerCase().includes(q));
     }
 
-    return list;
-  }, [normalizedCustomers, unpaidCustomers, paidCustomers, filterStatus, searchQuery]);
+    const sorted = [...list];
+    if (sortBy === 'oldest_desc') {
+      sorted.sort((a, b) => {
+        const aDays = a.aging?.oldestDays ?? -1;
+        const bDays = b.aging?.oldestDays ?? -1;
+        return bDays - aDays || b.fare_remaining - a.fare_remaining;
+      });
+    } else if (sortBy === 'overdue_desc') {
+      sorted.sort((a, b) => {
+        const aOver = a.aging?.overdueAmount ?? 0;
+        const bOver = b.aging?.overdueAmount ?? 0;
+        return (
+          bOver - aOver ||
+          (b.aging?.maxOverdueDays ?? 0) - (a.aging?.maxOverdueDays ?? 0) ||
+          b.fare_remaining - a.fare_remaining
+        );
+      });
+    } else {
+      sorted.sort(
+        (a, b) =>
+          b.total_customer_due - a.total_customer_due ||
+          b.fare_remaining - a.fare_remaining
+      );
+    }
+
+    return sorted;
+  }, [normalizedCustomers, unpaidCustomers, paidCustomers, filterStatus, agingFilter, searchQuery, sortBy]);
 
   // 2. Chuẩn hóa danh sách nhà xe thuê ngoài
   const normalizedSubcontractors = useMemo(() => {
@@ -926,6 +992,15 @@ export default function DirectorDebtsView({
             </div>
           </div>
 
+          {/* NỢ CƯỚC THEO SỐ NGÀY */}
+          {isDataCurrent && agingSummary && (
+            <DebtAgingPanel
+              summary={agingSummary}
+              filter={agingFilter}
+              onFilter={setAgingFilter}
+            />
+          )}
+
           {/* Khoản đối trừ sổ sách: lấy từ dữ liệu của kỳ đang xem */}
           {isDataCurrent && recSummary.total_offset > 0 && (
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
@@ -960,7 +1035,7 @@ export default function DirectorDebtsView({
               )}
             </div>
 
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 value={filterStatus}
                 onChange={(e) => setFilterStatus(e.target.value)}
@@ -970,6 +1045,18 @@ export default function DirectorDebtsView({
                 <option value="UNPAID">Khách hàng còn nợ ({unpaidCustomers.length})</option>
                 <option value="OFFSET">Có khoản đối trừ</option>
                 <option value="PAID">Đã tất toán ({paidCustomers.length})</option>
+              </select>
+
+              <select
+                data-testid="debts-sort"
+                aria-label="Sắp xếp khách hàng"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="py-2 px-2.5 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="debt_desc">Nợ nhiều nhất</option>
+                <option value="oldest_desc">Nợ lâu nhất</option>
+                <option value="overdue_desc">Quá hạn nhiều nhất</option>
               </select>
             </div>
           </div>
@@ -982,6 +1069,22 @@ export default function DirectorDebtsView({
               </span>
               <span className="text-slate-500">Ưu tiên khách còn nợ; bấm để mở danh sách chuyến xe</span>
             </div>
+
+            {agingFilter && (
+              <div className="px-3 py-2 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-blue-900">
+                  Đang lọc: {getAgingFilterLabel(agingFilter)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAgingFilter(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-blue-100 text-blue-800 border border-blue-300 font-semibold transition-colors cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Bỏ lọc</span>
+                </button>
+              </div>
+            )}
 
             <div className="divide-y divide-slate-100">
               {loading && !debts ? (
@@ -997,6 +1100,24 @@ export default function DirectorDebtsView({
                 filteredCustomers.map((cust) => {
                   const isExpanded = expandedCustomer === cust.name;
                   const isPaid = cust.total_customer_due === 0;
+                  const hasFareDebt = (cust.aging?.total ?? 0) > 0 || cust.fare_remaining > 0;
+                  const promise = cust.aging?.promise || null;
+
+                  const tripEntries = isExpanded
+                    ? cust.trips.map((t, origIdx) => ({
+                        trip: t,
+                        origIdx,
+                        aging: tripAging(t, cust.terms, today)
+                      }))
+                    : [];
+                  const unpaidTripEntries = isExpanded
+                    ? tripEntries.filter((entry) => entry.aging.balance > 0)
+                    : [];
+                  const isShowingAllTrips =
+                    !hasFareDebt || Boolean(showAllTripsByCustomer[cust.id]);
+                  const visibleTripEntries = isShowingAllTrips
+                    ? tripEntries
+                    : unpaidTripEntries;
 
                   return (
                     <div key={cust.id} className="transition-colors hover:bg-slate-50/60">
@@ -1004,7 +1125,7 @@ export default function DirectorDebtsView({
                         onClick={() => setExpandedCustomer(isExpanded ? null : cust.name)}
                         className="p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-2.5 cursor-pointer"
                       >
-                        <div className="flex items-center space-x-2.5">
+                        <div className="flex items-start sm:items-center space-x-2.5 min-w-0">
                           <div
                             className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
                               isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
@@ -1012,8 +1133,8 @@ export default function DirectorDebtsView({
                           >
                             <Building2 className="w-4 h-4" />
                           </div>
-                          <div>
-                            <div className="flex items-center space-x-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-bold text-sm text-slate-900">{cust.name}</span>
                               {cust.has_special_item && (
                                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
@@ -1026,8 +1147,44 @@ export default function DirectorDebtsView({
                                 </span>
                               )}
                             </div>
+
+                            {hasFareDebt && (
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                {cust.aging?.oldestDays != null && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                    Nợ lâu nhất {cust.aging.oldestDays} ngày
+                                  </span>
+                                )}
+                                {(cust.aging?.overdueAmount ?? 0) > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-300">
+                                    Quá hạn {formatVnd(cust.aging.overdueAmount)}
+                                  </span>
+                                )}
+                                {promise && promise.state === 'TODAY' && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                    Hẹn trả hôm nay
+                                  </span>
+                                )}
+                                {promise && promise.state === 'MISSED' && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                    Lỡ hẹn {promise.days} ngày
+                                  </span>
+                                )}
+                                {promise && promise.state === 'UPCOMING' && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-800 border border-blue-200">
+                                    Hẹn trả {formatDdMmYyyy(promise.date)}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
                             <div className="text-[11px] text-slate-500 mt-0.5">
                               {cust.trip_count} cuốc xe • Cước gốc: {formatVnd(cust.total_cuoc_goc)} • Có VAT: <strong>{formatVnd(cust.total_cuoc_co_vat)}</strong> • Sau trừ 17%: {formatVnd(cust.total_sau_tru_17)}
+                              {cust.aging?.avgPayDays != null && (
+                                <span>
+                                  {' '}• Thường trả sau {cust.aging.avgPayDays} ngày ({cust.aging.paidSamples ?? 0} chuyến)
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1056,10 +1213,30 @@ export default function DirectorDebtsView({
                       {/* CHI TIẾT CÁC CUỐC XE CỦA KHÁCH HÀNG NÀY */}
                       {isExpanded && (
                         <div className="bg-slate-50/80 p-3 sm:p-4 border-t border-slate-200 text-xs">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="font-bold text-slate-700">
-                              Chi tiết {cust.trips.length} cuốc xe của khách hàng {cust.name}
-                            </span>
+                          <CustomerTermsForm customer={cust} onSaved={loadDebts} />
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-slate-700">
+                                Chi tiết {cust.trips.length} cuốc xe của khách hàng {cust.name}
+                              </span>
+                              {hasFareDebt && cust.trips.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setShowAllTripsByCustomer((prev) => ({
+                                      ...prev,
+                                      [cust.id]: !prev[cust.id]
+                                    }))
+                                  }
+                                  className="px-2.5 py-1 rounded-md bg-white hover:bg-slate-100 text-blue-700 border border-slate-300 text-[11px] font-semibold transition-colors cursor-pointer"
+                                >
+                                  {isShowingAllTrips
+                                    ? 'Chỉ chuyến còn nợ'
+                                    : `Xem cả ${cust.trips.length} chuyến`}
+                                </button>
+                              )}
+                            </div>
                             <span className="text-[11px] text-slate-500">
                               Bấm vào bất kỳ cuốc nào để mở chi tiết
                             </span>
@@ -1076,25 +1253,29 @@ export default function DirectorDebtsView({
                                   <th className="py-2 px-2.5 text-right">Cước gốc</th>
                                   <th className="py-2 px-2.5 text-right">Có VAT 8%</th>
                                   <th className="py-2 px-2.5 text-center">Trạng thái</th>
+                                  <th className="py-2 px-2.5 text-center">Số ngày nợ</th>
+                                  <th className="py-2 px-2.5">Hạn trả</th>
+                                  <th className="py-2 px-2.5">Ngày trả</th>
                                   <th className="py-2 px-2.5 text-right">Dư nợ</th>
                                   <th className="py-2 px-2.5 text-center">Thao tác</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
-                                {cust.trips.map((t, idx) => {
+                                {visibleTripEntries.map(({ trip: t, origIdx, aging: ta }) => {
                                   const cuocGoc = t.cuoc_goc ?? t.cuoc_vao ?? 0;
                                   const cuocCoVat = t.cuoc_co_vat ?? calculateFareBreakdown(cuocGoc).cuoc_co_vat;
                                   const isOffset = Boolean(t.is_offset);
                                   const isPaid = Boolean(t.is_paid);
+                                  const isCollected = isPaid || (!isOffset && ta.balance <= 0);
 
                                   return (
                                     <tr
-                                      key={t.id || idx}
+                                      key={t.id || origIdx}
                                       onClick={() => setSelectedTrip(t)}
                                       className="hover:bg-blue-50/50 cursor-pointer transition-colors"
                                     >
                                       <td className="py-2 px-2.5 text-center font-mono font-bold text-slate-600">
-                                        #{t.stt || t.row_index || idx + 1}
+                                        #{t.stt || t.row_index || origIdx + 1}
                                       </td>
                                       <td className="py-2 px-2.5 font-mono text-slate-700 whitespace-nowrap">
                                         {t.trip_date || '--'}
@@ -1124,6 +1305,27 @@ export default function DirectorDebtsView({
                                           <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-50 text-rose-700">
                                             Chưa TT
                                           </span>
+                                        )}
+                                      </td>
+                                      <td className="py-2 px-2.5 text-center font-mono text-slate-700 whitespace-nowrap">
+                                        {ta.balance > 0 && ta.debtDays != null ? ta.debtDays : '—'}
+                                      </td>
+                                      <td
+                                        className="py-2 px-2.5 whitespace-nowrap"
+                                        onClick={(e) => e.stopPropagation()}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') e.stopPropagation();
+                                        }}
+                                      >
+                                        <TripDueDateCell trip={t} aging={ta} onSaved={loadDebts} />
+                                      </td>
+                                      <td className="py-2 px-2.5 font-mono text-slate-700 whitespace-nowrap">
+                                        {t.paid_date ? (
+                                          formatDdMmYyyy(t.paid_date)
+                                        ) : isCollected ? (
+                                          <span className="font-sans text-slate-500">Chưa ghi ngày</span>
+                                        ) : (
+                                          <span className="text-slate-400">—</span>
                                         )}
                                       </td>
                                       <td className="py-2 px-2.5 text-right font-mono">

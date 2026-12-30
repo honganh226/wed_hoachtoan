@@ -1,3 +1,4 @@
+import { saveCustomerTerms } from '../services/customerTerms.service.js';
 import { Router } from 'express';
 import { excelMonthService } from '../services/excelMonthService.js';
 import { listFuelPrices, upsertFuelPrice, deleteFuelPrice } from '../services/fuelPrice.service.js';
@@ -14,9 +15,9 @@ import { successResponse, errorResponse } from '../utils/response.js';
 import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/rbac.middleware.js';
 import { db } from '../db/database.js';
-import { overlayBusiness } from '../services/directorData.service.js';
+import { overlayBusiness, listEntity, saveEntity } from '../services/directorData.service.js';
 import { USER_ROLES } from '../db/schema.js';
-import { getVietnamTodayIso } from '../utils/tripFinancials.js';
+import { getVietnamTodayIso, isValidCalendarDate } from '../utils/tripFinancials.js';
 
 const router = Router();
 
@@ -150,6 +151,10 @@ router.get('/trips', requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USE
       rows = rows.filter(r => r.group_id === req.query.group);
     }
 
+    if (![USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT].includes(req.user.role)) {
+      rows = rows.map(({ customer_paid_date, customer_due_date, ...rest }) => rest);
+    }
+
     return successResponse(res, {
       total: rows.length,
       trips: rows
@@ -161,6 +166,35 @@ router.get('/trips', requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USE
 
 // Các endpoint báo cáo điều hành và tài chính dưới đây yêu cầu quyền DIRECTOR hoặc ACCOUNTANT
 router.use(requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT));
+
+router.put('/customer-terms', (req, res) => {
+  try {
+    return res.json({ success: true, data: saveCustomerTerms(req.body, req.user, req.ip) });
+  } catch (err) {
+    return errorResponse(res, err.status ? err.message : 'Không lưu được hạn nợ của khách', err.status || 500);
+  }
+});
+
+router.put('/trip-due-date', (req, res) => {
+  try {
+    const { trip_id, due_date, old_due_date = null } = req.body ?? {};
+    if (typeof trip_id !== 'string' || !trip_id.trim()) {
+      return errorResponse(res, 'Cần mã chuyến hợp lệ', 400);
+    }
+    if (due_date !== null && (typeof due_date !== 'string' || due_date !== due_date.trim() || !isValidCalendarDate(due_date))) {
+      return errorResponse(res, 'Hạn trả không hợp lệ', 400);
+    }
+    const row = listEntity('trips').find(r => r.id === trip_id);
+    if (!row) return errorResponse(res, 'Không tìm thấy chuyến xe', 404);
+    if ((old_due_date ?? null) !== (row.customer_due_date ?? null)) {
+      return errorResponse(res, 'Hạn trả đã được sửa ở nơi khác. Tải lại trước khi sửa tiếp.', 409);
+    }
+    saveEntity('trips', trip_id, { customer_due_date: due_date }, row._version, req.user, 'Đặt hạn trả riêng của chuyến');
+    return res.json({ success: true, data: { trip_id, due_date } });
+  } catch (err) {
+    return errorResponse(res, err.message, err.status || 400);
+  }
+});
 
 /**
  * GET /api/v1/business/overview
