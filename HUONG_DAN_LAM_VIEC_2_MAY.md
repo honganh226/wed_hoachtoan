@@ -1,6 +1,6 @@
 # Hướng dẫn làm việc song song trên laptop và PC (qua Git)
 
-Lập 30/12/2026. Áp dụng khi cùng một dự án được làm trên **hai máy**: máy bàn (PC) làm chính trong ngày, laptop tiếp nhận vào cuối ngày để kiểm tra, gộp và triển khai.
+Lập 30/12/2026. Áp dụng khi cùng một dự án được làm trên **hai máy**: PC và laptop làm ngang hàng, mỗi máy có Claude riêng. Hai máy gộp việc hằng ngày vào `chung`. Chỉ laptop được triển khai.
 
 Kho mã: `honganh226/wed_hoachtoan` (GitHub). **Kho đang để CÔNG KHAI (Public) theo quyết định của chủ dự án ngày 30/12/2026.** Ai có link cũng đọc được toàn bộ kho và lịch sử. `tháng 1.xlsx` (chủ hàng, tuyến, số cont, biển số của 77 cuốc tháng 1) đã nằm sẵn trong kho. Vì vậy **tuyệt đối không commit thêm bất cứ dữ liệu thật nào** (file Excel/CSV/DB, ảnh chụp có tên khách, sao lưu, log có dữ liệu khách); mã nguồn, test và tài liệu chỉ dùng dữ liệu giả.
 
@@ -8,10 +8,8 @@ Kho mã: `honganh226/wed_hoachtoan` (GitHub). **Kho đang để CÔNG KHAI (Publ
 
 1. **Render là nơi ghi dữ liệu thật duy nhất.** Không máy nào được chạy web nối vào Supabase thật (`SUPABASE_*`). Hai nơi cùng ghi sẽ ghi đè lẫn nhau và làm hỏng dữ liệu (đã từng suýt xảy ra ngày 01/12/2026).
 2. **Không đưa bí mật hay dữ liệu thật vào Git** (kho công khai): `server/.env`, khóa Supabase, `ENCRYPTION_KEY`, `JWT_SECRET`, mật khẩu, file `.db`, file Excel doanh nghiệp (trừ `tháng 1.xlsx` đã có sẵn). `.gitignore` đã chặn phần lớn; đừng dùng `git add -f`. Trước mỗi lần đẩy, xem `git status` và `git diff --cached --stat`.
-3. **`main` tự deploy lên Render.** Mỗi lần đẩy lên `main`, Render build lại và web ngắt khoảng 3 phút. Vì vậy:
-   - PC **không đẩy thẳng `main`**, chỉ đẩy nhánh riêng.
-   - Laptop (hoặc người duyệt) kiểm tra rồi mới gộp vào `main`, vào lúc không ai dùng web.
-4. **Mỗi máy một nhánh riêng, một thời điểm chỉ một máy sửa một file.** Không cùng sửa tay một file ở hai máy trong cùng ngày.
+3. **Đẩy lên `main` làm Render tự triển khai và web ngắt khoảng 3 phút.** Cả hai máy đồng bộ qua nhánh riêng và `chung`. Chỉ laptop được gộp `chung` vào `main` khi chủ dự án đồng ý và lúc ít người dùng.
+4. **Một file một chủ trong ngày.** Chia việc theo phần ngay từ sáng. Hai file `server/src/utils/tripFinancials.js` và `client/src/utils/tripFinancials.js` luôn do cùng một máy phụ trách.
 5. Không rollback code về trước commit `d4750db` (ghi tăng dần `delta:*`) và `5eae177` (snapshot nén `gz1:`): code cũ không đọc được dữ liệu mới.
 
 ## 2. Cài đặt trên PC (làm một lần)
@@ -42,50 +40,66 @@ File Excel mẫu cho test nhập: `references/KẾ HOẠCH 2026(M).xlsx` **khôn
 
 1. Cài Claude Code (hoặc app Claude) trên PC, mở **thư mục đã clone**.
 2. Claude tự đọc `CLAUDE.md` ở gốc repo: đây là bộ nhớ chung của dự án (quy tắc tiền, kiến trúc, trạng thái hệ thống). Bộ nhớ riêng của từng máy **không** được đồng bộ, nên mọi điều quan trọng phải được ghi vào `CLAUDE.md` hoặc file bàn giao.
-3. Câu mở đầu nên dán cho Claude trên PC:
-   > Đọc `AGENTS.md`, `CLAUDE.md`, `CHUAN_NGHIEP_VU_EXCEL.md`, `HUONG_DAN_LAM_VIEC_2_MAY.md` và bản bàn giao mới nhất (`CLAUDE_BAN_GIAO_*.md`). Làm việc trên nhánh `pc/<ngày>`, không đẩy thẳng `main`, không nối Supabase thật, không in giá trị bí mật.
+3. Câu mở đầu cho Claude trên mỗi máy (thay tên máy cho đúng)
 
-## 4. Quy trình một ngày
+   > Máy này là <pc hoặc laptop>. Đọc AGENTS.md, CLAUDE.md, CHUAN_NGHIEP_VU_EXCEL.md, HUONG_DAN_LAM_VIEC_2_MAY.md, VIEC_2_MAY.md và bản bàn giao mới nhất của cả hai máy. Chỉ sửa phần đã nhận trên nhánh riêng hôm nay. Không tự triển khai, không nối Supabase thật, không in bí mật.
 
-**Sáng, trên PC:**
+## 4. Quy trình một ngày trên cả hai máy
+
+**Một lần trên mỗi máy.** Chỉ clone một lần theo mục 2. Máy đã có kho thì dùng tiếp. Từ thư mục gốc, đặt email ẩn đúng như GitHub → Settings → Emails. Thay cả hai chỗ trống trước khi chạy.
+
 ```powershell
-git checkout main
-git pull
-git checkout -b pc/2026-12-31      # đổi theo ngày
+git config --local user.email "<mã số>+<tên>@users.noreply.github.com"
 ```
 
-**Trong ngày:** làm việc, commit thường xuyên (`git add <file>`, không dùng `git add .` bừa bãi). Trước khi commit, chạy test liên quan (xem mục 6).
+Không đồng bộ `.env`, dữ liệu, `node_modules`, bộ nhớ riêng của Claude hay thư mục công ty agent. Giữ chúng ngoài Git.
 
-**Cuối ngày, trên PC (bàn giao):**
-1. Tạo file `BAN_GIAO_PC_<ngày>.md` ở thư mục gốc: đã làm gì, file nào sửa, test đã chạy và kết quả, việc dở, điều cần laptop kiểm tra, rủi ro (không ghi giá trị bí mật).
-2. Đẩy nhánh:
+**Sáng.** Kiểm tra `git status`. Lần đầu PC chạy `node cong-cu/dong-bo.mjs sang --may=pc`, laptop chạy `node cong-cu/dong-bo.mjs sang --may=laptop`. Từ lần sau cả hai chạy
+
 ```powershell
-git add -A    # chỉ khi chắc không có file nhạy cảm; kiểm tra bằng git status trước
-git commit -m "mô tả ngắn"
-git push -u origin pc/2026-12-31
+node cong-cu/dong-bo.mjs sang
 ```
 
-**Tối, trên laptop (người nhận):**
-```powershell
-git fetch origin
-git checkout main; git pull
-git diff main..origin/pc/2026-12-31 --stat      # xem PC đã sửa gì
-```
-Laptop đọc `BAN_GIAO_PC_<ngày>.md`, kiểm tra code, chạy toàn bộ test (mục 6), thử trên bản sao dữ liệu. Đạt thì gộp:
-```powershell
-git merge --ff-only origin/pc/2026-12-31   # nếu main không đổi; nếu không thì merge thường
-git push origin main                        # Render tự deploy: làm lúc ít người dùng
-```
-Sau khi gộp: kiểm tra web Render (đăng nhập giám đốc, số liệu), cập nhật `CLAUDE.md` nếu có thay đổi quan trọng và xóa nhánh cũ.
+Nhánh riêng là `pc/YYYY-MM-DD` hoặc `laptop/YYYY-MM-DD` theo giờ Việt Nam. Điểm bắt đầu là `origin/chung`, lần đầu chưa có thì dùng `origin/main`. Chạy lại cùng ngày sẽ gộp cập nhật vào nhánh hôm nay.
 
-**Nếu laptop cũng sửa trong ngày** (việc gấp): làm trên nhánh `laptop/<ngày>`, không sửa các file PC đang sửa; khi gộp `main` thì ai gộp sau phải `git pull` trước.
+Mỗi sáng thống nhất phần việc, chọn một máy ghi cả hai dòng vào `VIEC_2_MAY.md` (máy, việc, file hoặc thư mục, trạng thái), commit rồi chạy `gui`. Máy kia chạy `xem` rồi đọc bảng bằng `git show origin/pc/YYYY-MM-DD:VIEC_2_MAY.md` nếu PC ghi, thay tên máy và ngày cho đúng. Một file chỉ có một chủ trong ngày, kể cả bảng này. Giao cả cặp `tripFinancials.js` cho cùng một máy.
+
+**Giữa ngày.** Chọn từng file bằng `git add <file>`, xem `git diff --cached --stat` rồi `git commit -m "mô tả ngắn"`. Mỗi máy có thể gửi tiến độ và xem việc máy kia.
+
+```powershell
+node cong-cu/dong-bo.mjs gui
+node cong-cu/dong-bo.mjs xem
+```
+
+`gui` chỉ đẩy nhánh riêng. Khi cần gửi nhanh có thể dùng `gui --bo-test`, vẫn kiểm tra an toàn. `xem` tải thông tin nhánh, báo file cùng sửa và commit mới của máy kia, giữ nguyên mã đang làm.
+
+**Tối.** Mỗi máy ghi riêng `BAN_GIAO_PC_<ngày>.md` hoặc `BAN_GIAO_LAPTOP_<ngày>.md` theo ngày Việt Nam (YYYY-MM-DD). Ghi phần đã làm, file sửa, kết quả test, việc dở và rủi ro. Không ghi bí mật. Commit cả bản bàn giao, đảm bảo cây sạch rồi chạy
+
+```powershell
+node cong-cu/dong-bo.mjs toi
+```
+
+Máy nào xong trước cũng được. `toi` gộp, kiểm tra, đẩy nhánh riêng rồi cập nhật `chung`. Nếu máy kia vừa đẩy, công cụ gộp và kiểm tra lại, tối đa 3 lượt. Máy xong sau có cả hai phần. Máy xong trước nhận phần còn lại khi chạy `sang` hôm sau. Không cần clone lại.
+
+**Lên web thật là bước riêng, chỉ trên laptop.** Sau khi cả hai đã xong, chạy `git fetch origin`, xem `git diff --stat origin/main...origin/chung`, đọc hai bản bàn giao và kiểm tra bản `origin/chung` theo mục 6 với dữ liệu thử. Chỉ khi chủ dự án đồng ý và lúc ít người dùng mới chạy từng lệnh sau. Dừng ngay nếu có lỗi hoặc bản đã duyệt thay đổi.
+
+```powershell
+git switch main
+git merge --ff-only origin/main
+git merge --ff-only origin/chung
+git push origin main
+```
+
+Kiểm tra đăng nhập giám đốc và số liệu trên Render. Nếu cần, cập nhật `CLAUDE.md` trên nhánh riêng.
 
 ## 5. Xử lý xung đột và sự cố
 
-- Hai nhánh cùng sửa một dòng: Git báo conflict khi gộp. Mở file, giữ phần đúng, `git add`, `git commit`. Với công thức tiền (`tripFinancials.js` ở cả `server/src/utils` và `client/src/utils`) phải sửa **cả hai** file và chạy lại test.
-- Kiểu xuống dòng: nhiều file client dùng CRLF, file server dùng LF. Dùng `git config core.autocrlf false` và đừng để trình soạn thảo đổi hàng loạt kiểu xuống dòng (sẽ làm diff dài vô nghĩa).
-- Lỡ commit nhầm file nhạy cảm: **không đẩy**. Nếu đã đẩy: báo ngay, phải đổi khóa/mật khẩu liên quan, không chỉ xóa file (lịch sử Git vẫn giữ).
-- Render báo build lỗi sau khi gộp: vào Render → Events, xem log, hoàn lại bằng Rollback (bản deploy cũ vẫn chạy được) rồi sửa tiếp trên nhánh.
+- Còn việc từ ngày cũ thì chuyển sang nhánh được báo, chạy `toi` cho xong rồi chạy `sang`. Nếu cây chưa sạch, xem `git status` và commit đúng phần việc trước.
+- Xung đột cùng dòng thì mở từng file được báo, thống nhất phần cần giữ, bỏ dấu xung đột, chạy `git add <file>` rồi `git commit`. Chạy lại lệnh vừa dừng (`toi` vào buổi tối). Muốn hủy lần gộp đang dở thì chạy `git merge --abort`. Kiểm tra cả hai bản công thức tiền và chạy lại test.
+- Đổi tên tạm `server/.env` trước khi kiểm thử, giữ file tạm ngoài kho và đổi lại sau. Nếu lockfile đổi, công cụ chạy `npm ci` ở thư mục tương ứng. Nếu build hoặc test lỗi, xem 30 dòng cuối, sửa, commit rồi chạy lại. `toi` không cho bỏ test.
+- Bị chặn vì email hoặc file nhạy cảm thì không đẩy. Sửa cả lịch sử commit chưa gửi, kể cả khi đã xóa file ở commit sau. Nếu đã đẩy bí mật, báo ngay và đổi khóa hoặc mật khẩu liên quan vì lịch sử Git vẫn giữ bản cũ.
+- Giữ `git config core.autocrlf false` để tránh đổi hàng loạt CRLF của client và LF của server.
+- Nếu Render báo lỗi, xem Events và log, dùng Rollback về bản tương thích nếu cần rồi sửa trên nhánh riêng. Không quay về trước hai mốc ở mục 1.
 
 ## 6. Kiểm thử trước khi gộp vào `main`
 

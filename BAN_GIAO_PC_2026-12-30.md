@@ -56,8 +56,8 @@ T10 và T32 tự tìm Playwright và Edge/Chrome. Thiếu thì ghi SKIP, không 
   - Nguyên nhân: trên Windows, Node 24.15.0 dùng một biến chưa khởi tạo mỗi lần nối mạng (`uv__is_fast_loopback_fail_supported`, `deps/uv/src/win/tcp.c`). Thỉnh thoảng Windows tắt Node với mã `0xC0000409`, Git Bash hiện là 127.
   - Số đo: đoạn thử chỉ dùng Node, nối vào cổng `127.0.0.1` không ai nghe. 24.15.0 sập 7/10 tiến trình; 24.22.1 và 22.22.0 đều 0/8; 24.14.0 và 24.11.1 đều 0/4. Phần mở/tắt máy chủ của `authRecovery` trên 24.15.0 cũng sập cùng mã.
   - Mã nguồn Node đã khởi tạo biến này từ 24.16.0. Bản 22.22.0 thì chưa, nên laptop chạy Node 22 trên Windows có thể dính. Render chạy Linux nên không dính.
-  - Chưa xác nhận: chưa chạy đủ `authRecovery` trên bản Node đã vá; chưa có stack trace, nên việc lần sập nằm đúng dòng mã trên là suy từ mã nguồn và số đo.
-  - Đề xuất: nâng Node trên PC lên 24.16.0 trở lên, không sửa mã dự án. Đang chờ chủ dự án đồng ý.
+  - Đã nâng Node trên PC lên 24.22.3 ngày 30/12/2026. Sau khi nâng: phép thử trên sập 0/10 tiến trình (106.196 lượt nối), authRecovery đạt 30/30 lượt, toàn bộ test đạt.
+  - Chưa có stack trace, nên việc lần sập nằm đúng dòng mã trên vẫn là suy từ mã nguồn và số đo.
 - **T33 trong bộ 33 ca gọi ra web Render thật:** thử đăng nhập giám đốc, nếu vào được thì gửi cả lệnh `POST /data/seed` để xem có bị chặn không. Khi chỉ muốn thử trên máy, đặt `TEST_ONLINE_URL=http://127.0.0.1:9`.
 
 ## Chờ chủ dự án quyết
@@ -69,7 +69,7 @@ T10 và T32 tự tìm Playwright và Edge/Chrome. Thiếu thì ghi SKIP, không 
 
 Đã nâng compression 1.8.2, semver 7.8.6 và 6.3.2, vite 6.4.6, postcss-selector-parser 6.1.6 (phải `npm ci` lại). Sửa 5 lỗi giao diện ở `App.jsx`, `AiChatBox.jsx`, `enterprise-ui.css`, `index.html`. T10, T32 tự tìm trình duyệt. Không đổi API, schema, dữ liệu hay công thức tiền.
 
-## Nút "Mã QR" đăng nhập (30/12/2026, đã commit trên nhánh PC, chưa đẩy)
+## Nút "Mã QR" đăng nhập (30/12/2026, trên nhánh PC)
 
 - File: `client/public/qr-dang-nhap.png` (ảnh chủ dự án gửi), `client/src/components/LoginQrModal.jsx` (mới), `client/src/App.jsx` (mục "Mã QR đăng nhập" trong menu tài khoản).
 - Mã QR trỏ tới `https://qrco.de/bh92ya` (dịch vụ ngoài), chuyển tiếp tới trang chủ web. Không chứa tài khoản/mật khẩu. Ai quản lý link qrco.de có thể đổi đích hoặc link có thể hết hạn.
@@ -77,3 +77,41 @@ T10 và T32 tự tìm Playwright và Edge/Chrome. Thiếu thì ghi SKIP, không 
 - Bước tiếp: đẩy nhánh, laptop kiểm tra rồi gộp `main` để Render cập nhật.
 - Tóm tắt gửi Codex: thêm mục hiện mã QR mở trang web trong menu tài khoản; chỉ đổi giao diện.
 - Bổ sung: dòng nhỏ "Mã QR đăng nhập" ở màn hình chưa đăng nhập (`LoginModal.jsx` và thẻ đăng nhập trong `App.jsx`).
+
+## Sửa lỗi sau đợt rà toàn web (30/12/2026)
+
+Codex viết phần lớn mã, Antigravity viết một phần giao diện, Claude kiểm và sửa lại. Không đổi schema, không đổi công thức VAT 8% và trừ 17%, không sửa dữ liệu cũ đang có.
+
+**Máy chủ, quyền và lưu trữ**
+- Kiểm quyền, khóa sổ và chống ghi trùng thống nhất trên mọi đường ghi (`utils/apiPath.js`, các middleware, `periodLock.service.js`). Kỳ đã khóa trả 423.
+- Hoàn phơi muộn: kiểm theo kỳ của NGÀY HOÀN. Chuyến ở tháng đã khóa vẫn hoàn được vào tháng đang mở.
+- Lưu lên Supabase chưa chắc chắn thì đối chiếu lại rồi mới báo; tự khôi phục khi kết nối bình thường trở lại.
+- Ảnh phơi cũ chỉ xóa sau khi bản ghi mới đã lưu xong. Quản lý khu chỉ thấy lương, KPI của khu mình.
+
+**Máy chủ, số tiền**
+- Bảng `trips` và lớp phủ giám đốc cập nhật cùng nhau (`trip.service.js`, `syncTripOverlay`).
+- Báo cáo dùng chung `services/tripLedger.js`: bỏ chuyến đã hủy; đã thu theo `customer_payment_status`, không theo `status=PAID`; đối trừ tách khỏi tiền thu. Số thu một phần nhập tay vẫn được giữ và trừ nợ.
+- Tiền phơi tính cho đúng chủ từng khoản. Nợ nhà xe trừ số đã trả. Kỳ hạch toán theo tên sheet, không còn cố định năm 2026.
+- Nhập Excel: đọc đúng `1.200.000` và `12,5 lít`; ô tiền hoặc dầu không đọc được thì chặn và chỉ rõ ô. Ngày lệch năm giữ nguyên, chỉ cảnh báo.
+
+**Giao diện**
+- Bấm lưu nhiều lần chỉ gửi một lần (`hooks/useModalSubmit.js`). Escape chỉ đóng hộp thoại trên cùng (`hooks/useModalEscape.js`).
+- Ảnh phơi không lưu nhầm chuyến; mở form mới thì trắng; hộp hoàn phơi nổi trên chi tiết chuyến ở điện thoại.
+- Tổng quan có lọc quý và một ngày; báo cáo bên trong theo đúng kỳ và phạm vi đang chọn.
+- Chi tiết chuyến hiện đúng tiền phơi (trước luôn báo chưa phát sinh do đọc sai tên trường).
+- Thư ký không còn nút tạo chuyến, nhập Excel và vào thẳng tab Tiền phơi. Chưa đăng nhập thì không có Trợ lý.
+- Hàng đợi khi mất mạng gửi kèm đăng nhập, giữ lại mục lỗi và báo lý do.
+
+**Kiểm tra** (Windows, Node 24.22.3): 26/26 file test đạt, build đạt. Test mới: `suaLoiQuyen20261230`, `suaLoiTien20261230` (có trong `npm run test:fixes`). Ba test cũ được chỉnh dữ liệu giả lập cho đúng thực tế: `baseFareCollections`, `baseFareDebts.integration`, `codexVerification33Cases` (T29). Trên trình duyệt với dữ liệu giả: khách chưa đăng nhập, thư ký, giám đốc; lọc quý và tháng khớp phép tính tay; bấm lưu ba lần chỉ tạo một chuyến; hộp hoàn phơi, ảnh phơi, chi phí ở 375px.
+
+**Chưa kiểm:** kế toán và quản lý khu trên trình duyệt, iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
+
+**Lưu ý khi lên web:** số "đã thu" ở báo cáo lãi lỗ, KPI và lương có thể khác trước, vì trước đây tính cả chuyến hủy và chuyến `PAID` chưa thu. Sau khi gộp, đối chiếu lại tổng đã thu và còn phải thu.
+
+**Còn chờ chủ dự án:** ảnh phơi nằm trên ổ đĩa máy chủ và không có trong bản sao lưu.
+
+## Làm song song hai máy
+
+Quy trình ở `HUONG_DAN_LAM_VIEC_2_MAY.md`, công cụ `cong-cu/dong-bo.mjs`, bảng chia việc `VIEC_2_MAY.md`. Laptop cần đặt email ẩn của GitHub một lần trước khi commit.
+
+**Tóm tắt gửi Codex:** đọc mục này trước khi sửa tiền hoặc quyền. Truy vấn báo cáo mới phải đi qua `tripLedger.js`; hộp thoại mới dùng hai hook chung.
