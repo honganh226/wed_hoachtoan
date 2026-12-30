@@ -28,6 +28,8 @@ import {
 } from '../services/api.js';
 import { todayInVietnam } from '../utils/businessDate.js';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
+import { useModalSubmit } from '../hooks/useModalSubmit.js';
 export default function AdvanceSettlementModal({ 
   isOpen, 
   onClose, 
@@ -41,33 +43,40 @@ export default function AdvanceSettlementModal({
   const [summary, setSummary] = useState(null);
   const [tripsList, setTripsList] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const { submitting, beginSubmit } = useModalSubmit(isOpen, onClose);
   const [err, setErr] = useState(null);
   const [msg, setMsg] = useState(null);
 
   // Form Xuất Ứng Mới
   const [selectedTripId, setSelectedTripId] = useState(targetTrip?.id || '');
   const [advanceDate, setAdvanceDate] = useState(() => todayInVietnam());
-  const [advanceAmount, setAdvanceAmount] = useState(1500000); // 1.500.000 đ mặc định
-  const [notes, setNotes] = useState('Tạm ứng dầu & vé cầu đường BOT');
+  const [advanceAmount, setAdvanceAmount] = useState('');
+  const [notes, setNotes] = useState('');
 
   // Inline Settle State
   const [settlingId, setSettlingId] = useState(null);
   const [settledAmountInput, setSettledAmountInput] = useState('');
   const [settleNotes, setSettleNotes] = useState('');
 
+  useModalEscape(isOpen, onClose);
   useEffect(() => {
     if (isOpen) {
       setErr(null);
       setMsg(null);
       setSettlingId(null);
-      if (targetTrip) {
-        setSelectedTripId(targetTrip.id);
-        setActiveTab('CREATE');
-      }
-      loadData();
+      setSelectedTripId(targetTrip?.id || '');
+      setActiveTab(targetTrip ? 'CREATE' : 'LIST');
+      setAdvanceDate(todayInVietnam());
+      setAdvanceAmount('');
+      setNotes('');
+      setSettledAmountInput('');
+      setSettleNotes('');
     }
-  }, [isOpen, targetTrip, filterStatus]);
+  }, [isOpen, targetTrip?.id]);
+
+  useEffect(() => {
+    if (isOpen) loadData();
+  }, [isOpen, filterStatus]);
 
   const loadData = async () => {
     try {
@@ -85,9 +94,6 @@ export default function AdvanceSettlementModal({
       if (sumRes.success) setSummary(sumRes.data);
       if (tripsRes.success) setTripsList(tripsRes.data || []);
 
-      if (tripsRes.data?.length > 0 && !selectedTripId) {
-        setSelectedTripId(tripsRes.data[0].id);
-      }
     } catch (e) {
       setErr(e.message);
     } finally {
@@ -97,12 +103,17 @@ export default function AdvanceSettlementModal({
 
   const handleCreateAdvance = async (e) => {
     e.preventDefault();
+    const attempt = beginSubmit();
+    if (!attempt) return;
     try {
-      setSubmitting(true);
       setErr(null);
       setMsg(null);
 
-      const targetTripObj = tripsList.find(t => t.id === selectedTripId);
+      const targetTripObj = tripsList.find(t => String(t.id) === String(selectedTripId)) || (String(targetTrip?.id) === String(selectedTripId) ? targetTrip : null);
+      if (!selectedTripId || !advanceDate || !(Number(advanceAmount) > 0)) {
+        setErr('Vui lòng chọn chuyến, ngày ứng và nhập số tiền lớn hơn 0.');
+        return;
+      }
 
       const payload = {
         trip_id: selectedTripId,
@@ -113,18 +124,22 @@ export default function AdvanceSettlementModal({
       };
 
       const res = await createAdvanceApi(payload);
+      if (!attempt.current()) return;
       if (res.success) {
         setMsg(`Xuất tạm ứng thành công ${formatVnd(payload.advance_amount)} cho chuyến ${res.data.trip_code}!`);
+        setAdvanceAmount('');
+        setNotes('');
         await loadData();
+        if (!attempt.current()) return;
         setActiveTab('LIST');
         if (onUpdated) onUpdated();
       } else {
         setErr(res.error || 'Xuất tạm ứng thất bại');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
@@ -135,13 +150,15 @@ export default function AdvanceSettlementModal({
   };
 
   const handleConfirmSettle = async (item) => {
+    const attempt = beginSubmit();
+    if (!attempt) return;
     try {
-      setSubmitting(true);
       setErr(null);
       setMsg(null);
 
       const settledVal = Math.round(Number(settledAmountInput) || 0);
       const res = await settleAdvanceApi(item.id, settledVal, settleNotes);
+      if (!attempt.current()) return;
 
       if (res.success) {
         const bal = res.data.balance_amount;
@@ -158,9 +175,9 @@ export default function AdvanceSettlementModal({
         setErr(res.error || 'Quyết toán thất bại');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
@@ -174,7 +191,7 @@ export default function AdvanceSettlementModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-y-auto sm:overflow-hidden sm:flex sm:flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
@@ -216,7 +233,7 @@ export default function AdvanceSettlementModal({
         )}
 
         {/* Dashboard Thống Kê Mini */}
-        <div className="px-6 pt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="px-6 pt-4 grid grid-cols-2 sm:grid-cols-4 gap-3 break-words">
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
             <span className="text-[11px] text-slate-500 font-medium flex items-center space-x-1">
               <Coins className="w-3.5 h-3.5 text-blue-600" />
@@ -265,8 +282,8 @@ export default function AdvanceSettlementModal({
         </div>
 
         {/* Thanh chuyển Tab */}
-        <div className="px-6 pt-4 flex items-center justify-between border-b border-slate-200 pb-2">
-          <div className="flex space-x-2">
+        <div className="px-3 sm:px-6 pt-4 flex flex-wrap gap-2 items-center justify-between border-b border-slate-200 pb-2">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setActiveTab('LIST')}
               className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-all ${
@@ -293,7 +310,7 @@ export default function AdvanceSettlementModal({
           </div>
 
           {activeTab === 'LIST' && (
-            <div className="flex items-center space-x-1.5 text-xs">
+            <div className="flex items-center flex-wrap gap-1.5 text-xs">
               <Filter className="w-3.5 h-3.5 text-slate-400" />
               <button
                 onClick={() => setFilterStatus('ALL')}
@@ -324,7 +341,7 @@ export default function AdvanceSettlementModal({
         </div>
 
         {/* Nội dung theo Tab */}
-        <div className="p-6 overflow-y-auto flex-1 text-xs">
+        <div className="p-3 sm:p-6 sm:overflow-y-auto flex-1 text-xs">
           {/* TAB 1: DANH SÁCH & QUYẾT TOÁN */}
           {activeTab === 'LIST' && (
             <div className="space-y-3">
@@ -540,6 +557,9 @@ export default function AdvanceSettlementModal({
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
                 >
                   <option value="">-- Chọn chuyến xe --</option>
+                  {targetTrip && !tripsList.some(t => String(t.id) === String(targetTrip.id)) && (
+                    <option value={targetTrip.id}>{targetTrip.trip_code || targetTrip.id}</option>
+                  )}
                   {tripsList.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.trip_code} • Xe: {t.vehicle_plate} • Lái: {t.driver_name} • Tuyến: {t.route_name} ({t.trip_date})
@@ -614,7 +634,7 @@ export default function AdvanceSettlementModal({
                 />
               </div>
 
-              <div className="pt-2 flex items-center justify-end space-x-3">
+              <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setActiveTab('LIST')}

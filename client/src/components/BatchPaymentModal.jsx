@@ -33,6 +33,8 @@ import {
 import { fetchUnpaidTripsByCustomerApi, batchPayTripsApi } from '../services/api.js';
 import { todayInVietnam } from '../utils/businessDate.js';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
+import { useModalSubmit } from '../hooks/useModalSubmit.js';
 export default function BatchPaymentModal({
   isOpen,
   onClose,
@@ -41,7 +43,7 @@ export default function BatchPaymentModal({
   currentUser
 }) {
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const { submitting, beginSubmit } = useModalSubmit(isOpen, onClose);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
 
@@ -58,28 +60,26 @@ export default function BatchPaymentModal({
     return new Intl.NumberFormat('vi-VN').format(amount || 0) + ' ₫';
   };
 
+  useModalEscape(isOpen, onClose);
   // Tải danh sách công nợ theo khách hàng khi mở modal
-  const loadReceivables = async () => {
+  const loadReceivables = async (signal) => {
     try {
       setLoading(true);
       setError(null);
       const res = await fetchUnpaidTripsByCustomerApi();
+      if (signal.aborted) return;
       if (res.success && res.data) {
-        setCustomerData(res.data.customers || []);
-        // Nếu chưa chọn khách hàng hoặc khách hàng cũ không còn nợ, tự chọn khách hàng có nợ lớn nhất
-        if (!selectedCustomer && res.data.customers?.length > 0) {
-          const firstCustomer = defaultCustomerName && res.data.customers.some(c => c.customer_name === defaultCustomerName)
-            ? defaultCustomerName
-            : res.data.customers[0].customer_name;
-          setSelectedCustomer(firstCustomer);
-        }
+        const customers = (res.data.customers || []).filter(c => c.trips?.length);
+        setCustomerData(customers);
+        const preferred = defaultCustomerName || selectedCustomer;
+        setSelectedCustomer(customers.find(c => c.customer_name === preferred)?.customer_name || customers[0]?.customer_name || '');
       } else {
         setError(res.error || 'Không thể tải danh sách công nợ khách hàng');
       }
     } catch (e) {
-      setError(e.message || 'Lỗi kết nối máy chủ');
+      if (!signal.aborted) setError(e.message || 'Lỗi kết nối máy chủ');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
@@ -89,10 +89,11 @@ export default function BatchPaymentModal({
       setSuccessMsg(null);
       setError(null);
       setPaymentNote('');
-      if (defaultCustomerName) {
-        setSelectedCustomer(defaultCustomerName);
-      }
-      loadReceivables();
+      setCustomerData([]);
+      setPaymentDate(todayInVietnam());
+      const controller = new AbortController();
+      loadReceivables(controller.signal);
+      return () => controller.abort();
     }
   }, [isOpen, defaultCustomerName]);
 
@@ -146,19 +147,20 @@ export default function BatchPaymentModal({
     if (!tripsOfCustomer) return 0;
     return tripsOfCustomer
       .filter(t => selectedTripIds.has(t.id))
-      .reduce((sum, t) => sum + (t.total_revenue || 0), 0);
+      .reduce((sum, t) => sum + (Number(t.balance ?? t.total_revenue) || 0), 0);
   }, [tripsOfCustomer, selectedTripIds]);
 
   // Gửi yêu cầu thanh toán gộp
   const handleSubmitBatchPayment = async (e) => {
     e.preventDefault();
-    if (selectedTripIds.size === 0) {
-      alert('Vui lòng tích chọn ít nhất 1 chuyến xe để thanh toán!');
+    if (loading || !selectedTripIds.size || tripsOfCustomer.filter(t => selectedTripIds.has(t.id)).length !== selectedTripIds.size) {
+      setError('Vui lòng tích chọn ít nhất 1 chuyến xe để thanh toán!');
       return;
     }
 
+    const attempt = beginSubmit();
+    if (!attempt) return;
     try {
-      setSubmitting(true);
       setError(null);
       setSuccessMsg(null);
 
@@ -171,23 +173,24 @@ export default function BatchPaymentModal({
       };
 
       const res = await batchPayTripsApi(payload);
+      if (!attempt.current()) return;
 
       if (res.success) {
-        setSuccessMsg(res.message || `Đã thanh toán gộp thành công ${res.data?.count || selectedTripIds.size} chuyến!`);
-        if (onSuccess) {
-          onSuccess(res.data);
-        }
-        // Đóng sau 1.5 giây để người dùng nhìn thấy thông báo thành công
-        setTimeout(() => {
-          onClose();
-        }, 1200);
+        attempt.finish(1200);
+        const count = res.data?.trip_count ?? res.data?.count ?? selectedTripIds.size;
+        setSuccessMsg(res.message || `Đã thanh toán gộp thành công ${count} chuyến!`);
+        onSuccess?.({
+          trip_count: count,
+          customer_name: res.data?.customer_name || selectedCustomer,
+          total_amount: res.data?.total_amount ?? (count === selectedTripIds.size ? totalSelectedAmount : null)
+        });
       } else {
         setError(res.error || 'Thanh toán gộp thất bại');
       }
     } catch (err) {
-      setError(err.message || 'Lỗi kết nối khi thanh toán gộp');
+      if (attempt.current()) setError(err.message || 'Lỗi kết nối khi thanh toán gộp');
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
@@ -406,7 +409,7 @@ export default function BatchPaymentModal({
                             )}
                           </td>
                           <td className="p-2.5 text-right font-mono font-bold text-slate-900">
-                            {formatVnd(t.total_revenue)}
+                            {formatVnd(t.balance ?? t.total_revenue)}
                           </td>
                         </tr>
                       );

@@ -42,6 +42,8 @@ import PhoiRefundModal from './PhoiRefundModal.jsx';
 import MonthlyBusinessReportSection from './MonthlyBusinessReportSection.jsx';
 import CorporateFinancialReportView from './CorporateFinancialReportView.jsx';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
+import { todayInVietnam } from '../utils/businessDate.js';
 export default function BusinessOverviewView({
   onNavigateTab,
   onAssistantContext,
@@ -68,6 +70,12 @@ export default function BusinessOverviewView({
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
   const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'XE_NHA' | 'THUE_NGOAI'
+  const scopeLabel = scopeFilter === 'ALL' ? 'Tất cả' : scopeFilter === 'XE_NHA' ? 'Xe nhà' : 'Thuê ngoài';
+  const periodLabel = dateFilter.startsWith('month_') ? `Tháng ${Number(dateFilter.slice(6))}/2026`
+    : dateFilter.startsWith('q_') ? `Quý ${dateFilter.slice(2)}/2026`
+    : dateFilter === 'single_day' ? `Ngày ${rangeStart || 'chưa chọn'}`
+    : dateFilter === 'range' ? `${rangeStart || 'Đầu kỳ'} – ${rangeEnd || 'Cuối kỳ'}`
+    : dateFilter === 'month' ? 'Tháng 1/2026' : 'Tất cả thời gian';
 
   const periodRef = useRef(null);
   periodRef.current = { dateFilter, rangeStart, rangeEnd };
@@ -91,12 +99,21 @@ export default function BusinessOverviewView({
   // Khóa định danh kỳ hiện tại để tránh race-condition và không bao giờ hiển thị công nợ kỳ cũ
   const currentPeriodKey = useMemo(() => {
     if (dateFilter === 'range') return `range:${rangeStart}_${rangeEnd}`;
+    if (dateFilter === 'single_day') return 'single_day:' + rangeStart;
     return dateFilter;
   }, [dateFilter, rangeStart, rangeEnd]);
 
   // Chuyển đổi bộ lọc thời gian thành khoảng ngày hợp lệ cho API
   const getPeriodRange = useCallback((filterKey, start, end) => {
     if (filterKey === 'all') return {};
+    if (filterKey === 'single_day') return { start_date: start, end_date: start };
+    if (filterKey.startsWith('q_')) {
+      const endMonth = Number(filterKey.slice(2)) * 3;
+      return {
+        start_date: `2026-${String(endMonth - 2).padStart(2, '0')}-01`,
+        end_date: `2026-${String(endMonth).padStart(2, '0')}-${new Date(2026, endMonth, 0).getDate()}`
+      };
+    }
     if (filterKey.startsWith('month_')) {
       const m = filterKey.slice(6);
       const lastDay = new Date(2026, parseInt(m, 10), 0).getDate();
@@ -115,7 +132,7 @@ export default function BusinessOverviewView({
   // Tải dữ liệu công nợ theo đúng kỳ đang chọn
   const fetchDebtsForPeriod = useCallback(async (filterKey, start, end) => {
     const requestId = ++debtsRequestRef.current;
-    const targetPeriodKey = filterKey === 'range' ? `range:${start}_${end}` : filterKey;
+    const targetPeriodKey = filterKey === 'range' ? `range:${start}_${end}` : filterKey === 'single_day' ? 'single_day:' + start : filterKey;
     try {
       setDebtsLoading(true);
       setDebtsError(null);
@@ -188,6 +205,7 @@ export default function BusinessOverviewView({
       return;
     }
     if (dateFilter === 'range' && (!rangeStart || !rangeEnd)) return;
+    if (dateFilter === 'single_day' && !rangeStart) return;
     fetchDebtsForPeriod(dateFilter, rangeStart, rangeEnd);
   }, [dateFilter, rangeStart, rangeEnd, fetchDebtsForPeriod]);
 
@@ -233,38 +251,19 @@ export default function BusinessOverviewView({
 
   // Cập nhật ngữ cảnh cho Trợ lý AI
   useEffect(() => {
-    const periods = {
-      month: { startDate: '2026-01-01', endDate: '2026-01-31', kind: 'month', label: 'Tháng 01/2026' },
-      day_09: { startDate: '2026-01-09', endDate: '2026-01-09', kind: 'day' },
-      day_08: { startDate: '2026-01-08', endDate: '2026-01-08', kind: 'day' },
-      all: { all: true }
+    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd);
+    const period = dateFilter === 'all' ? { all: true } : {
+      startDate: range.start_date, endDate: range.end_date, label: periodLabel,
+      kind: dateFilter === 'single_day' ? 'day' : dateFilter.startsWith('q_') ? 'quarter' : dateFilter === 'range' ? 'range' : 'month'
     };
-    const period =
-      dateFilter === 'range' && rangeStart && rangeEnd
-        ? { startDate: rangeStart, endDate: rangeEnd, kind: 'range' }
-        : periods[dateFilter];
     const entity = selectedTrip
       ? { kind: 'trip', value: selectedTrip.id }
       : null;
     onAssistantContext?.({ period, scope: scopeFilter, entity });
   }, [dateFilter, rangeStart, rangeEnd, scopeFilter, selectedTrip, onAssistantContext]);
 
-  // Bàn phím & Focus Accessibility cho Drawer nội bộ
-  useEffect(() => {
-    if (!activeDrawer) return;
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        // Nếu drawer chi tiết chuyến đang mở đè lên trên, chỉ để drawer chi tiết chuyến xử lý Escape
-        if (selectedTrip) return;
-        e.preventDefault();
-        closeDrawer();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [activeDrawer, selectedTrip]);
+  useModalEscape(Boolean(activeDrawer), () => closeDrawer());
+  useModalEscape(printModalOpen, () => setPrintModalOpen(false));
 
   const openDrawer = (drawerConfig, triggerEl = null) => {
     previousFocusRef.current = triggerEl || document.activeElement;
@@ -293,6 +292,11 @@ export default function BusinessOverviewView({
       )
         return false;
       if (dateFilter === 'all') return true;
+      if (dateFilter === 'single_day') return Boolean(rangeStart) && trip.trip_date === rangeStart;
+      if (dateFilter.startsWith('q_')) {
+        const month = getTripAccountingMonth(trip);
+        return month.startsWith('2026-') && Math.ceil(Number(month.slice(5)) / 3) === Number(dateFilter.slice(2));
+      }
       if (dateFilter.startsWith('month_')) {
         const m = dateFilter.slice(6);
         return getTripAccountingMonth(trip) === `2026-${m}`;
@@ -806,7 +810,7 @@ export default function BusinessOverviewView({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-bold tracking-tight text-slate-900">
-              Tổng quan kinh doanh {dateFilter === 'all' ? '(Toàn bộ 11 tháng)' : dateFilter.startsWith('month_') ? `Tháng ${parseInt(dateFilter.slice(6), 10)}/2026` : dateFilter === 'month' ? 'Tháng 01/2026' : ''}
+              Tổng quan kinh doanh – {periodLabel}
             </h1>
             <span className="text-xs px-2 py-0.5 rounded-full font-semibold bg-slate-100 text-slate-700 border border-slate-200">
               Chuẩn điều hành
@@ -857,10 +861,14 @@ export default function BusinessOverviewView({
           <span className="font-semibold text-slate-600">Kỳ báo cáo:</span>
           <select
             value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
+            onChange={(e) => {
+              if (e.target.value === 'single_day' && !rangeStart) setRangeStart(todayInVietnam());
+              setDateFilter(e.target.value);
+            }}
             className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-slate-800 font-medium focus:outline-hidden focus:ring-1 focus:ring-slate-400"
           >
             <option value="all">Tất cả thời gian (Cả năm 2026)</option>
+            {[1, 2, 3, 4].map(q => <option key={q} value={`q_${q}`}>Quý {q}/2026</option>)}
             <option value="month_12">Tháng 12/2026</option>
             <option value="month_11">Tháng 11/2026</option>
             <option value="month_10">Tháng 10/2026</option>
@@ -874,11 +882,16 @@ export default function BusinessOverviewView({
             <option value="month_02">Tháng 02/2026</option>
             <option value="month_01">Tháng 01/2026</option>
             <option value="month">Tháng 01/2026 (Mẫu cũ)</option>
+            <option value="single_day">Một ngày</option>
             <option value="range">Khoảng ngày tùy chọn</option>
           </select>
 
+          {dateFilter === 'single_day' && (
+            <input type="date" value={rangeStart} onChange={e => setRangeStart(e.target.value)}
+              className="bg-white border border-slate-300 rounded-lg px-2 py-1" />
+          )}
           {dateFilter === 'range' && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 type="date"
                 value={rangeStart}
@@ -1126,9 +1139,10 @@ export default function BusinessOverviewView({
       {/* KHỐI BÁO CÁO TÀI CHÍNH DOANH NGHIỆP CHUẨN CFO (T1–T12, QUÝ & NĂM) */}
       {/* ============================================================ */}
       <CorporateFinancialReportView
-        initialTripsData={tripsData}
+        initialTripsData={effectiveTrips}
         initialYear="2026"
-        initialPeriod={dateFilter.startsWith('month_') ? dateFilter : 'all'}
+        initialPeriod={dateFilter === 'month' ? 'month_01' : dateFilter}
+        embeddedPeriodLabel={`${periodLabel} • ${scopeLabel}`}
         embedded={true}
       />
 

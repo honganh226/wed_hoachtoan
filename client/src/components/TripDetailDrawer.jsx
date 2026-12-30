@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   ChevronLeft,
@@ -16,6 +17,7 @@ import { formatVnd } from '../data/unifiedBusinessData';
 import { computeTripFinancials } from '../utils/tripFinancials.js';
 import PhoiRefundModal from './PhoiRefundModal.jsx';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
 export default function TripDetailDrawer({
   selectedTrip,
   onClose,
@@ -26,12 +28,13 @@ export default function TripDetailDrawer({
   onTripUpdated
 }) {
   const dialogRef = useRef(null);
-  const handlers = useRef({ onClose, onPrev, onNext, hasPrev, hasNext });
-  handlers.current = { onClose, onPrev, onNext, hasPrev, hasNext };
   const open = Boolean(selectedTrip);
 
   const [phoiModalOpen, setPhoiModalOpen] = useState(false);
   const [phoiModalMode, setPhoiModalMode] = useState('REFUND');
+  const handlers = useRef({ onPrev, onNext, hasPrev, hasNext, phoiModalOpen });
+  handlers.current = { onPrev, onNext, hasPrev, hasNext, phoiModalOpen };
+  useModalEscape(open, onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -40,11 +43,7 @@ export default function TripDetailDrawer({
     document.body.style.overflow = 'hidden';
     dialogRef.current?.querySelector('button:not(:disabled)')?.focus();
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        handlers.current.onClose();
-      }
+      if (handlers.current.phoiModalOpen) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
       if (e.key === '[' && handlers.current.hasPrev) handlers.current.onPrev();
       if (e.key === ']' && handlers.current.hasNext) handlers.current.onNext();
@@ -64,10 +63,10 @@ export default function TripDetailDrawer({
         first?.focus();
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
       if (previousFocus?.isConnected) previousFocus.focus();
     };
   }, [open]);
@@ -80,6 +79,7 @@ export default function TripDetailDrawer({
   const vehiclePlate = selectedTrip.so_xe || selectedTrip.vehicle_plate || 'Thuê ngoài';
   const customerName = selectedTrip.ten_khach || selectedTrip.customer_name || 'Khách hàng';
   const routeName = selectedTrip.tuyen_duong || selectedTrip.route_name || 'Tuyến vận chuyển';
+  const paymentStatus = String(selectedTrip.customer_payment_status || selectedTrip.payment_timing_q || '').trim().toUpperCase();
 
   const baseRevenue =
     selectedTrip.cuoc_goc ??
@@ -94,8 +94,8 @@ export default function TripDetailDrawer({
   const liftOffFee = selectedTrip.phi_ha ?? selectedTrip.lift_off_fee ?? 0;
   const fuelLiters = selectedTrip.dau_liters ?? selectedTrip.dau_lit ?? selectedTrip.fuel_liters ?? 0;
   const fuelUnitPrice = selectedTrip.don_gia_dau ?? selectedTrip.fuel_unit_price ?? null;
-  const phoiAdvanceAmount = selectedTrip.phoi_tra_ho ?? selectedTrip.phoi_advance_amount ?? 0;
-  const phoiRefundedAmount = selectedTrip.phoi_da_hoan ?? selectedTrip.phoi_refunded_amount ?? 0;
+  const phoiAdvanceAmount = selectedTrip.phoi_total_advance ?? selectedTrip.phoi_tra_ho ?? selectedTrip.phoi_advance_amount ?? 0;
+  const phoiRefundedAmount = selectedTrip.phoi_total_refunded ?? selectedTrip.phoi_da_hoan ?? selectedTrip.phoi_refunded_amount ?? 0;
   const phoiDueDate = selectedTrip.phoi_ngay_hen_hoan || selectedTrip.phoi_due_date || null;
   const phoiStatus = selectedTrip.phoi_trang_thai || (phoiAdvanceAmount > 0 ? (phoiRefundedAmount >= phoiAdvanceAmount ? 'DA_HOAN' : phoiRefundedAmount > 0 ? 'HOAN_MOT_PHAN' : 'CHUA_HOAN') : 'KHONG_PHAT_SINH');
 
@@ -118,7 +118,7 @@ export default function TripDetailDrawer({
   const groupId = selectedTrip.group_id || 'Chung';
   const pendingAllocation = isMergedGroup && selectedTrip.allocation_status !== 'MANUAL';
 
-  return (
+  const drawerContent = (
     <div
       id="trip-detail-drawer"
       role="dialog"
@@ -493,7 +493,10 @@ export default function TripDetailDrawer({
               <div className="flex items-center gap-2">
                 <span>• Thanh toán tiền cước:</span>
                 <span className="font-semibold text-slate-800">
-                  {selectedTrip.da_tra_khach ? 'Đã thanh toán cước (X / TƯƠI)' : 'Còn nợ tiền cước'}
+                  {paymentStatus === 'X' ? 'X – Khách trả sau, chưa thu'
+                    : paymentStatus === 'DOI_TRU' || selectedTrip.is_offset ? 'Đã đối trừ'
+                    : ['', 'TUOI', 'TƯƠI', 'DA_TT'].includes(paymentStatus) || selectedTrip.is_customer_paid
+                      ? 'Đã thanh toán cước' : 'Còn nợ tiền cước'}
                 </span>
               </div>
               {selectedTrip.ghi_chu_khach && (
@@ -534,4 +537,6 @@ export default function TripDetailDrawer({
       />
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(drawerContent, document.body) : drawerContent;
 }

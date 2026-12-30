@@ -13,6 +13,7 @@
  */
 import React, { useState, useMemo } from 'react';
 import { Calendar, ChevronRight, CalendarDays, Clock, TrendingUp } from 'lucide-react';
+import { todayInVietnam } from '../utils/businessDate.js';
 
 // ================================================================
 // TIỆN ÍCH TÍNH TOÁN CHU KỲ
@@ -22,10 +23,7 @@ import { Calendar, ChevronRight, CalendarDays, Clock, TrendingUp } from 'lucide-
  * Lấy ngày đầu tháng hiện tại (MTD = Month-To-Date)
  */
 function getMTDRange() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
+  const [year, month, day] = todayInVietnam().split('-');
   const startDate = `${year}-${month}-01`;
   const endDate = `${year}-${month}-${day}`;
   return { startDate, endDate };
@@ -35,7 +33,7 @@ function getMTDRange() {
  * Lấy khoảng ngày của một Quý cụ thể (1-4) trong năm referenceYear
  */
 function getQuarterRange(quarter, referenceYear) {
-  const year = referenceYear || new Date().getFullYear();
+  const year = referenceYear || todayInVietnam().slice(0, 4);
   const quarterStartMonths = [0, 3, 6, 9]; // Jan, Apr, Jul, Oct (0-indexed)
   const quarterEndMonths = [2, 5, 8, 11];  // Mar, Jun, Sep, Dec
 
@@ -55,7 +53,7 @@ function getQuarterRange(quarter, referenceYear) {
  * Lấy khoảng ngày của cả năm
  */
 function getYearRange(year) {
-  const y = year || new Date().getFullYear();
+  const y = year || todayInVietnam().slice(0, 4);
   return {
     startDate: `${y}-01-01`,
     endDate: `${y}-12-31`
@@ -66,8 +64,8 @@ function getYearRange(year) {
  * Lấy khoảng ngày của tháng trước
  */
 function getLastMonthRange() {
-  const now = new Date();
-  const firstDayThisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const [year, month] = todayInVietnam().split('-');
+  const firstDayThisMonth = new Date(year, month - 1, 1);
   const lastDayLastMonth = new Date(firstDayThisMonth - 1);
   const firstDayLastMonth = new Date(lastDayLastMonth.getFullYear(), lastDayLastMonth.getMonth(), 1);
   return {
@@ -92,9 +90,9 @@ function formatDateVN(dateStr) {
 // ================================================================
 // CÁC NÚT BẤM CHU KỲ CỐ ĐỊNH
 // ================================================================
-const CURRENT_YEAR = new Date().getFullYear();
 
 function buildPresetPills() {
+  const CURRENT_YEAR = todayInVietnam().slice(0, 4);
   const mtd = getMTDRange();
   const q1 = getQuarterRange(1, CURRENT_YEAR);
   const q2 = getQuarterRange(2, CURRENT_YEAR);
@@ -187,7 +185,8 @@ const ENTERPRISE_PILL_STYLE = {
  * @param {object} currentFilter - Bộ lọc hiện tại { startDate, endDate }
  */
 export default function TimeFilterPills({ onChange, currentFilter = {} }) {
-  const presetPills = useMemo(() => buildPresetPills(), []);
+  const today = todayInVietnam();
+  const presetPills = useMemo(() => buildPresetPills(), [today]);
 
   // State cho bộ lọc tùy chọn ngày
   const [showCustomPicker, setShowCustomPicker] = useState(false);
@@ -249,7 +248,7 @@ export default function TimeFilterPills({ onChange, currentFilter = {} }) {
       <div className="px-4 py-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center space-x-2">
           <CalendarDays className="w-4 h-4 text-slate-700" />
-          <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Chu Kỳ Hoạch Toán</span>
+          <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Chu Kỳ Hạch Toán</span>
         </div>
         <div className="flex items-center space-x-1.5 text-xs text-slate-500">
           <Clock className="w-3.5 h-3.5 text-slate-400" />
@@ -368,8 +367,8 @@ export default function TimeFilterPills({ onChange, currentFilter = {} }) {
               { label: '60 ngày qua', days: 60 },
               { label: '90 ngày qua', days: 90 }
             ].map(({ label, days }) => {
-              const end = new Date();
-              const start = new Date();
+              const end = new Date(today + 'T12:00:00');
+              const start = new Date(end);
               start.setDate(start.getDate() - days + 1);
               return (
                 <button

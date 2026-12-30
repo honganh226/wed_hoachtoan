@@ -26,6 +26,8 @@ import {
 import { formatVnd } from '../data/unifiedBusinessData.js';
 import { computeTripFinancials } from '../utils/tripFinancials.js';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
+import { useModalSubmit } from '../hooks/useModalSubmit.js';
 export default function BatchTripCreateModal({
   isOpen,
   onClose,
@@ -43,7 +45,7 @@ export default function BatchTripCreateModal({
   const [ports, setPorts] = useState([]);
   const [fuelPricesMap, setFuelPricesMap] = useState({});
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const { submitting, beginSubmit } = useModalSubmit(isOpen, onClose);
   const [err, setErr] = useState(null);
   const [msg, setMsg] = useState(null);
   const [submitResult, setSubmitResult] = useState(null);
@@ -58,8 +60,13 @@ export default function BatchTripCreateModal({
   // Modal chỉnh sửa chi tiết dòng (Dùng được cho cả Desktop & Mobile)
   const [editingRowIndex, setEditingRowIndex] = useState(null);
 
+  useModalEscape(isOpen, onClose);
+  useModalEscape(isOpen && editingRowIndex !== null, () => setEditingRowIndex(null));
   useEffect(() => {
     if (isOpen) {
+      requestRef.current = null;
+      setSelectedRowIndices(new Set());
+      setEditingRowIndex(null);
       setErr(null);
       setMsg(null);
       setSubmitResult(null);
@@ -81,7 +88,7 @@ export default function BatchTripCreateModal({
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !submitting) {
       localStorage.setItem(
         'hoachtoan_batch_trip_draft_' + (currentUser?.id || currentUser?.username || 'local'),
         JSON.stringify(rows)
@@ -188,15 +195,12 @@ export default function BatchTripCreateModal({
       copy.splice(idx + 1, 0, target);
       return copy;
     });
+    setSelectedRowIndices(prev => new Set([...prev].map(i => i > idx ? i + 1 : i)));
   };
 
   const handleRemoveRow = (idx) => {
     setRows(prev => prev.filter((_, i) => i !== idx));
-    setSelectedRowIndices(prev => {
-      const next = new Set(prev);
-      next.delete(idx);
-      return next;
-    });
+    setSelectedRowIndices(prev => new Set([...prev].filter(i => i !== idx).map(i => i > idx ? i - 1 : i)));
   };
 
   const handleCellChange = (idx, field, value) => {
@@ -308,6 +312,7 @@ export default function BatchTripCreateModal({
       });
 
       setRows(prev => [...prev.filter(r => r.customer_name || r.container_number), ...newPastedRows]);
+      setSelectedRowIndices(new Set());
       setMsg(`Đã dán thành công ${newPastedRows.length} dòng từ Excel!`);
       setTimeout(() => setMsg(null), 3000);
     } catch (e) {
@@ -388,6 +393,8 @@ export default function BatchTripCreateModal({
   const summary = calculateSummary();
 
   const handleSaveAll = async () => {
+    const attempt = beginSubmit();
+    if (!attempt) return;
     setErr(null);
     setMsg(null);
     setSubmitResult(null);
@@ -413,11 +420,11 @@ export default function BatchTripCreateModal({
     if (hasError) {
       setRows(validatedRows);
       setErr('Có một số dòng thiếu thông tin bắt buộc (bôi đỏ). Vui lòng kiểm tra và sửa trước khi lưu.');
+      attempt.release();
       return;
     }
 
     try {
-      setSubmitting(true);
       const payloadTrips = rows.map(r => ({
         trip_date: r.trip_date,
         is_subcontractor: Number(r.is_subcontractor) || 0,
@@ -457,11 +464,12 @@ export default function BatchTripCreateModal({
 
       const requestContent = JSON.stringify(payloadTrips);
       if (requestRef.current?.content !== requestContent) {
-        requestRef.current = { content: requestContent, id: crypto.randomUUID() };
+        requestRef.current = { content: requestContent, id: globalThis.crypto?.randomUUID?.() || `batch-${Date.now()}-${Math.random().toString(36).slice(2)}` };
       }
       const res = await createBatchTripsApi(payloadTrips, requestRef.current.id);
+      if (!attempt.current()) return;
       if (res.success && !res.data.failed) {
-        requestRef.current = null;
+        attempt.finish();
         setSubmitResult(res.data);
         localStorage.removeItem('hoachtoan_batch_trip_draft_' + (currentUser?.id || currentUser?.username || 'local'));
         setMsg(`Đã nhập thành công ${res.data.inserted} cuốc xe vào hệ thống!`);
@@ -475,9 +483,9 @@ export default function BatchTripCreateModal({
         );
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
@@ -517,14 +525,14 @@ export default function BatchTripCreateModal({
               >
                 Nhập nhiều cuốc
               </button>
-              <button
+              {onSwitchToExcelImport && (<button
                 type="button"
                 onClick={() => { onClose(); if (onSwitchToExcelImport) onSwitchToExcelImport(); }}
                 className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-700/60 transition-all flex items-center space-x-1"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Nhập Excel</span>
-              </button>
+              </button>)}
             </div>
 
             <button
@@ -556,7 +564,7 @@ export default function BatchTripCreateModal({
         </datalist>
 
         {/* TOOLBAR */}
-        <div className="px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0 text-xs">
+        <div inert={submitting} className="px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -662,7 +670,7 @@ export default function BatchTripCreateModal({
         </div>
 
         {/* NỘI DUNG BẢNG LƯỚI SPREADSHEET (DESKTOP) & THẺ (MOBILE) */}
-        <div className="p-3 sm:p-4 overflow-auto flex-1 text-xs">
+        <div inert={submitting} className="p-3 sm:p-4 overflow-auto flex-1 text-xs">
           {/* DESKTOP TABLE VIEW */}
           <div className="hidden lg:block overflow-x-auto border border-slate-200 rounded-xl shadow-xs">
             <table className="w-full text-left border-collapse min-w-[1400px]">
@@ -913,8 +921,10 @@ export default function BatchTripCreateModal({
                     row.validationError ? 'border-rose-300 bg-rose-50/30' : 'border-slate-200'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
                     <div className="flex items-center space-x-2">
+                      <input type="checkbox" aria-label={`Chọn dòng ${idx + 1}`} checked={selectedRowIndices.has(idx)}
+                        onChange={() => handleToggleSelectRow(idx)} />
                       <span className="w-5 h-5 rounded-full bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center">
                         {idx + 1}
                       </span>
@@ -1020,7 +1030,6 @@ export default function BatchTripCreateModal({
             <button
               type="button"
               onClick={onClose}
-              disabled={submitting}
               className="px-4 py-2 border border-slate-700 text-slate-300 rounded-xl hover:bg-slate-800 text-xs font-semibold"
             >
               Đóng
@@ -1031,7 +1040,7 @@ export default function BatchTripCreateModal({
               disabled={submitting || rows.length === 0}
               className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-md active:scale-95 transition-all flex items-center space-x-1.5"
             >
-              {submitting ? (
+              {submitting && !err && submitResult ? 'Đã lưu lô' : submitting ? (
                 <span>Đang lưu lô {rows.length} cuốc...</span>
               ) : (
                 <>
@@ -1048,7 +1057,7 @@ export default function BatchTripCreateModal({
           const r = rows[editingRowIndex];
           const f = getRowFinancials(r);
           return (
-            <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+            <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
               <div className="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3 max-h-[92vh] overflow-y-auto text-xs">
                 <div className="flex items-center justify-between border-b pb-2.5">
                   <div>

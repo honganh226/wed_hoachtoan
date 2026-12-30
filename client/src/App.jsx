@@ -117,6 +117,8 @@ export default function App() {
   const isSecretary = currentUser?.role === 'SECRETARY';
   const isAreaManager = currentUser?.role === 'AREA_MANAGER';
   const isDriver = currentUser?.role === 'DRIVER';
+  const canImportExcel = isDirector || isAccountant;
+  const canCreateTrip = canImportExcel || isAreaManager;
   const roleLabel = isDriver ? 'Lái xe' : isAreaManager ? `Quản lý khu (${currentUser?.area_id || 'Tuân'})` : isSecretary ? 'Thư ký' : isAccountant ? 'Kế toán' : isDirector ? 'Giám đốc' : null;
   const canViewPL = Boolean(currentUser && (isDirector || isAccountant));
 
@@ -182,10 +184,7 @@ export default function App() {
   // Task 4.3: State bộ lọc chu kỳ thời gian (dùng chung cho Dashboard P&L)
   // Mặc định: MTD (đầu tháng đến hôm nay)
   const [dateFilter, setDateFilter] = useState(() => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
+    const [year, month, day] = todayInVietnam().split('-');
     return {
       startDate: `${year}-${month}-01`,
       endDate: `${year}-${month}-${day}`,
@@ -321,6 +320,16 @@ export default function App() {
 
   // Tự động điều chỉnh module & subView phù hợp với vai trò
   useEffect(() => {
+    if (!currentUser) {
+      setIsAiChatOpen(false);
+      setAssistantContext({});
+    }
+    if (!canCreateTrip) {
+      setIsTripCreateOpen(false);
+      setIsBatchTripCreateOpen(false);
+      setDuplicateTargetTrip(null);
+    }
+    if (!canImportExcel) setIsExcelImportOpen(false);
     if (!currentUser) return;
     if (currentUser.role === 'DRIVER') {
       return;
@@ -508,7 +517,7 @@ export default function App() {
           {/* Action Buttons & Profile Controls */}
           <div className="ha-header-actions">
             {/* Nút Tạo Chuyến Xe Mới (Chỉ hiển thị cho Quản lý khu, Kế toán, Giám đốc) */}
-            {currentUser && !isDriver && (
+            {canCreateTrip && (
               <button
                 onClick={() => {
                   setDuplicateTargetTrip(null);
@@ -522,14 +531,14 @@ export default function App() {
             )}
 
             {/* Nút Trợ Lý AI Chat */}
-            <button
+            {currentUser && (<button
               onClick={() => setIsAiChatOpen(true)}
               className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition-all"
               title="Mở Trợ lý ảo AI nội bộ"
             >
               <MessageSquare size={16} />
               <span className="hidden md:inline">Trợ lý</span>
-            </button>
+            </button>)}
 
             {/* User Profile & Role Switcher Popup */}
             <div className="relative">
@@ -733,7 +742,7 @@ export default function App() {
                   >
                     <Truck className="w-4 h-4 text-slate-500" />
                     <span>
-                      {isAreaManager ? `Chuyến xe khu vực (${sampleTrips.length})` : isAccountant ? `Đối soát chuyến xe (${sampleTrips.length})` : 'Chuyến xe'}
+                      {isAreaManager ? 'Chuyến xe khu vực' : isAccountant ? 'Đối soát chuyến xe' : 'Chuyến xe'}
                     </span>
                   </button>
 
@@ -915,7 +924,7 @@ export default function App() {
             {/* PHÂN HỆ CÔNG NỢ DOANH NGHIỆP & TIỀN PHƠI (GIÁM ĐỐC, KẾ TOÁN & THƯ KÝ) */}
             {(isDirector || isAccountant || isSecretary) && (activeTab === 'debts') && (
               <div className="space-y-5 animate-fade-in">
-                <DirectorDebtsView assistantFocus={debtAssistantFocus} onAssistantFocusConsumed={() => setDebtAssistantFocus(null)} onAssistantContext={setAssistantContext} onOpenBatchPayment={(cust) => { setBatchPaymentCustomer(cust || ""); setIsBatchPaymentOpen(true); }} />
+                <DirectorDebtsView isSecretary={isSecretary} assistantFocus={debtAssistantFocus} onAssistantFocusConsumed={() => setDebtAssistantFocus(null)} onAssistantContext={setAssistantContext} onOpenBatchPayment={(cust) => { setBatchPaymentCustomer(cust || ""); setIsBatchPaymentOpen(true); }} />
               </div>
             )}
 
@@ -1116,7 +1125,7 @@ export default function App() {
               onAssistantContext={setAssistantContext}
               onOpenExpenseModal={() => setIsExpenseModalOpen(true)}
               onOpenEirModal={() => setIsEirModalOpen(true)}
-              onOpenExcelImport={() => setIsExcelImportOpen(true)}
+              onOpenExcelImport={canImportExcel ? () => setIsExcelImportOpen(true) : undefined}
             />
           </div>
         )}
@@ -1138,7 +1147,7 @@ export default function App() {
                 Tạo bản sao lưu tức thì không gián đoạn đọc/ghi (VACUUM INTO), tải file .sqlite về máy hoặc khôi phục an toàn.
               </p>
             </div>
-            <div className="flex items-center space-x-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={loadData}
                 disabled={loading}
@@ -1257,7 +1266,7 @@ export default function App() {
       />
 
       {/* Modal Tạo Chuyến Xe Mới & Nhân Bản (Task 3.1) */}
-      {currentUser && (
+      {canCreateTrip && (
         <TripCreateModal
           isOpen={isTripCreateOpen}
           onClose={() => {
@@ -1275,16 +1284,16 @@ export default function App() {
             setIsTripCreateOpen(false);
             setIsBatchTripCreateOpen(true);
           }}
-          onSwitchToExcelImport={() => {
+          onSwitchToExcelImport={canImportExcel ? () => {
             setIsTripCreateOpen(false);
             setIsExcelImportOpen(true);
-          }}
+          } : undefined}
         />
       )}
 
       {/* Modal Nhập Nhiều Cuốc Xe (Spreadsheet Grid) */}
       <BatchTripCreateModal
-        isOpen={isBatchTripCreateOpen}
+        isOpen={canCreateTrip && isBatchTripCreateOpen}
         onClose={() => setIsBatchTripCreateOpen(false)}
         currentUser={currentUser}
         onBatchCreated={(result) => {
@@ -1296,15 +1305,15 @@ export default function App() {
           setIsBatchTripCreateOpen(false);
           setIsTripCreateOpen(true);
         }}
-        onSwitchToExcelImport={() => {
+        onSwitchToExcelImport={canImportExcel ? () => {
           setIsBatchTripCreateOpen(false);
           setIsExcelImportOpen(true);
-        }}
+        } : undefined}
       />
 
       {/* Modal Nhập bảng kê Excel (5 bước theo chuẩn tháng 1) */}
       <ExcelImportModal
-        isOpen={isExcelImportOpen}
+        isOpen={canImportExcel && isExcelImportOpen}
         onClose={() => setIsExcelImportOpen(false)}
         currentUser={currentUser}
         onImportSuccess={() => {
@@ -1368,7 +1377,7 @@ export default function App() {
 
       {/* Modal Thanh Toán Gộp Bảng Kê (Task 4.5) */}
       <BatchPaymentModal
-        isOpen={isBatchPaymentOpen}
+        isOpen={canImportExcel && isBatchPaymentOpen}
         onClose={() => {
           setIsBatchPaymentOpen(false);
           setBatchPaymentCustomer('');
@@ -1376,8 +1385,8 @@ export default function App() {
         defaultCustomerName={batchPaymentCustomer}
         currentUser={currentUser}
         onSuccess={(result) => {
-          const formatted = new Intl.NumberFormat('vi-VN').format(result.total_amount || 0);
-          setMsg(`Đã thanh toán gộp thành công ${result.trip_count} chuyến cho khách [${result.customer_name}] (Tổng: ${formatted} ₫)! Dòng tiền P&L đã cập nhật tức thì.`);
+          const total = result.total_amount == null ? '' : ` (Tổng: ${new Intl.NumberFormat('vi-VN').format(result.total_amount)} ₫)`;
+          setMsg(`Đã thanh toán gộp thành công ${result.trip_count} chuyến cho khách [${result.customer_name}]${total}! Dòng tiền P&L đã cập nhật tức thì.`);
           loadData();
           refreshPL();
           setTimeout(() => setMsg(null), 6000);
@@ -1385,7 +1394,7 @@ export default function App() {
       />
 
       {/* NÚT BẤM NỔI FLOATING TRỢ LÝ ẢO AI (TỐI ƯU KHÔNG CHE SỐ LIỆU TRÊN MOBILE) */}
-      {!isAiChatOpen && (
+      {currentUser && !isAiChatOpen && (
         <button
           onClick={() => setIsAiChatOpen(true)}
           className="ha-assistant-launcher fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-30"
@@ -1397,18 +1406,18 @@ export default function App() {
       )}
 
       {/* KHUNG CHAT TRỢ LÝ ẢO AI NỘI BỘ (TASK 6.3) */}
-      <AiChatBox
+      {currentUser && <AiChatBox
         key={currentUser?.id || currentUser?.username || 'guest'}
         viewContext={['overview','trips','manage','debts'].includes(activeModule) ? assistantContext : {}}
         onNavigate={handleAssistantNavigate}
         currentUser={currentUser}
         isOpen={isAiChatOpen}
         onClose={() => setIsAiChatOpen(false)}
-      />
+      />}
 
       {/* MODAL AI GỢI Ý PHÂN BỔ NHANH ĐIỀU VẬN (TASK 6.4) */}
       <AiDispatchModal
-        isOpen={isAiDispatchOpen}
+        isOpen={canCreateTrip && isAiDispatchOpen}
         onClose={() => setIsAiDispatchOpen(false)}
         tripParams={{ tripDate: todayInVietnam() }}
         onSelectRecommendation={(rec) => {

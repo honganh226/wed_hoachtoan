@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   X, 
   Camera, 
@@ -26,6 +27,8 @@ import {
   fetchPendingEirTrips 
 } from '../services/api.js';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
+import { useModalSubmit } from '../hooks/useModalSubmit.js';
 export default function EirPhotoModal({
   isOpen,
   onClose,
@@ -54,50 +57,98 @@ export default function EirPhotoModal({
   const [pendingTrips, setPendingTrips] = useState([]);
 
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const { submitting: saving, beginSubmit } = useModalSubmit(isOpen, onClose);
   const [msg, setMsg] = useState(null);
   const [err, setErr] = useState(null);
 
   const fileInputRef = useRef(null);
   const cameraInputRef = useRef(null);
+  const pendingRequest = useRef(0);
+  const loadedTripIdRef = useRef(null);
+  const localSavedMapRef = useRef(new Map());
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const matches = trip => String(trip.id) === String(selectedTripId);
+  const selectedTrip = allTrips.find(matches) || pendingTrips.find(matches);
+  const hasValidTrip = Boolean(selectedTripId && selectedTrip && currentTrip && matches(currentTrip));
 
-  // Sync selected trip
+  useModalEscape(isOpen, onClose);
+  useModalEscape(isOpen && hasValidTrip && isZoomOpen, () => setIsZoomOpen(false));
+  // Mở / đóng hộp thoại & đồng bộ chuyến được chọn mà không giật khi allTrips tải lại nền
   useEffect(() => {
-    if (targetTrip?.id) {
-      setSelectedTripId(targetTrip.id);
-    } else if (allTrips.length > 0 && !selectedTripId) {
-      setSelectedTripId(allTrips[0].id);
-    }
-  }, [targetTrip, allTrips]);
-
-  // Load thông tin chuyến đang chọn
-  useEffect(() => {
-    if (!selectedTripId) return;
-    const found = allTrips.find(t => t.id === selectedTripId) || targetTrip;
-    if (found) {
-      setCurrentTrip(found);
-      setEirStatus(found.eir_status || 'CHUA_TRA');
-      setEirPaidStatus(found.eir_paid_status || 'CHUA_TT');
-      setEirNotes(found.notes || '');
-      setPhotoPreview(found.eir_photo_url || null);
-      setCompressedBase64(null);
+    if (!isOpen) {
+      setPendingTrips([]);
+      loadedTripIdRef.current = null;
+      localSavedMapRef.current.clear();
+      setSelectedTripId('');
+      setCurrentTrip(null);
+      setActiveTab('CAPTURE');
+      setPhotoPreview(null);
       setOriginalFileSize(null);
       setCompressedFileSize(null);
+      setCompressedBase64(null);
+      setIsZoomOpen(false);
+      setEirStatus('CHUA_TRA');
+      setEirPaidStatus('CHUA_TT');
+      setEirNotes('');
+      setMsg(null);
+      setErr(null);
+      return;
     }
-  }, [selectedTripId, allTrips, targetTrip]);
+
+    setActiveTab('CAPTURE');
+    setSelectedTripId(targetTrip?.id || allTrips[0]?.id || '');
+    loadPendingTrips();
+    return () => { pendingRequest.current++; };
+  }, [isOpen, targetTrip?.id]);
+
+  useEffect(() => {
+    if (isOpen && !selectedTripId && !targetTrip?.id && allTrips.length > 0) {
+      setSelectedTripId(allTrips[0].id);
+    }
+  }, [isOpen, allTrips, selectedTripId, targetTrip?.id]);
+
+  // Giữ bản đang nhập khi tải lại nền, kể cả lúc danh sách tạm thời rỗng.
+  useEffect(() => {
+    if (!isOpen) return;
+    const sid = String(selectedTripId);
+    if (loadedTripIdRef.current === sid) return;
+    setIsZoomOpen(false);
+    setCompressedBase64(null);
+    setOriginalFileSize(null);
+    setCompressedFileSize(null);
+    if (!selectedTrip) {
+      loadedTripIdRef.current = null;
+      setCurrentTrip(null);
+      setPhotoPreview(null);
+      setEirNotes('');
+      return;
+    }
+    const patch = localSavedMapRef.current.get(sid);
+    const found = patch ? { ...selectedTrip, ...patch } : selectedTrip;
+    loadedTripIdRef.current = sid;
+    setCurrentTrip(found);
+    setEirStatus(found.eir_status || 'CHUA_TRA');
+    setEirPaidStatus(found.eir_paid_status || 'CHUA_TT');
+    setEirNotes(found.notes || '');
+    setPhotoPreview(found.eir_photo_url || null);
+  }, [isOpen, selectedTripId, selectedTrip]);
 
   // Load danh sách đọng phơi khi mở tab OVERDUE_MONITOR
   const loadPendingTrips = async () => {
+    const request = ++pendingRequest.current;
     try {
       setLoading(true);
       const res = await fetchPendingEirTrips(3);
-      if (res.success) {
-        setPendingTrips(res.data.items || []);
+      if (request === pendingRequest.current && res?.success) {
+        setPendingTrips(res.data?.items || []);
       }
     } catch (e) {
-      setErr(e.message);
+      if (request === pendingRequest.current && activeTabRef.current === 'OVERDUE_MONITOR') {
+        setErr(e.message);
+      }
     } finally {
-      setLoading(false);
+      if (request === pendingRequest.current) setLoading(false);
     }
   };
 
@@ -163,9 +214,15 @@ export default function EirPhotoModal({
   };
 
   const handleFileChange = async (e) => {
+    if (!hasValidTrip) {
+      setErr('Vui lòng chọn cuốc xe hợp lệ trước khi tải ảnh.');
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const attempt = beginSubmit();
+    if (!attempt) return;
     try {
       setErr(null);
       setMsg(null);
@@ -173,92 +230,149 @@ export default function EirPhotoModal({
 
       // Nén ảnh tự động
       const { dataUrl, compressedBytes } = await compressImage(file);
+      if (!attempt.current() || loadedTripIdRef.current !== String(selectedTripId)) return;
       setCompressedFileSize(Math.round(compressedBytes / 1024)); // KB
       setCompressedBase64(dataUrl);
       setPhotoPreview(dataUrl);
     } catch (error) {
-      setErr('Lỗi khi nén ảnh phiếu phơi: ' + error.message);
+      if (attempt.current()) setErr('Lỗi khi nén ảnh phiếu phơi: ' + error.message);
+    } finally {
+      attempt.release();
     }
   };
 
   const handleUploadPhoto = async () => {
+    if (!hasValidTrip) {
+      setErr('Không tìm thấy thông tin cuốc xe hợp lệ để lưu.');
+      return;
+    }
     if (!compressedBase64) {
       setErr('Vui lòng chụp ảnh hoặc chọn ảnh phiếu phơi trước khi tải lên.');
       return;
     }
 
+    const attempt = beginSubmit();
+    if (!attempt) return;
+    const targetId = currentTrip.id;
     try {
-      setSaving(true);
       setErr(null);
       setMsg(null);
 
-      const res = await uploadEirPhotoApi(selectedTripId, {
+      const res = await uploadEirPhotoApi(targetId, {
         photoBase64: compressedBase64
       });
 
+      if (!attempt.current() || loadedTripIdRef.current !== String(targetId)) return;
       if (res.success) {
+        const nextPhotoUrl = res.data?.photoUrl || res.data?.eir_photo_url || photoPreview;
+        const sid = String(targetId);
+        const patch = {
+          ...(localSavedMapRef.current.get(sid) || {}),
+          eir_status: 'DA_TRA',
+          eir_photo_url: nextPhotoUrl
+        };
+        localSavedMapRef.current.set(sid, patch);
         setMsg('Đã tải lên ảnh phiếu phơi và chuyển trạng thái ĐÃ TRẢ PHƠI thành công!');
         setEirStatus('DA_TRA');
         setCompressedBase64(null);
-        if (res.data?.photoUrl) {
-          setPhotoPreview(res.data.photoUrl);
-        }
+        setPhotoPreview(nextPhotoUrl);
+        setCurrentTrip((prev) => (prev && String(prev.id) === sid ? { ...prev, ...patch } : prev));
+        setPendingTrips((prev) =>
+          prev.map((p) => (String(p.id) === sid ? { ...p, ...patch } : p))
+        );
         onUpdated();
       } else {
         setErr(res.error || 'Upload ảnh phơi thất bại');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSaving(false);
+      attempt.release();
     }
   };
 
   const handleUpdateStatusOnly = async () => {
+    if (!hasValidTrip) {
+      setErr('Không tìm thấy thông tin cuốc xe hợp lệ để lưu.');
+      return;
+    }
+
+    const attempt = beginSubmit();
+    if (!attempt) return;
+    const targetId = currentTrip.id;
     try {
-      setSaving(true);
       setErr(null);
       setMsg(null);
 
-      const res = await updateEirStatusApi(selectedTripId, {
+      const res = await updateEirStatusApi(targetId, {
         eir_status: eirStatus,
         eir_paid_status: eirPaidStatus,
         notes: eirNotes
       });
 
+      if (!attempt.current() || loadedTripIdRef.current !== String(targetId)) return;
       if (res.success) {
+        const sid = String(targetId);
+        const patch = {
+          ...(localSavedMapRef.current.get(sid) || {}),
+          eir_status: eirStatus,
+          eir_paid_status: eirPaidStatus,
+          notes: eirNotes
+        };
+        localSavedMapRef.current.set(sid, patch);
+        setCurrentTrip((prev) => (prev && String(prev.id) === sid ? { ...prev, ...patch } : prev));
+        setPendingTrips((prev) =>
+          prev.map((p) => (String(p.id) === sid ? { ...p, ...patch } : p))
+        );
         setMsg('Đã cập nhật trạng thái phiếu phơi thành công!');
         onUpdated();
       } else {
         setErr(res.error || 'Cập nhật thất bại');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSaving(false);
+      attempt.release();
     }
   };
 
   const handleDeletePhoto = async () => {
+    if (saving || !hasValidTrip) return;
     if (!window.confirm('Bạn có chắc chắn muốn xóa ảnh phiếu phơi này không?')) return;
 
+    const attempt = beginSubmit();
+    if (!attempt) return;
+    const targetId = currentTrip.id;
     try {
-      setSaving(true);
       setErr(null);
-      const res = await deleteEirPhotoApi(selectedTripId);
+      const res = await deleteEirPhotoApi(targetId);
+      if (!attempt.current() || loadedTripIdRef.current !== String(targetId)) return;
       if (res.success) {
+        const sid = String(targetId);
+        const patch = {
+          ...(localSavedMapRef.current.get(sid) || {}),
+          eir_status: 'CHUA_TRA',
+          eir_photo_url: null
+        };
+        localSavedMapRef.current.set(sid, patch);
         setPhotoPreview(null);
         setCompressedBase64(null);
+        setOriginalFileSize(null);
+        setCompressedFileSize(null);
         setEirStatus('CHUA_TRA');
+        setCurrentTrip((prev) => (prev && String(prev.id) === sid ? { ...prev, ...patch } : prev));
+        setPendingTrips((prev) =>
+          prev.map((p) => (String(p.id) === sid ? { ...p, ...patch } : p))
+        );
         setMsg('Đã xóa ảnh phiếu phơi thành công.');
         onUpdated();
       } else {
         setErr(res.error || 'Xóa ảnh thất bại');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSaving(false);
+      attempt.release();
     }
   };
 
@@ -273,9 +387,9 @@ export default function EirPhotoModal({
   };
 
   const currentOverdueDays = currentTrip ? calcDaysOverdue(currentTrip.trip_date) : 0;
-  const isCurrentlyOverdue = currentTrip && currentTrip.eir_status !== 'DA_TRA' && currentOverdueDays >= 3;
+  const isCurrentlyOverdue = hasValidTrip && eirStatus !== 'DA_TRA' && currentTrip.eir_status !== 'DA_TRA' && currentOverdueDays >= 3;
 
-  return (
+  const modalContent = (
     <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto">
       <div className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh]">
         {/* Header Modal */}
@@ -335,10 +449,23 @@ export default function EirPhotoModal({
             <div className="flex items-center space-x-2">
               <label className="text-xs font-medium text-slate-600 whitespace-nowrap">Chọn cuốc xe:</label>
               <select
-                value={selectedTripId}
-                onChange={(e) => setSelectedTripId(e.target.value)}
+                disabled={saving}
+                value={hasValidTrip ? String(currentTrip.id) : (selectedTripId || '')}
+                onChange={(e) => {
+                  setMsg(null);
+                  setErr(null);
+                  setSelectedTripId(e.target.value);
+                }}
                 className="text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-semibold text-emerald-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 max-w-[240px]"
               >
+                {!hasValidTrip && (
+                  <option value={selectedTripId || ''}>-- Chưa chọn / Không có cuốc --</option>
+                )}
+                {hasValidTrip && !allTrips.some((t) => String(t.id) === String(currentTrip.id)) && (
+                  <option key={currentTrip.id} value={currentTrip.id}>
+                    {currentTrip.trip_code} - {currentTrip.vehicle_plate} ({currentTrip.container_number || 'N/A'})
+                  </option>
+                )}
                 {allTrips.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.trip_code} - {t.vehicle_plate} ({t.container_number || 'N/A'})
@@ -427,7 +554,10 @@ export default function EirPhotoModal({
                           </td>
                           <td className="p-3 text-right">
                             <button
+                              disabled={saving}
                               onClick={() => {
+                                setMsg(null);
+                                setErr(null);
                                 setSelectedTripId(p.id);
                                 setActiveTab('CAPTURE');
                               }}
@@ -458,7 +588,7 @@ export default function EirPhotoModal({
               )}
 
               {/* Thông tin chuyến xe tóm tắt */}
-              {currentTrip && (
+              {hasValidTrip ? (
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
                     <span className="font-mono font-bold text-blue-600 text-sm">{currentTrip.trip_code}</span>
@@ -481,10 +611,14 @@ export default function EirPhotoModal({
                     </span>
                   </div>
                 </div>
+              ) : (
+                <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-medium">
+                  Không tìm thấy chuyến đã chọn. Vui lòng chọn lại chuyến trước khi lưu.
+                </div>
               )}
 
               {/* Grid 2 cột: Ảnh Phơi (Trái) + Trạng thái & Thao tác (Phải) */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className={hasValidTrip ? 'grid grid-cols-1 md:grid-cols-2 gap-6' : 'hidden'}>
                 {/* Cột Trái: Ảnh Phiếu Phơi */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center justify-between">
@@ -513,8 +647,10 @@ export default function EirPhotoModal({
                             <Maximize2 className="w-4 h-4" />
                           </button>
                           <button
+                            type="button"
                             onClick={handleDeletePhoto}
-                            className="p-1 text-white hover:text-rose-400"
+                            disabled={saving || !hasValidTrip}
+                            className="p-1 text-white hover:text-rose-400 disabled:opacity-50"
                             title="Gỡ ảnh phơi"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -539,8 +675,9 @@ export default function EirPhotoModal({
                     {/* Nút 1: Chụp bằng camera điện thoại */}
                     <button
                       type="button"
+                      disabled={saving || !hasValidTrip}
                       onClick={() => cameraInputRef.current?.click()}
-                      className="px-3 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5"
+                      className="px-3 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5"
                     >
                       <Camera className="w-4 h-4" />
                       <span>Chụp Bằng Camera</span>
@@ -557,8 +694,9 @@ export default function EirPhotoModal({
                     {/* Nút 2: Chọn file từ máy */}
                     <button
                       type="button"
+                      disabled={saving || !hasValidTrip}
                       onClick={() => fileInputRef.current?.click()}
-                      className="px-3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl border border-slate-300 transition-all flex items-center justify-center space-x-1.5"
+                      className="px-3 py-2.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 text-xs font-bold rounded-xl border border-slate-300 transition-all flex items-center justify-center space-x-1.5"
                     >
                       <Upload className="w-4 h-4" />
                       <span>Chọn Ảnh Từ Máy</span>
@@ -574,9 +712,10 @@ export default function EirPhotoModal({
 
                   {compressedBase64 && (
                     <button
+                      type="button"
                       onClick={handleUploadPhoto}
-                      disabled={saving}
-                      className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md shadow-blue-500/20 transition-all flex items-center justify-center space-x-1.5 animate-bounce"
+                      disabled={saving || !hasValidTrip}
+                      className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-md shadow-blue-500/20 transition-all flex items-center justify-center space-x-1.5 animate-bounce"
                     >
                       <Check className="w-4 h-4" />
                       <span>Xác Nhận Lưu Ảnh Phơi ({compressedFileSize} KB)</span>
@@ -640,8 +779,8 @@ export default function EirPhotoModal({
                     <button
                       type="button"
                       onClick={handleUpdateStatusOnly}
-                      disabled={saving}
-                      className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5"
+                      disabled={saving || !hasValidTrip}
+                      className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5"
                     >
                       <FileCheck className="w-3.5 h-3.5" />
                       <span>Cập Nhật Trạng Thái Phơi</span>
@@ -666,23 +805,36 @@ export default function EirPhotoModal({
       </div>
 
       {/* Modal Zoom Xem Ảnh Phơi To */}
-      {isZoomOpen && photoPreview && (
-        <div className="fixed inset-0 z-60 bg-black/90 flex flex-col items-center justify-center p-4">
-          <div className="relative max-w-4xl max-h-[90vh]">
+      {hasValidTrip && isZoomOpen && photoPreview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Phóng to phiếu phơi"
+          onClick={() => setIsZoomOpen(false)}
+          className="fixed inset-0 z-[70] bg-black/90 flex flex-col items-center justify-center p-3 sm:p-4"
+        >
+          <button
+            type="button"
+            aria-label="Đóng ảnh phóng to"
+            onClick={() => setIsZoomOpen(false)}
+            className="fixed top-4 right-4 z-10 p-2.5 text-white hover:text-rose-400 bg-slate-800/90 rounded-full shadow-lg"
+          >
+            <X className="w-6 h-6" />
+          </button>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-full sm:max-w-4xl max-h-[85dvh] flex items-center justify-center"
+          >
             <img
               src={photoPreview}
               alt="Phóng to phiếu phơi"
-              className="max-h-[85vh] max-w-full object-contain rounded-lg shadow-2xl"
+              className="max-h-[82dvh] max-w-full object-contain rounded-lg shadow-2xl"
             />
-            <button
-              onClick={() => setIsZoomOpen(false)}
-              className="absolute -top-10 right-0 p-2 text-white hover:text-rose-400 bg-slate-800/80 rounded-full"
-            >
-              <X className="w-6 h-6" />
-            </button>
           </div>
         </div>
       )}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape.js';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   FileSpreadsheet,
@@ -86,6 +87,7 @@ export default function ExcelImportModal({
   const [saveStateUnknown, setSaveStateUnknown] = useState(false);
   const [checkingSave, setCheckingSave] = useState(false);
 
+  useModalEscape(isOpen, onClose);
   useEffect(() => {
     if (isOpen) {
       setStep(1);
@@ -483,9 +485,9 @@ export default function ExcelImportModal({
                       >
                         <div className="space-y-1">
                           <div className="flex items-center space-x-2">
-                            <span className="font-bold text-xs text-slate-800">{b.filename}</span>
+                            <span className="font-bold text-xs text-slate-800">{b.file_name}</span>
                             <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-mono">
-                              {b.total_trips} cuốc
+                              {b.total_rows} dòng
                             </span>
                             <span
                               className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
@@ -498,7 +500,7 @@ export default function ExcelImportModal({
                             </span>
                           </div>
                           <div className="text-[11px] text-slate-500 flex items-center space-x-3">
-                            <span>Thời điểm: {b.imported_at ? new Date(b.imported_at).toLocaleString('vi-VN') : '-'}</span>
+                            <span>Thời điểm: {b.created_at ? new Date(b.created_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '-'}</span>
                             <span>Người nhập: <strong>{b.created_by || 'DIRECTOR'}</strong></span>
                             <span>Cước gốc: <strong>{formatVnd(b.total_revenue)}</strong></span>
                           </div>

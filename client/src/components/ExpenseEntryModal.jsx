@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   X, 
   Receipt, 
@@ -30,6 +31,7 @@ import {
   fetchTrips
 } from '../services/api.js';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
 export default function ExpenseEntryModal({
   isOpen,
   onClose,
@@ -41,6 +43,7 @@ export default function ExpenseEntryModal({
   const [selectedTripId, setSelectedTripId] = useState(targetTrip?.id || (allTrips[0]?.id || ''));
   const [tripData, setTripData] = useState(null);
   const tripLoadSequence = useRef(0);
+  const savingRef = useRef(false);
   const [tripSearch, setTripSearch] = useState('');
   const [tripOptions, setTripOptions] = useState([]);
   const [searchingTrips, setSearchingTrips] = useState(false);
@@ -95,23 +98,41 @@ export default function ExpenseEntryModal({
   // Real-time Anomaly preview khi người dùng đang nhập form
   const [liveAnomaly, setLiveAnomaly] = useState(null);
 
-  // Load danh mục loại chi phí
+  useModalEscape(isOpen, onClose);
   useEffect(() => {
     if (isOpen) {
+      const nextTargetId = targetTrip?.id;
+      tripLoadSequence.current++;
+      setTripData(null);
+      setExpenseList([]);
+      setMsg(null);
+      setErr(null);
+      setEditingId(null);
+      setLiveAnomaly(null);
+      setViewTab('TRIP_EXPENSES');
+      setTripSearch('');
+      setTripSearchError('');
+      const initTripId = nextTargetId || allTrips[0]?.id || '';
+      setSelectedTripId(initTripId);
+      setFormData({
+        expense_type: 'TOLL_BOT',
+        category: 'VARIABLE',
+        amount: '',
+        note: '',
+        expense_date: targetTrip?.trip_date || ''
+      });
       fetchExpenseTypes().then(res => {
         if (res.success) setExpenseTypes(res.data);
       }).catch(() => {});
     }
-  }, [isOpen]);
+  }, [isOpen, targetTrip?.id]);
 
-  // Cập nhật selectedTripId khi targetTrip thay đổi
+  // Chỉ tự chọn chuyến đầu tiên nếu chưa có chuyến nào được chọn
   useEffect(() => {
-    if (targetTrip?.id) {
-      setSelectedTripId(targetTrip.id);
-    } else if (allTrips.length > 0 && !selectedTripId) {
+    if (isOpen && !selectedTripId && !targetTrip?.id && allTrips.length > 0) {
       setSelectedTripId(allTrips[0].id);
     }
-  }, [targetTrip, allTrips]);
+  }, [isOpen, allTrips, selectedTripId, targetTrip?.id]);
 
   // Load dữ liệu chi phí của chuyến đang chọn
   const loadTripExpenses = async (tripId) => {
@@ -225,7 +246,7 @@ export default function ExpenseEntryModal({
 
   const handleSubmitExpense = async (e) => {
     e.preventDefault();
-    if (saving || loading || !selectedTripId || tripData?.id !== selectedTripId) {
+    if (savingRef.current || saving || loading || !selectedTripId || tripData?.id !== selectedTripId) {
       setErr('Vui lòng chọn cuốc và chờ tải xong chi phí.');
       return;
     }
@@ -235,6 +256,7 @@ export default function ExpenseEntryModal({
       return;
     }
 
+    savingRef.current = true;
     try {
       setSaving(true);
       setErr(null);
@@ -280,6 +302,7 @@ export default function ExpenseEntryModal({
     } catch (e) {
       setErr(e.message);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -305,7 +328,7 @@ export default function ExpenseEntryModal({
     }
   };
 
-  return (
+  const modalContent = (
     <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto">
       <div className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh]">
         {/* Header Modal */}
@@ -743,4 +766,6 @@ export default function ExpenseEntryModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

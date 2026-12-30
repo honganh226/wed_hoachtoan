@@ -1,3 +1,5 @@
+import { authHeaders } from '../services/api.js';
+
 /**
  * Offline Database Engine (IndexedDB) cho PWA Logistics
  * Phục vụ tài xế và điều độ khi ra các góc khuất sóng 4G tại bãi cảng (Tân Vũ, Đình Vũ, PTSC, Chùa Vẽ...)
@@ -194,10 +196,11 @@ export async function syncOfflineQueue(apiSyncHandlers = {}) {
         // Fallback fetch API trực tiếp
         const res = await fetch('/api/v1/trips', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { ...authHeaders(), 'Idempotency-Key': trip.client_id },
           body: JSON.stringify(trip)
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const result = await res.json();
+        if (!res.ok || !result.success) throw new Error(result.error || result.message || `HTTP ${res.status}`);
       }
       await deleteOfflineTrip(trip.client_id);
       syncedTrips++;
@@ -215,19 +218,20 @@ export async function syncOfflineQueue(apiSyncHandlers = {}) {
       } else {
         const res = await fetch(`/api/v1/trips/${eir.trip_id}/eir-photo`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders(),
           body: JSON.stringify({
-            photoBase64: eir.photoBase64,
+            photo_base64: eir.photo_base64 ?? eir.photoBase64,
             note: eir.note || 'Tải lên từ hàng đợi ngoại tuyến ngoài bãi cảng'
           })
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const result = await res.json();
+        if (!res.ok || !result.success) throw new Error(result.error || result.message || `HTTP ${res.status}`);
       }
       await deleteOfflineEir(eir.client_id);
       syncedEirs++;
     } catch (e) {
       console.error('[Sync] Lỗi đẩy phơi offline:', eir.client_id, e);
-      errors.push(`Phơi EIR xe: ${e.message}`);
+      errors.push(`Phơi EIR xe ${eir.trip_id}: ${e.message}`);
     }
   }
 
@@ -237,6 +241,6 @@ export async function syncOfflineQueue(apiSyncHandlers = {}) {
     syncedEirs,
     remaining: stats.totalPending - (syncedTrips + syncedEirs),
     errors,
-    message: `Đã đồng bộ thành công ${syncedTrips} cuốc xe và ${syncedEirs} phiếu phơi lên hệ thống!`
+    message: errors.length ? `Còn ${errors.length} mục chưa gửi được. ${errors.join(' • ')}` : `Đã đồng bộ thành công ${syncedTrips} cuốc xe và ${syncedEirs} phiếu phơi lên hệ thống!`
   };
 }

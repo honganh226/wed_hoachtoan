@@ -1,5 +1,6 @@
 import { todayInVietnam } from '../utils/businessDate.js';
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   PlusCircle,
   Copy,
@@ -42,6 +43,8 @@ import {
   STANDARD_CONTAINER_TYPES
 } from '../utils/tripFinancials.js';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
+import { useModalSubmit } from '../hooks/useModalSubmit.js';
 export default function TripCreateModal({
   isOpen,
   onClose,
@@ -60,7 +63,7 @@ export default function TripCreateModal({
   const [ports, setPorts] = useState([]);
   const [fuelPricesMap, setFuelPricesMap] = useState({});
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const { submitting, beginSubmit } = useModalSubmit(isOpen, onClose);
   const [err, setErr] = useState(null);
   const [msg, setMsg] = useState(null);
 
@@ -140,24 +143,18 @@ export default function TripCreateModal({
       ? (customContainerSize.trim().toUpperCase() || 'KHÁC')
       : containerSizeSelect;
 
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isOpen) onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useModalEscape(isOpen, onClose);
+  useModalEscape(isOpen && Boolean(quickAddType), () => setQuickAddType(null));
 
   useEffect(() => {
-    if (isOpen) {
-      setErr(null);
-      setMsg(null);
-      loadDropdowns();
-      if (duplicateFromTrip) {
-        fillFromDuplicate(duplicateFromTrip);
-      }
-    }
-  }, [isOpen, duplicateFromTrip]);
+    if (!isOpen) return;
+    requestRef.current = null;
+    setErr(null);
+    setMsg(null);
+    resetForm();
+    if (duplicateFromTrip) fillFromDuplicate(duplicateFromTrip);
+    loadDropdowns();
+  }, [isOpen, duplicateFromTrip?.id, duplicateFromTrip?.trip_code]);
 
   const resetForm = () => {
     setTripDate(todayInVietnam());
@@ -204,6 +201,9 @@ export default function TripCreateModal({
     setSecondPickupLocation('');
     setSecondDropoffLocation('');
     setSecondContRevenue('');
+    setQuickAddType(null);
+    setQuickAddInput({});
+    setQuickAddErr(null);
   };
 
   const loadDropdowns = async () => {
@@ -249,7 +249,6 @@ export default function TripCreateModal({
   };
 
   const fillFromDuplicate = (source) => {
-    setTripDate(todayInVietnam());
     const isSub = Boolean(source.is_subcontractor || source.nx_ngoai);
     setVehicleSource(isSub ? 'SUBCONTRACTOR' : 'INTERNAL');
     if (source.vehicle_id) setVehicleId(source.vehicle_id);
@@ -263,6 +262,16 @@ export default function TripCreateModal({
     if (source.route_name || source.lich_trinh) setRouteName(source.route_name || source.lich_trinh);
     if (source.pickup_location) setPickupLocation(source.pickup_location);
     if (source.dropoff_location) setDropoffLocation(source.dropoff_location);
+    if (source.lach_huyen_mark) setLachHuyenMark(source.lach_huyen_mark);
+    if (source.vat_type) setVatType(source.vat_type);
+    if (Array.isArray(source.other_expenses) && source.other_expenses.length > 0) {
+      setOtherExpenses(
+        source.other_expenses.map((it) => ({
+          name: it.name || '',
+          amount: it.amount != null ? String(it.amount) : ''
+        }))
+      );
+    }
     const baseRev = source.base_revenue ?? source.cuoc_goc ?? source.cuoc_vao ?? source.trip_revenue ?? source.total_revenue;
     if (baseRev) setTripRevenue(String(baseRev));
     if (source.lift_on_location || source.noi_nang) setLiftOnLocation(source.lift_on_location || source.noi_nang);
@@ -284,15 +293,7 @@ export default function TripCreateModal({
       setContainerSizeSelect('CUSTOM');
       setCustomContainerSize(srcContType);
     }
-    // Không sao chép trạng thái đã thu tiền cước hoặc đã hoàn tiền phơi
-    setCustomerPaymentStatus('CHUA_TT');
-    setSubcontractorPaymentStatus('CHUA_TT');
-    setPhoiAdvanceAmount('');
-    setPhoiDueDate('');
-    setContainerNumber('');
-    setSecondContainerNumber('');
-    setIsMultiContainer(false);
-    setNotes(`Nhân bản từ ${source.trip_code || source.id}`);
+    if (source.trip_code || source.id) setNotes(`Nhân bản từ ${source.trip_code || source.id}`);
   };
 
   const handleSelectVehicle = (selectedId) => {
@@ -466,8 +467,9 @@ export default function TripCreateModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const attempt = beginSubmit();
+    if (!attempt) return;
     try {
-      setSubmitting(true);
       setErr(null);
 
       if (!tripDate || !String(tripDate).trim()) {
@@ -565,26 +567,27 @@ export default function TripCreateModal({
 
       const requestContent = JSON.stringify(payload);
       if (requestRef.current?.content !== requestContent) {
-        requestRef.current = { content: requestContent, id: crypto.randomUUID() };
+        const reqId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        requestRef.current = { content: requestContent, id: reqId };
       }
       const res = await createTripApi(payload, requestRef.current.id);
+      if (!attempt.current()) return;
       if (res.success) {
-        requestRef.current = null;
+        attempt.finish(900);
         setMsg(
           `Đã tạo chuyến xe ${res.data.trip_code}! Cước có VAT: ${formatVnd(fin.cuoc_co_vat)} | Chênh lệch sau trừ 17%: ${formatVnd(fin.chenh_lech_sau_tru_17)}`
         );
-        setTimeout(() => {
-          resetForm();
-          if (onTripCreated) onTripCreated(res.data);
-          onClose();
-        }, 900);
+        if (onTripCreated) onTripCreated(res.data);
       } else {
         setErr(res.error || 'Tạo chuyến xe thất bại');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
@@ -594,7 +597,7 @@ export default function TripCreateModal({
 
   if (!isOpen) return null;
 
-  return (
+  const modalContent = (
     <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-1.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto">
       <div className="bg-white rounded-2xl max-w-5xl w-full my-auto shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[calc(100dvh-0.75rem)] sm:max-h-[95dvh]">
         {/* Header */}
@@ -637,14 +640,14 @@ export default function TripCreateModal({
               >
                 Nhập nhiều cuốc
               </button>
-              <button
+              {onSwitchToExcelImport && (<button
                 type="button"
                 onClick={() => { onClose(); if (onSwitchToExcelImport) onSwitchToExcelImport(); }}
                 className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-700/60 transition-all flex items-center space-x-1 whitespace-nowrap"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span>Nhập Excel</span>
-              </button>
+              </button>)}
             </div>
 
             <button
@@ -1559,7 +1562,7 @@ export default function TripCreateModal({
 
         {/* MODAL CON: THÊM NHANH DANH MỤC */}
         {quickAddType && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
             <div className="bg-white rounded-xl max-w-sm w-full p-4 shadow-2xl border border-slate-200 space-y-3">
               <div className="flex items-center justify-between border-b pb-2">
                 <h4 className="font-bold text-xs text-slate-800">
@@ -1716,4 +1719,6 @@ export default function TripCreateModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

@@ -69,15 +69,13 @@ export function mapTripData(raw = {}, groupsMap = new Map()) {
     raw.customer_payment_status === 'DOI_TRU' ||
     String(raw.payment_status_p || '').toUpperCase().includes('ĐỐI TRỪ')
   );
-  const isTuoi = Boolean(
-    raw.is_tuoi ||
-    raw.customer_payment_status === 'TUOI' ||
-    String(raw.payment_timing_q || '').trim() === 'TƯƠI'
-  );
-  const isPaid = Boolean(
+  const paymentStatus = String(raw.customer_payment_status || raw.payment_timing_q || '').trim().toUpperCase();
+  const isTuoi = paymentStatus !== 'X' && Boolean(raw.is_tuoi || ['TUOI', 'TƯƠI'].includes(paymentStatus));
+  const isPaid = paymentStatus !== 'X' && Boolean(
+    (!isOffset && !paymentStatus && ('payment_timing_q' in raw || 'customer_payment_status' in raw)) ||
     raw.is_customer_paid ||
     isTuoi ||
-    ['DA_TT', 'TUOI'].includes(raw.customer_payment_status) ||
+    paymentStatus === 'DA_TT' ||
     String(raw.payment_status_p || '').toUpperCase().includes('ĐÃ THANH TOÁN') ||
     String(raw.payment_status_p || '').toUpperCase().includes('ĐÃ TT')
   );
@@ -896,7 +894,7 @@ export default function TripsListView({
             >
               <option value="ALL">Tất cả thanh toán ({scopedTrips.length})</option>
               <option value="PAID">Đã thanh toán ({filterCounts.paidCount})</option>
-              <option value="TUOI">Tươi (Hoàn ngay - {filterCounts.tuoiCount})</option>
+              <option value="TUOI">Tươi (Đã thanh toán - {filterCounts.tuoiCount})</option>
               {filterCounts.offsetCount > 0 && (
                 <option value="OFFSET">Đối trừ ({filterCounts.offsetCount})</option>
               )}

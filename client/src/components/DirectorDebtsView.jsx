@@ -148,13 +148,15 @@ export function normalizeEirItem(it = {}, defaultCategory = 'UNSCHEDULED') {
 }
 
 export default function DirectorDebtsView({
+  isSecretary = false,
   assistantFocus,
   onAssistantFocusConsumed,
   onAssistantContext,
   onOpenBatchPayment
 }) {
   // 1. Phân hệ chính: 'receivables' (Khách hàng) | 'phoi_advances' (Phơi) | 'payables' (Nhà xe)
-  const [activeTab, setActiveTab] = useState('receivables');
+  const [selectedTab, setActiveTab] = useState('receivables');
+  const activeTab = isSecretary ? 'phoi_advances' : selectedTab;
 
   // 2. Bộ lọc kỳ thời gian (Toàn bộ, T1..T12, Quý 1..4, Ngày cụ thể, Khoảng ngày)
   const [dateFilter, setDateFilter] = useState('all'); // 'all' | 'month_01'..'month_12' | 'q_1'..'q_4' | 'single_day' | 'range'
@@ -188,15 +190,6 @@ export default function DirectorDebtsView({
 
   // Sequence counter để chống race condition khi đổi kỳ liên tục
   const requestSeqRef = useRef(0);
-
-  const isSecretary = (() => {
-    try {
-      const u = JSON.parse(localStorage.getItem('hoachtoan_auth_user') || '{}');
-      return u?.role === 'SECRETARY';
-    } catch {
-      return false;
-    }
-  })();
 
   const currentPeriodKey = useMemo(() => {
     const range = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate);
@@ -801,7 +794,7 @@ export default function DirectorDebtsView({
 
       {/* 2. CHỌN PHÂN HỆ CÔNG NỢ (3 SUB-TABS) */}
       <div className="flex flex-col sm:flex-row gap-1 p-1 bg-slate-100/80 rounded-xl border border-slate-200">
-        <button
+        {!isSecretary && (<button
           onClick={() => {
             setActiveTab('receivables');
             setFilterStatus('ALL');
@@ -817,7 +810,7 @@ export default function DirectorDebtsView({
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-blue-50 text-blue-700 font-mono">
             {isDataCurrent ? `${normalizedCustomers.length} khách` : '--'}
           </span>
-        </button>
+        </button>)}
 
         <button
           onClick={() => {
@@ -837,7 +830,7 @@ export default function DirectorDebtsView({
           </span>
         </button>
 
-        <button
+        {!isSecretary && (<button
           onClick={() => {
             setActiveTab('payables');
             setFilterStatus('ALL');
@@ -853,7 +846,7 @@ export default function DirectorDebtsView({
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-700 font-mono">
             {isDataCurrent ? `${normalizedSubcontractors.length} nhà xe` : '--'}
           </span>
-        </button>
+        </button>)}
       </div>
 
       {/* THÔNG BÁO LỖI HOẶC TRẠNG THÁI TẢI CÔNG NỢ */}

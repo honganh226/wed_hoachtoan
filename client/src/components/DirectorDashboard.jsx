@@ -106,7 +106,7 @@ export default function DirectorDashboard({
       <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2">
-            <h2 className="text-base font-bold text-slate-900 tracking-tight">Trung Tâm Hoạch Toán P&L & Dòng Tiền</h2>
+            <h2 className="text-base font-bold text-slate-900 tracking-tight">Trung Tâm Hạch Toán P&L & Dòng Tiền</h2>
             <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
               Real-time
             </span>

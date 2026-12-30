@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   CheckCircle2,
@@ -26,6 +27,8 @@ function makeRequestId() {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
+import { useModalSubmit } from '../hooks/useModalSubmit.js';
 export default function PhoiRefundModal({
   isOpen,
   onClose,
@@ -35,13 +38,14 @@ export default function PhoiRefundModal({
   onSuccess
 }) {
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const { submitting, beginSubmit } = useModalSubmit(isOpen, onClose);
   const [err, setErr] = useState(null);
   const [msg, setMsg] = useState(null);
 
   const [detail, setDetail] = useState(null);
   const [activeTab, setActiveTab] = useState('REFUND'); // 'REFUND' | 'EDIT' | 'CREATE'
   const opKeyRef = useRef({ sig: null, key: null });
+  const detailRequest = useRef(0);
 
   const getOrCreateOpKey = (opName, payloadObj) => {
     const sig = `${opName}:${JSON.stringify(payloadObj)}`;
@@ -89,8 +93,15 @@ export default function PhoiRefundModal({
     setSelectedAdvanceId(initialAdvId);
   }, [initialAdvId, isOpen]);
 
+  useModalEscape(isOpen, onClose);
+  useEffect(() => {
+    if (!isOpen) clearOpKey();
+    return () => { detailRequest.current++; };
+  }, [isOpen]);
+
   useEffect(() => {
     if (!isOpen) return;
+    setDetail(null);
     setErr(null);
     setMsg(null);
     setRefundDate(todayInVietnam());
@@ -100,7 +111,7 @@ export default function PhoiRefundModal({
       loadAdvanceDetail(selectedAdvanceId);
       setActiveTab(initialMode === 'SCHEDULE' ? 'EDIT' : 'REFUND');
     } else {
-      setDetail(null);
+      setLoading(false);
       setActiveTab('CREATE');
       setNewAdvanceAmount('');
       setNewRefundMode('HEN_NGAY');
@@ -110,9 +121,11 @@ export default function PhoiRefundModal({
   }, [isOpen, selectedAdvanceId, initialMode]);
 
   const loadAdvanceDetail = async (id) => {
+    const request = ++detailRequest.current;
     try {
       setLoading(true);
       const res = await fetchEirAdvanceDetailApi(id);
+      if (request !== detailRequest.current) return;
       if (res.success && res.data) {
         setDetail(res.data);
         const remaining = Math.max(0, (res.data.advance_amount || 0) - (res.data.refunded_amount || 0));
@@ -127,29 +140,31 @@ export default function PhoiRefundModal({
         setErr(res.error || 'Không tải được chi tiết khoản tiền phơi.');
       }
     } catch (e) {
-      setErr(e.message);
+      if (request === detailRequest.current) setErr(e.message);
     } finally {
-      setLoading(false);
+      if (request === detailRequest.current) setLoading(false);
     }
   };
 
   const handleConfirmRefund = async (e) => {
     e.preventDefault();
-    if (!detail) return;
-    const amt = Math.round(Number(refundAmount) || 0);
-    const remaining = Math.max(0, (detail.advance_amount || 0) - (detail.refunded_amount || 0));
-
-    if (amt <= 0) {
-      setErr('Số tiền hoàn phải lớn hơn 0.');
-      return;
-    }
-    if (amt > remaining) {
-      setErr(`Số tiền hoàn (${formatVnd(amt)}) không được vượt quá số dư còn phải thu (${formatVnd(remaining)}).`);
-      return;
-    }
+    if (!detail || String(detail.id) !== String(selectedAdvanceId)) return;
+    const attempt = beginSubmit();
+    if (!attempt) return;
 
     try {
-      setSubmitting(true);
+      const amt = Math.round(Number(refundAmount) || 0);
+      const remaining = Math.max(0, (detail.advance_amount || 0) - (detail.refunded_amount || 0));
+
+      if (amt <= 0) {
+        setErr('Số tiền hoàn phải lớn hơn 0.');
+        return;
+      }
+      if (amt > remaining) {
+        setErr(`Số tiền hoàn (${formatVnd(amt)}) không được vượt quá số dư còn phải thu (${formatVnd(remaining)}).`);
+        return;
+      }
+
       setErr(null);
       const payload = {
         refund_amount: amt,
@@ -158,64 +173,69 @@ export default function PhoiRefundModal({
       };
       const reqId = getOrCreateOpKey(`refund:${detail.id}`, payload);
       const res = await recordEirRefundApi(detail.id, payload, reqId);
+      if (!attempt.current()) return;
       if (res.success) {
-        clearOpKey();
+        attempt.finish(700);
         setMsg(`Đã ghi nhận hoàn ${formatVnd(amt)} thành công!`);
-        await loadAdvanceDetail(detail.id);
         if (onSuccess) onSuccess(res.data);
-        setTimeout(() => {
-          onClose();
-        }, 700);
       } else {
         setErr(res.error || res.message || 'Ghi nhận hoàn tiền thất bại.');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
   const handleSaveScheduleOrEdit = async (e) => {
     e.preventDefault();
-    if (!detail) return;
+    if (!detail || String(detail.id) !== String(selectedAdvanceId)) return;
+    const attempt = beginSubmit();
+    if (!attempt) return;
+
     try {
-      setSubmitting(true);
+      const amt = Math.round(Number(editAdvanceAmount) || 0);
+      if (amt <= 0) {
+        setErr('Số tiền phơi trả hộ phải lớn hơn 0.');
+        return;
+      }
+
       setErr(null);
       const payload = {
-        advance_amount: Math.round(Number(editAdvanceAmount) || 0),
+        advance_amount: amt,
         due_date: editDueDate || null,
         reference_note: editNote.trim() || null
       };
       const reqId = getOrCreateOpKey(`edit:${detail.id}`, payload);
       const res = await updateEirAdvanceApi(detail.id, payload, reqId);
+      if (!attempt.current()) return;
       if (res.success) {
-        clearOpKey();
+        attempt.finish(700);
         setMsg('Đã cập nhật thông tin & lịch hẹn hoàn tiền phơi!');
-        await loadAdvanceDetail(detail.id);
         if (onSuccess) onSuccess(res.data);
-        setTimeout(() => {
-          onClose();
-        }, 700);
       } else {
         setErr(res.error || res.message || 'Cập nhật thất bại.');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
   const handleCreateAdvance = async (e) => {
     e.preventDefault();
-    const amt = Math.round(Number(newAdvanceAmount) || 0);
-    if (amt <= 0) {
-      setErr('Vui lòng nhập số tiền phơi trả hộ lớn hơn 0.');
-      return;
-    }
+    const attempt = beginSubmit();
+    if (!attempt) return;
+
     try {
-      setSubmitting(true);
+      const amt = Math.round(Number(newAdvanceAmount) || 0);
+      if (amt <= 0) {
+        setErr('Vui lòng nhập số tiền phơi trả hộ lớn hơn 0.');
+        return;
+      }
+
       setErr(null);
       const payload = {
         trip_id: trip?.id || trip?.trip_code,
@@ -229,33 +249,34 @@ export default function PhoiRefundModal({
       };
       const reqId = getOrCreateOpKey(`create:${payload.trip_id}`, payload);
       const res = await createEirAdvanceApi(payload, reqId);
+      if (!attempt.current()) return;
       if (res.success) {
-        clearOpKey();
+        attempt.finish(700);
         setMsg('Đã tạo khoản tiền phơi trả hộ thành công!');
         if (onSuccess) onSuccess(res.data);
-        setTimeout(() => {
-          onClose();
-        }, 700);
       } else {
         setErr(res.error || res.message || 'Tạo khoản phơi thất bại.');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
   const handleCancelRefund = async (refundId) => {
+    if (submitting) return;
     if (!window.confirm('Bạn có chắc chắn muốn hủy giao dịch hoàn tiền này? Số dư nợ phơi sẽ được khôi phục.')) {
       return;
     }
+    const attempt = beginSubmit();
+    if (!attempt) return;
     try {
-      setSubmitting(true);
       setErr(null);
       const payload = { reason: 'Hủy giao dịch hoàn tiền từ giao diện' };
       const reqId = getOrCreateOpKey(`cancel:${refundId}`, payload);
       const res = await cancelEirRefundApi(refundId, payload, reqId);
+      if (!attempt.current()) return;
       if (res.success) {
         clearOpKey();
         setMsg('Đã hủy giao dịch hoàn tiền và khôi phục số dư!');
@@ -265,9 +286,9 @@ export default function PhoiRefundModal({
         setErr(res.error || res.message || 'Không thể hủy giao dịch hoàn tiền.');
       }
     } catch (e) {
-      setErr(e.message);
+      if (attempt.current()) setErr(e.message);
     } finally {
-      setSubmitting(false);
+      attempt.release();
     }
   };
 
@@ -277,8 +298,8 @@ export default function PhoiRefundModal({
     ? Math.max(0, (detail.advance_amount || 0) - (detail.refunded_amount || 0))
     : 0;
 
-  return (
-    <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+  const modalContent = (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between">
@@ -326,6 +347,7 @@ export default function PhoiRefundModal({
                 <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-700 text-xs">Chuyến có {advancesList.length} khoản phơi:</span>
                   <select
+                    disabled={submitting}
                     value={selectedAdvanceId || ''}
                     onChange={(e) => setSelectedAdvanceId(e.target.value)}
                     className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-purple-500"
@@ -551,8 +573,9 @@ export default function PhoiRefundModal({
                             ) : (
                               <button
                                 type="button"
+                                disabled={submitting}
                                 onClick={() => handleCancelRefund(rf.id)}
-                                className="px-2 py-1 text-[10px] text-rose-600 hover:bg-rose-50 border border-rose-200 rounded font-semibold flex items-center space-x-1"
+                                className="px-2 py-1 text-[10px] text-rose-600 hover:bg-rose-50 border border-rose-200 rounded font-semibold flex items-center space-x-1 disabled:opacity-50"
                               >
                                 <RotateCcw className="w-3 h-3" />
                                 <span>Hủy thu</span>
@@ -658,4 +681,6 @@ export default function PhoiRefundModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

@@ -266,8 +266,8 @@ export function buildCorporatePlRows(metrics, revenueBasis = 'SAU_TRU_17') {
     {
       code: 'MS.70',
       section: 'IV. VỐN LƯU ĐỘNG, CÔNG NỢ (AR/AP), TIỀN PHƠI & DÒNG TIỀN (CASH FLOW)',
-      name: 'Dòng tiền cước đã thu & đối trừ từ khách hàng (Cash Collected + Offset)',
-      value: metrics.cashSettledKhach,
+      name: 'Dòng tiền cước thực thu từ khách hàng (Cash Collected)',
+      value: metrics.totalDaThuKhach,
       pct: metrics.collectionRatePct,
       rowType: 'normal'
     },
@@ -314,14 +314,17 @@ export function buildCorporatePlRows(metrics, revenueBasis = 'SAU_TRU_17') {
   ];
 }
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
 export default function CorporateFinancialReportView({
   initialTripsData = null,
   initialYear = '2026',
   initialPeriod = 'all',
   onSelectTrip,
+  embeddedPeriodLabel,
   embedded = false
 }) {
-  const [tripsData, setTripsData] = useState(initialTripsData || []);
+  const [loadedTrips, setTripsData] = useState(initialTripsData || []);
+  const tripsData = embedded ? initialTripsData : loadedTrips;
   const [debtsData, setDebtsData] = useState(null);
   const [loading, setLoading] = useState(!initialTripsData);
   const [refreshing, setRefreshing] = useState(false);
@@ -331,7 +334,8 @@ export default function CorporateFinancialReportView({
 
   // 1. Bộ lọc cấp Tập đoàn (Năm tài chính, Kỳ Năm/Quý/Tháng, Đầu xe, Cơ sở Doanh thu, Từ khóa)
   const [selectedYear, setSelectedYear] = useState(initialYear);
-  const [selectedPeriod, setSelectedPeriod] = useState(initialPeriod); // 'all' | 'q_1'..'q_4' | 'month_01'..'month_12'
+  const [localPeriod, setSelectedPeriod] = useState(initialPeriod); // 'all' | 'q_1'..'q_4' | 'month_01'..'month_12'
+  const selectedPeriod = embedded ? initialPeriod : localPeriod;
   const [selectedVehicleFilter, setSelectedVehicleFilter] = useState('ALL'); // 'ALL' | 'OWN_FLEET' | 'SUBCONTRACT' | plate
   const [revenueBasis, setRevenueBasis] = useState('SAU_TRU_17'); // 'SAU_TRU_17' | 'GOC_CHUA_VAT'
   const [searchQuery, setSearchQuery] = useState('');
@@ -359,17 +363,18 @@ export default function CorporateFinancialReportView({
   const [printIncludeTripsAppendix, setPrintIncludeTripsAppendix] = useState(false);
 
   const printContainerRef = useRef(null);
+  useModalEscape(printModalOpen, () => setPrintModalOpen(false));
 
   // Đồng bộ khi initialTripsData thay đổi từ component cha
   useEffect(() => {
-    if (Array.isArray(initialTripsData)) {
+    if (!embedded && Array.isArray(initialTripsData)) {
       setTripsData(initialTripsData);
       if (initialTripsData.length > 0) {
         hasLoadedRef.current = true;
       }
       setLoading(false);
     }
-  }, [initialTripsData]);
+  }, [initialTripsData, embedded]);
 
   // Đồng bộ focusedMonthCode khi người dùng chọn kỳ là 1 tháng cụ thể
   useEffect(() => {
@@ -415,6 +420,7 @@ export default function CorporateFinancialReportView({
   }, []);
 
   useEffect(() => {
+    if (embedded) return;
     if (!initialTripsData) {
       loadFinancialData();
     } else {
@@ -427,9 +433,10 @@ export default function CorporateFinancialReportView({
     return () => {
       requestSeqRef.current++;
     };
-  }, [initialTripsData, loadFinancialData]);
+  }, [embedded, initialTripsData, loadFinancialData]);
 
   useEffect(() => {
+    if (embedded) return;
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
       if (!initialTripsData) {
@@ -444,7 +451,7 @@ export default function CorporateFinancialReportView({
     };
     window.addEventListener('business-data-changed', refresh);
     return () => window.removeEventListener('business-data-changed', refresh);
-  }, [initialTripsData, loadFinancialData]);
+  }, [embedded, initialTripsData, loadFinancialData]);
 
   // Danh sách các năm tài chính có trong dữ liệu (mặc định luôn có 2026)
   const availableYears = useMemo(() => {
@@ -479,6 +486,7 @@ export default function CorporateFinancialReportView({
 
   // Lọc chuyến theo Năm tài chính + Đầu xe + Từ khóa tìm kiếm (Tập nền của cả năm để tính 12 tháng & 4 quý)
   const yearAndFleetFilteredTrips = useMemo(() => {
+    if (embedded) return tripsData;
     const q = searchQuery.trim().toLowerCase();
     return tripsData.filter((t) => {
       const yr = getTripAccountingYear(t);
@@ -507,11 +515,11 @@ export default function CorporateFinancialReportView({
       }
       return true;
     });
-  }, [tripsData, selectedYear, selectedVehicleFilter, searchQuery]);
+  }, [embedded, tripsData, selectedYear, selectedVehicleFilter, searchQuery]);
 
   // Lọc tiếp theo Kỳ đang chọn (Cả năm / Quý 1..4 / Tháng 01..12)
   const activePeriodTrips = useMemo(() => {
-    if (selectedPeriod === 'all') return yearAndFleetFilteredTrips;
+    if (embedded || selectedPeriod === 'all') return yearAndFleetFilteredTrips;
     if (selectedPeriod.startsWith('month_')) {
       const mCode = selectedPeriod.slice(6);
       const targetYm = `${selectedYear}-${mCode}`;
@@ -525,10 +533,11 @@ export default function CorporateFinancialReportView({
       return yearAndFleetFilteredTrips.filter((t) => validYms.has(getTripAccountingMonth(t)));
     }
     return yearAndFleetFilteredTrips;
-  }, [yearAndFleetFilteredTrips, selectedPeriod, selectedYear]);
+  }, [embedded, yearAndFleetFilteredTrips, selectedPeriod, selectedYear]);
 
   // Nhãn hiển thị của kỳ đang chọn
   const activePeriodLabel = useMemo(() => {
+    if (embedded) return embeddedPeriodLabel;
     if (selectedPeriod === 'all') return `Cả Năm ${selectedYear}`;
     if (selectedPeriod.startsWith('month_')) {
       const mCode = selectedPeriod.slice(6);
@@ -539,7 +548,7 @@ export default function CorporateFinancialReportView({
       return `Quý ${qIdx}/${selectedYear}`;
     }
     return `Năm ${selectedYear}`;
-  }, [selectedPeriod, selectedYear]);
+  }, [embedded, embeddedPeriodLabel, selectedPeriod, selectedYear]);
 
   // 1. Chỉ số tổng hợp của Kỳ đang chọn (dùng cho 4 thẻ KPI chiến lược)
   const activePeriodMetrics = useMemo(() => {
@@ -740,7 +749,7 @@ export default function CorporateFinancialReportView({
         cuocGoc: m.totalCuocGoc,
         cuocCoVat: m.totalCuocCoVat,
         cuocSauTru17: m.totalCuocSauTru17,
-        cashSettled: m.cashSettledKhach,
+        cashSettled: m.totalDaThuKhach,
         arOutstanding: m.totalConPhaiThuKhach,
         phoiAdvance: m.totalPhoiTraHo,
         phoiBalanceDue: m.totalPhoiConPhaiThu,
@@ -800,7 +809,9 @@ export default function CorporateFinancialReportView({
     let prevMonthLabel = null;
     let isSingleMonth = false;
 
-    if (printReportPeriod.startsWith('month_')) {
+    if (embedded) {
+      periodTitle = activePeriodLabel;
+    } else if (printReportPeriod.startsWith('month_')) {
       isSingleMonth = true;
       const mCode = printReportPeriod.slice(6);
       const mIdx = parseInt(mCode, 10) - 1;
@@ -874,6 +885,7 @@ export default function CorporateFinancialReportView({
       topCustomersInPrint
     };
   }, [
+    embedded, activePeriodLabel,
     printReportPeriod,
     yearAndFleetFilteredTrips,
     selectedYear,
@@ -976,7 +988,7 @@ export default function CorporateFinancialReportView({
       'Mã số',
       'Chỉ tiêu Báo cáo Tài chính',
       ...monthlyDataList.map((m) => m.fullLabel),
-      `Cả Năm ${selectedYear}`,
+      embedded ? activePeriodLabel : `Cả Năm ${selectedYear}`,
       'Tỷ trọng (%)'
     ];
     const csvRows = [headers.join(',')];
@@ -1121,10 +1133,10 @@ export default function CorporateFinancialReportView({
               </span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold tracking-tight mt-1.5">
-              BÁO CÁO TÀI CHÍNH DOANH NGHIỆP — TỪNG THÁNG (T1–T12), QUÝ & TỔNG HỢP NĂM {selectedYear}
+              BÁO CÁO TÀI CHÍNH DOANH NGHIỆP{!embedded && ` — TỪNG THÁNG (T1–T12), QUÝ & TỔNG HỢP NĂM ${selectedYear}`}
             </h2>
             <p className="text-xs text-slate-200 mt-0.5">
-              Báo cáo kết quả hoạt động kinh doanh đa tầng (MS.01–MS.75), Dòng tiền & Công nợ (AR/AP), Hiệu suất từng đầu xe (Unit Economics) và In báo cáo trực quan bất kỳ tháng nào hoặc cả năm.
+              Báo cáo kết quả hoạt động kinh doanh đa tầng (MS.01–MS.75), Dòng tiền & Công nợ (AR/AP), Hiệu suất từng đầu xe (Unit Economics) và In báo cáo trực quan{!embedded && ' bất kỳ tháng nào hoặc cả năm'}.
             </p>
           </div>
 
@@ -1140,7 +1152,7 @@ export default function CorporateFinancialReportView({
               <span>In Báo Cáo {activePeriodLabel}</span>
             </button>
 
-            <button
+            {!embedded && (<button
               type="button"
               onClick={() => handleOpenPrintModal('all')}
               data-testid="cfo-btn-print-any-month-or-year"
@@ -1148,7 +1160,7 @@ export default function CorporateFinancialReportView({
             >
               <Printer size={15} className="text-[#0D9488]" />
               <span>Chọn In Tháng Bất Kỳ (T1–T12) / Cả Năm</span>
-            </button>
+            </button>)}
 
             <button
               type="button"
@@ -1163,6 +1175,7 @@ export default function CorporateFinancialReportView({
         </div>
 
         {/* Thanh Bộ Lọc Đa Chiều: Năm, Kỳ Báo Cáo, Đầu Xe, Cơ sở Doanh thu, Tìm kiếm */}
+        {!embedded && <>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
           {/* 1. Chọn Năm */}
           <div className="flex flex-col gap-1">
@@ -1332,6 +1345,7 @@ export default function CorporateFinancialReportView({
             </button>
           ))}
         </div>
+        </>}
       </div>
 
       {/* ============================================================ */}
@@ -1462,8 +1476,13 @@ export default function CorporateFinancialReportView({
               data-testid="cfo-kpi-cash-collected"
               className="text-2xl font-bold font-mono text-slate-900 mt-1.5 tabular-nums"
             >
-              {formatVnd(activePeriodMetrics.cashSettledKhach)}
+              {formatVnd(activePeriodMetrics.totalDaThuKhach)}
             </div>
+            {activePeriodMetrics.totalDoiTruKhach > 0 && (
+              <div className="text-[11px] text-slate-600 mt-1 font-mono">
+                Đối trừ: {formatVnd(activePeriodMetrics.totalDoiTruKhach)}
+              </div>
+            )}
             <div className="text-[11px] text-rose-700 font-semibold mt-1 font-mono">
               Còn phải thu AR (MS.71): {formatVnd(activePeriodMetrics.totalConPhaiThuKhach)}
             </div>
@@ -1604,7 +1623,7 @@ export default function CorporateFinancialReportView({
             </div>
             <div className="flex items-center gap-3 text-[10px] font-semibold">
               <span className="flex items-center gap-1 text-[#0D9488]">
-                <span className="w-2.5 h-2.5 rounded-xs bg-[#0D9488] inline-block" /> Đã thu / Đối trừ
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#0D9488] inline-block" /> Đã thu
               </span>
               <span className="flex items-center gap-1 text-rose-600">
                 <span className="w-2.5 h-2.5 rounded-xs bg-rose-500 inline-block" /> Còn phải thu AR
@@ -1616,7 +1635,7 @@ export default function CorporateFinancialReportView({
             <div className="grid grid-cols-12 gap-2 items-end h-56 border-b border-slate-200 pb-1">
               {monthlyDataList.map((m) => {
                 const totalGoc = m.metrics.totalCuocGoc;
-                const collected = m.metrics.cashSettledKhach;
+                const collected = m.metrics.totalDaThuKhach;
                 const arDue = m.metrics.totalConPhaiThuKhach;
                 const totalStack = Math.max(totalGoc, collected + arDue, 1);
 
@@ -1626,7 +1645,7 @@ export default function CorporateFinancialReportView({
                 const collectedH = m.hasData
                   ? Math.round((collected / totalStack) * totalH)
                   : 0;
-                const arH = m.hasData ? Math.max(0, totalH - collectedH) : 0;
+                const arH = m.hasData ? Math.round((arDue / totalStack) * totalH) : 0;
 
                 return (
                   <div
@@ -1636,7 +1655,7 @@ export default function CorporateFinancialReportView({
                       setFocusedMonthCode(m.monthCode);
                     }}
                     className="flex flex-col items-center justify-end h-full rounded-lg p-1 cursor-pointer hover:bg-slate-50"
-                    title={`${m.fullLabel}:\n• Đã thu & Đối trừ: ${formatVnd(
+                    title={`${m.fullLabel}:\n• Đã thu: ${formatVnd(
                       collected
                     )}\n• Còn phải thu AR: ${formatVnd(arDue)}\n• Tỷ lệ thu hồi: ${
                       m.metrics.collectionRatePct
@@ -1749,7 +1768,7 @@ export default function CorporateFinancialReportView({
               type="button"
               onClick={() =>
                 handleOpenPrintModal(
-                  activeReportTab === 'MONTHLY_MATRIX'
+                  !embedded && activeReportTab === 'MONTHLY_MATRIX'
                     ? `month_${focusedMonthCode}`
                     : selectedPeriod
                 )
@@ -1758,7 +1777,7 @@ export default function CorporateFinancialReportView({
             >
               <Printer size={13} />
               <span>
-                {activeReportTab === 'MONTHLY_MATRIX'
+                {!embedded && activeReportTab === 'MONTHLY_MATRIX'
                   ? `In Báo Cáo Tháng ${focusedMonthCode}/${selectedYear}`
                   : `In Báo Cáo ${activePeriodLabel}`}
               </span>
@@ -1774,13 +1793,13 @@ export default function CorporateFinancialReportView({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-[#1B365D] uppercase">
-                  Bảng Báo Cáo Kết Quả Hoạt Động Kinh Doanh & Dòng Tiền Theo Quý và Cả Năm {selectedYear}
+                  Bảng Báo Cáo Kết Quả Hoạt Động Kinh Doanh & Dòng Tiền {embedded ? activePeriodLabel : `Theo Quý và Cả Năm ${selectedYear}`}
                 </h3>
                 <p className="text-xs text-slate-500">
                   Đơn vị tính: Đồng Việt Nam (VND) • Cấu trúc chuẩn P&L đa tầng (MS.01 – MS.75)
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              {!embedded && (<div className="flex items-center gap-2">
                 {QUARTERS_CONFIG.map((q) => (
                   <button
                     key={q.filterKey}
@@ -1800,7 +1819,7 @@ export default function CorporateFinancialReportView({
                   <Printer size={12} />
                   <span>In Cả Năm {selectedYear}</span>
                 </button>
-              </div>
+              </div>)}
             </div>
 
             <div className="ha-table-scroll border border-slate-200 rounded-xl">
@@ -1821,7 +1840,7 @@ export default function CorporateFinancialReportView({
                     <th className="py-2.5 px-3 text-right">Quý 3/{selectedYear}</th>
                     <th className="py-2.5 px-3 text-right">Quý 4/{selectedYear}</th>
                     <th className="py-2.5 px-3 text-right bg-[#0D9488]">
-                      CẢ NĂM {selectedYear}
+                      {embedded ? 'TỔNG KỲ' : `CẢ NĂM ${selectedYear}`}
                     </th>
                     <th className="py-2.5 px-2.5 text-right w-24">Tỷ trọng (%)</th>
                   </tr>
@@ -1929,7 +1948,7 @@ export default function CorporateFinancialReportView({
                     </span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Chọn bất kỳ tháng nào từ Tháng 01 đến Tháng 12/{selectedYear} để xem đầy đủ P&L, so sánh với tháng liền kề (MoM) và in riêng tháng đó.
+                    {embedded ? 'Chỉ gồm các chuyến thuộc kỳ và phạm vi đã chọn ở Tổng quan.' : `Chọn bất kỳ tháng nào từ Tháng 01 đến Tháng 12/${selectedYear} để xem đầy đủ P&L, so sánh với tháng liền kề (MoM) và in riêng tháng đó.`}
                   </p>
                 </div>
 
@@ -1950,7 +1969,7 @@ export default function CorporateFinancialReportView({
                     ))}
                   </select>
 
-                  <button
+                  {!embedded && (<button
                     type="button"
                     onClick={() => handleOpenPrintModal(`month_${focusedMonthCode}`)}
                     data-testid="cfo-btn-print-focused-month"
@@ -1958,7 +1977,7 @@ export default function CorporateFinancialReportView({
                   >
                     <Printer size={14} />
                     <span>In Báo Cáo Tháng {focusedMonthCode}/{selectedYear}</span>
-                  </button>
+                  </button>)}
                 </div>
               </div>
 
@@ -2123,7 +2142,7 @@ export default function CorporateFinancialReportView({
                         </th>
                       ))}
                       <th className="py-2.5 px-3 text-right bg-[#0D9488] min-w-[135px]">
-                        CẢ NĂM {selectedYear}
+                        {embedded ? 'TỔNG KỲ' : `CẢ NĂM ${selectedYear}`}
                       </th>
                     </tr>
                   </thead>
@@ -2406,7 +2425,7 @@ export default function CorporateFinancialReportView({
                     <th className="py-2.5 px-3 text-right">Cước gốc (Chưa VAT)</th>
                     <th className="py-2.5 px-3 text-right">Cước có VAT (×1,08)</th>
                     <th className="py-2.5 px-3 text-right">Sau trừ 17% (×0,83)</th>
-                    <th className="py-2.5 px-3 text-right">Đã thu & Đối trừ</th>
+                    <th className="py-2.5 px-3 text-right">Đã thu</th>
                     <th className="py-2.5 px-3 text-right bg-rose-800">
                       Còn phải thu (AR)
                     </th>
@@ -2486,7 +2505,7 @@ export default function CorporateFinancialReportView({
                 <Printer className="w-5 h-5 text-teal-300 shrink-0" />
                 <div>
                   <h3 className="text-sm font-bold">
-                    In Báo Cáo Tài Chính Doanh Nghiệp (Chọn Bất Kỳ Tháng Nào T1–T12, Quý Hoặc Cả Năm {selectedYear})
+                    In Báo Cáo Tài Chính Doanh Nghiệp {embedded ? activePeriodLabel : `(Chọn Bất Kỳ Tháng Nào T1–T12, Quý Hoặc Cả Năm ${selectedYear})`}
                   </h3>
                   <p className="text-[11px] text-slate-200">
                     Định dạng chuẩn A4 Ngang • Có đầy đủ bảng P&L đa tầng (MS.01–MS.75), Đội xe, Công nợ & Chữ ký phê duyệt
@@ -2495,7 +2514,7 @@ export default function CorporateFinancialReportView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                {!embedded && (<select
                   value={printReportPeriod}
                   onChange={(e) => setPrintReportPeriod(e.target.value)}
                   data-testid="cfo-modal-select-print-period"
@@ -2518,7 +2537,7 @@ export default function CorporateFinancialReportView({
                       </option>
                     ))}
                   </optgroup>
-                </select>
+                </select>)}
 
                 <button
                   type="button"
@@ -2544,7 +2563,7 @@ export default function CorporateFinancialReportView({
 
             {/* Thanh chọn nhanh tháng cần in ngay trong Modal */}
             <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 space-y-2 no-print">
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {!embedded && (<div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
                 <span className="text-[11px] font-bold text-slate-700 shrink-0 mr-1">
                   Chọn nhanh kỳ in:
                 </span>
@@ -2574,7 +2593,7 @@ export default function CorporateFinancialReportView({
                     T{m.index} ({m.metrics.completedCount})
                   </button>
                 ))}
-              </div>
+              </div>)}
 
               <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 pt-1 border-t border-slate-200/80">
                 <span className="font-bold text-slate-900">Tùy chọn phần in:</span>
@@ -2875,7 +2894,7 @@ export default function CorporateFinancialReportView({
                       <tfoot>
                         <tr className="row-emerald font-bold bg-emerald-50 double-bottom">
                           <td className="border border-slate-300 py-1.5 px-1.5">
-                            TỔNG CẢ NĂM {selectedYear}
+                            TỔNG {embedded ? 'KỲ' : `CẢ NĂM ${selectedYear}`}
                           </td>
                           <td className="border border-slate-300 py-1.5 px-1.5 text-center font-mono">
                             {annualSummary.metrics.completedCount}
@@ -3008,7 +3027,7 @@ export default function CorporateFinancialReportView({
                                   {formatVnd(cr.totalCuocGoc)}
                                 </td>
                                 <td className="border border-slate-300 py-1 px-1.5 text-right font-mono">
-                                  {formatVnd(cr.cashSettledKhach)}
+                                  {formatVnd(cr.totalDaThuKhach)}
                                 </td>
                                 <td className="border border-slate-300 py-1 px-1.5 text-right font-mono font-bold">
                                   {formatVnd(cr.totalConPhaiThuKhach)}

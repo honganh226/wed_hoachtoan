@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Wifi, 
   WifiOff, 
@@ -9,8 +9,7 @@ import {
   Database,
   Smartphone
 } from 'lucide-react';
-import { getOfflineQueueStats, syncOfflineQueue, saveOfflineTrip } from '../utils/offlineDb.js';
-import { todayInVietnam } from '../utils/businessDate.js';
+import { getOfflineQueueStats, syncOfflineQueue } from '../utils/offlineDb.js';
 
 export default function PwaOfflineBanner({ onDataSynced }) {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -18,6 +17,7 @@ export default function PwaOfflineBanner({ onDataSynced }) {
   const [isInstalled, setIsInstalled] = useState(false);
   const [queueStats, setQueueStats] = useState({ tripsCount: 0, eirsCount: 0, totalPending: 0 });
   const [isSyncing, setIsSyncing] = useState(false);
+  const syncingRef = useRef(false);
   const [syncFeedback, setSyncFeedback] = useState(null);
 
   // 1. Kiểm tra trạng thái cài đặt & sự kiện beforeinstallprompt
@@ -81,10 +81,12 @@ export default function PwaOfflineBanner({ onDataSynced }) {
   };
 
   const handleManualSync = async () => {
-    if (!isOnline) {
+    if (!navigator.onLine) {
       alert('Thiết bị đang mất mạng. Vui lòng kết nối 4G/Wifi trước khi đồng bộ!');
       return;
     }
+    if (syncingRef.current) return;
+    syncingRef.current = true;
     setIsSyncing(true);
     setSyncFeedback(null);
     try {
@@ -102,28 +104,9 @@ export default function PwaOfflineBanner({ onDataSynced }) {
         message: 'Lỗi đồng bộ: ' + err.message
       });
     } finally {
+      syncingRef.current = false;
       setIsSyncing(false);
     }
-  };
-
-  // Nút test cuốc offline cho nhà phát triển
-  const handleTestCreateOffline = async () => {
-    const mockTrip = {
-      trip_code: `OFFLINE-TEST-${Date.now().toString().slice(-4)}`,
-      trip_date: todayInVietnam(),
-      vehicle_id: 'veh_01',
-      driver_id: 'drv_01',
-      customer_id: 'cus_01',
-      route_name: 'Đình Vũ -> Hải Dương (Offline Cont)',
-      freight_rate: 2200000,
-      driver_wage: 350000,
-      has_vat: 1,
-      status: 'NEW',
-      notes: 'Tạo ngoại tuyến khi mất sóng 4G tại bãi cảng Tân Vũ'
-    };
-    await saveOfflineTrip(mockTrip);
-    await refreshStats();
-    alert('Đã lưu cuốc xe vào hàng đợi IndexedDB ngoại tuyến thành công!');
   };
 
   // NẾU MẠNG BÌNH THƯỜNG VÀ KHÔNG CÓ HÀNG ĐỢI CHỜ: Ẩn hoàn toàn để giao diện tối giản tối đa
@@ -169,13 +152,6 @@ export default function PwaOfflineBanner({ onDataSynced }) {
                 <span>{isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}</span>
               </button>
             )}
-
-            <button
-              onClick={handleTestCreateOffline}
-              className="text-[11px] text-slate-500 hover:text-slate-800 underline"
-            >
-              + Tạo mẫu cuốc offline
-            </button>
           </div>
         </div>
       )}

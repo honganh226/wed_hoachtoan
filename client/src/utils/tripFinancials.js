@@ -239,7 +239,12 @@ export function calculateTripFinancials(params = {}) {
   const c_handling = toIntVnd(handlingFee);
   const c_meal = toIntVnd(mealAllowance);
   const c_other = toIntVnd(otherCosts);
-  const c_other_total = c_parking + c_handling + c_meal + c_other + c_legacy_port;
+  // phat_sinh của bảng kê đã gồm phí cảng gộp và các phụ phí.
+  const c_other_total = params.phat_sinh != null
+    ? toIntVnd(params.phat_sinh)
+    : c_parking + c_handling + c_meal + c_other + c_legacy_port;
+  const phoi_tra_ho = toIntVnd(params.phoi_advance_amount);
+  const phoi_da_hoan = toIntVnd(params.phoi_refunded_amount);
 
   const direct_cost_without_group =
     c_sub + c_toll + c_lift_on + c_lift_off + fuel.fuel_cost + c_other_total;
@@ -270,6 +275,13 @@ export function calculateTripFinancials(params = {}) {
   return {
     ...fare,
     ...fuel,
+    dau_lit: fuel.fuel_liters,
+    don_gia_dau: fuel.fuel_unit_price,
+    tien_dau: fuel.fuel_cost,
+    cuoc_thue_ngoai: c_sub,
+    phoi_tra_ho,
+    phoi_da_hoan,
+    phoi_con_phai_thu: Math.max(0, phoi_tra_ho - phoi_da_hoan),
     phi_nang: c_lift_on,
     phi_ha: c_lift_off,
     port_fee_unclassified: c_legacy_port,
@@ -299,21 +311,17 @@ export const computeTripFinancials = calculateTripFinancials;
  */
 export function getTripAccountingMonth(trip) {
   const sheet = String(trip?.source_sheet || '').trim();
-  const mMatch = sheet.match(/^T(\d{1,2})[-_](\d{2,4})?/i);
-  if (mMatch) {
-    let yr = '2026';
-    if (mMatch[2]) {
-      yr = mMatch[2].length === 2 ? `20${mMatch[2]}` : mMatch[2];
-    }
-    return `${yr}-${String(parseInt(mMatch[1], 10)).padStart(2, '0')}`;
+  const match = sheet.match(/^T(0?[1-9]|1[0-2])[-_]\s*(?:(\d{4}|\d{2})(?!\d))?/i);
+  if (match) {
+    const year = match[2] || '2026';
+    return (year.length === 2 ? '20' + year : year) + '-' + match[1].padStart(2, '0');
   }
   const d = String(trip?.trip_date || '').trim();
-  if (/^2025-01/.test(d)) return '2026-01';
-  if (/^2027-07/.test(d)) return '2026-07';
-  if (/^\d{4}-\d{2}/.test(d)) {
-    return d.slice(0, 7);
+  if (trip?.source_type === 'EXCEL' || String(trip?.id || '').startsWith('T1-2026-')) {
+    if (/^2025-01/.test(d)) return '2026-01';
+    if (/^2027-07/.test(d)) return '2026-07';
   }
-  return '';
+  return /^\d{4}-\d{2}/.test(d) ? d.slice(0, 7) : '';
 }
 
 export function getTripAccountingYear(trip) {
@@ -373,7 +381,8 @@ export function computeAggregateMetrics(tripsList = []) {
       fuel_cost: t.tien_dau ?? t.fuel_cost ?? null,
       toll_fee: t.tien_duong ?? t.toll_fee ?? 0,
       subcontractor_cost: t.cuoc_ra ?? t.subcontractor_cost ?? 0,
-      other_costs: t.phat_sinh ?? t.other_costs ?? 0,
+      phat_sinh: t.phat_sinh,
+      other_costs: t.other_costs ?? 0,
       phoi_advance_amount: t.phoi_tra_ho ?? t.phoi_advance_amount ?? 0,
       phoi_refunded_amount: t.phoi_da_hoan ?? t.phoi_refunded_amount ?? 0,
     });
@@ -435,16 +444,18 @@ export function computeAggregateMetrics(tripsList = []) {
     if (f.is_fuel_price_missing) missingFuelPriceTrips += 1;
 
     const phoiAdv = Number(t.phoi_total_advance ?? t.phoi_tra_ho ?? t.phoi_advance_amount ?? 0);
-    const phoiDue = Number(t.phoi_balance_due ?? t.phoi_con_phai_thu ?? 0);
-    const phoiRef = Number(t.phoi_total_refunded ?? t.phoi_da_hoan ?? Math.max(0, phoiAdv - phoiDue));
+    const phoiDue = Number(t.phoi_balance_due ?? t.phoi_con_phai_thu ?? Math.max(0, phoiAdv - Number(t.phoi_total_refunded ?? t.phoi_da_hoan ?? t.phoi_refunded_amount ?? 0)));
+    const phoiRef = Number(t.phoi_total_refunded ?? t.phoi_da_hoan ?? t.phoi_refunded_amount ?? Math.max(0, phoiAdv - phoiDue));
 
     totalPhoiTraHo += phoiAdv;
     totalPhoiConPhaiThu += phoiDue;
     totalPhoiDaHoan += phoiRef;
 
-    const rec = Number(t.received_amount ?? 0);
-    const off = Number(t.offset_amount ?? 0);
-    const bal = Number(t.fare_balance_base ?? Math.max(0, f.cuoc_goc - rec - off));
+    const status = t.customer_payment_status;
+    const paid = ['DA_TT', 'TUOI'].includes(status);
+    const rec = Number(t.received_amount ?? (paid ? f.cuoc_goc : 0));
+    const off = Number(t.offset_amount ?? (status === 'DOI_TRU' ? f.cuoc_goc : 0));
+    const bal = Math.max(0, f.cuoc_goc - rec - off);
     totalDaThuKhach += rec;
     totalDoiTruKhach += off;
     totalConPhaiThuKhach += bal;
@@ -471,7 +482,7 @@ export function computeAggregateMetrics(tripsList = []) {
   const netMarginGocPct =
     totalCuocGoc > 0 ? Math.round((totalChenhLechTruocTruGoc / totalCuocGoc) * 1000) / 10 : 0;
 
-  const cashSettledKhach = totalDaThuKhach + totalDoiTruKhach;
+  const cashSettledKhach = totalDaThuKhach;
   const collectionRatePct =
     totalCuocGoc > 0 ? Math.min(100, Math.round((cashSettledKhach / totalCuocGoc) * 1000) / 10) : 0;
 

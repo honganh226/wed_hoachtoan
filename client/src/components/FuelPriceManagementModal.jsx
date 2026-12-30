@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Fuel,
@@ -17,6 +18,7 @@ import {
 import { todayInVietnam } from '../utils/businessDate.js';
 import { formatVnd } from '../data/unifiedBusinessData.js';
 
+import { useModalEscape } from '../hooks/useModalEscape.js';
 export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
   const [prices, setPrices] = useState([]);
   const [history, setHistory] = useState([]);
@@ -31,6 +33,7 @@ export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
   const [showHistory, setShowHistory] = useState(false);
 
   const opKeyRef = useRef({ signature: null, key: null });
+  const submittingRef = useRef(false);
   const getOrCreateOpKey = (opName, payload) => {
     const sig = `${opName}:${JSON.stringify(payload)}`;
     if (opKeyRef.current.signature !== sig || !opKeyRef.current.key) {
@@ -47,10 +50,18 @@ export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
     opKeyRef.current = { signature: null, key: null };
   };
 
+  useModalEscape(isOpen, onClose);
   useEffect(() => {
+    submittingRef.current = false;
+    setSubmitting(false);
+    clearOpKey();
     if (isOpen) {
       setErr(null);
       setMsg(null);
+      setApplyDate(todayInVietnam());
+      setPricePerLiter('');
+      setNote('');
+      setShowHistory(false);
       loadPrices();
     }
   }, [isOpen]);
@@ -87,6 +98,7 @@ export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     const priceInt = Math.round(Number(pricePerLiter) || 0);
     if (!applyDate) {
       setErr('Vui lòng chọn ngày áp dụng.');
@@ -97,6 +109,7 @@ export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
       return;
     }
 
+    submittingRef.current = true;
     try {
       setSubmitting(true);
       setErr(null);
@@ -122,14 +135,17 @@ export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
     } catch (e) {
       setErr(e.message);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleDelete = async (dateStr) => {
+    if (submittingRef.current) return;
     if (!window.confirm(`Xóa đơn giá dầu ngày ${dateStr}? Các cuốc ngày ${dateStr} sẽ trở về trạng thái "Chưa nhập giá dầu".`)) {
       return;
     }
+    submittingRef.current = true;
     try {
       setSubmitting(true);
       const requestId = getOrCreateOpKey('deleteFuelPrice', { dateStr });
@@ -145,14 +161,15 @@ export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
     } catch (e) {
       setErr(e.message);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-60 flex items-start sm:items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto">
+  const modalContent = (
+    <div className="fixed inset-0 z-[70] flex items-start sm:items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto">
       <div className="bg-white rounded-2xl max-w-2xl w-full my-auto shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh]">
         {/* Header */}
         <div className="px-4 sm:px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
@@ -369,4 +386,6 @@ export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

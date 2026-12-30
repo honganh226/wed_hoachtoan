@@ -5,7 +5,9 @@ import { aggregateEntities, visibleEntities, filterScope, summarizeTrips, filter
 import TripDetailDrawer from './TripDetailDrawer.jsx';
 import './fleet-analytics.css';
 
-const ANCHOR = [...MOCK_TRIPS_DATA].map(t => t.trip_date).sort().at(-1);
+import { useModalEscape } from '../hooks/useModalEscape.js';
+import { todayInVietnam } from '../utils/businessDate.js';
+const ANCHOR = [...MOCK_TRIPS_DATA].map(t => t.trip_date).sort().at(-1) || todayInVietnam();
 const COVERED_DAYS = new Set(MOCK_TRIPS_DATA.map(t => t.trip_date));
 export const INITIAL_ANALYTICS_STATE = {
   period: 'week', area: 'ALL', type: 'DRIVER', mode: 'VOLUME', sort: 'FEWEST', ownership: 'ALL',
@@ -104,13 +106,13 @@ export default function DirectorAnalyticsView({ state, onStateChange, onCreateTa
 
 function Comparison({ rows, scope, onClose, onOpen }) {
   const ref = useRef(null);
+  useModalEscape(true, onClose);
   useEffect(() => {
     if (!true) return;
     const before = document.activeElement, overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     ref.current?.querySelector('button:not(:disabled)')?.focus();
     const handler = e => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
       if (e.key !== 'Tab') return;
       const items = [...ref.current.querySelectorAll('button:not(:disabled), input:not(:disabled), select, textarea, a[href], [tabindex="0"]')];
       const first = items[0], last = items.at(-1);
