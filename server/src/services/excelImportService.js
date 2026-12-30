@@ -568,7 +568,9 @@ export class ExcelImportService {
           phoiRawSource = phoiRes.rawDisplay;
           phoiIsNonFinancial = true; // Ví dụ: "K MẤT" -> không tạo nợ
           // "1tr2" là tiền gõ bằng chữ, không phải ghi chú: báo lỗi thay vì lặng lẽ bỏ qua (31/12/2026)
-          if (hasMoneyInPhatSinhText(phoiRes.rawDisplay)) reportCellError(phoiRes, 'phoi_nang_ha', 'phoi', 'PHƠI NÂNG HẠ');
+          // Số phiếu như "PNH-0701" không phải tiền: chỉ tính khi có tr/k/nghìn, dấu ngăn nghìn hoặc số tròn nghìn.
+          const coDonViTien = /\d\s*(?:TR|TRIEU|K|NGHIN|NGAN)(?![A-Z])|\d[.,]\d{3}(?!\d)|\d{2}000(?!\d)/.test(foldVietnamese(phoiRes.rawDisplay));
+          if (coDonViTien && hasMoneyInPhatSinhText(phoiRes.rawDisplay)) reportCellError(phoiRes, 'phoi_nang_ha', 'phoi', 'PHƠI NÂNG HẠ');
         } else if (phoiRes.error) {
           reportCellError(phoiRes, 'phoi_nang_ha', 'phoi', 'PHƠI NÂNG HẠ');
         } else {

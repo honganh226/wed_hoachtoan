@@ -1327,11 +1327,14 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
   }
 
   // 4. Chuyến web cùng sheet (chưa hủy) không ghép được → MISSING, chỉ báo.
+  // Chuyến đang được hỏi "cũ hay mới" thì không báo thêm là mất khỏi file.
+  const askedTripIds = new Set(items.map(i => i.suspect?.trip_id).filter(Boolean));
   for (const trip of sameSheetTrips) {
     if (trip.is_cancelled) continue;
     if (matchedTripIds.has(trip.id)) continue;
-    counts.missing++;
     addWebTotals(webTotals, trip);
+    if (askedTripIds.has(trip.id)) continue;
+    counts.missing++;
     items.push({
       key: `${sheet}#web:${trip.id}`,
       sheet,

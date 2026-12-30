@@ -27,6 +27,7 @@ Nền: `5a6789e` (nhánh `pc/2026-12-30`). Antigravity (Gemini) viết, build1 s
   - Ô phơi ghi chữ có số tiền ("1tr2") nay bị giữ lại kèm gợi ý; "K MẤT" vẫn là ghi chú.
   - Chỉ nhắc, chuyến vẫn vào: cước dưới 1.000.000, cước ra cao hơn cước vào, ngày khác tháng của sheet, số cont trống hoặc sai dạng, ĐÃ TT gõ sai dấu, ĐÃ TT đi cùng "CHƯA", phơi khác phí nâng cộng phí hạ.
   - Chạy phần đọc file thật (chỉ đếm): 1.064 dòng, thêm khoảng 24 lời nhắc, không thêm dòng nào bị giữ.
+- Vòng 2, Antigravity soạn thêm 24 ca (đảo dòng, đảo cột, chèn, xóa, tách chuyến...): lần đầu 22/24, sửa xong 24/24. Đã sửa: số phiếu ở ô phơi ("PNH-0701") không bị coi là tiền; chuyến đang được hỏi "cũ hay mới" không bị báo thêm là mất khỏi file.
 - Thử ở `server/src/tests/excelSyncGhep20261231.test.mjs`. 32/32 file test (Node 24) và build đạt; đã bấm thử vai Giám đốc ở máy tính và 375px.
 - **Chưa kiểm:** Node 22/Linux (GitHub chạy khi mở yêu cầu gộp), RAM trong container 512 MB (đo trên Windows cao nhất 431 MB), dữ liệu thật trên web. Lần đưa file đầu trên web thật nên làm lúc vắng người và xem RAM trên Render.
 
