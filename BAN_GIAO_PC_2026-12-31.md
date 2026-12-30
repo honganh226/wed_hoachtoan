@@ -19,7 +19,7 @@ Chủ dự án đã kiểm trên web thật, báo đều đúng: tổng còn ph�
 
 **Tóm tắt gửi Codex:** thêm trường ngày cho chuyến phải đi qua `saveEntity`; tính tuổi nợ chỉ ở `debtAging.js`.
 
-## Giao diện: 4 việc nhỏ (31/12/2026, nhánh PC, chưa lên web)
+## Giao diện: 4 việc nhỏ (31/12/2026)
 
 Antigravity viết, Claude duyệt và chỉnh. Chủ dự án duyệt danh sách. Chỉ sửa `ExcelSyncModal.jsx`, `TripsListView.jsx`, `TripDetailDrawer.jsx`; không đổi máy chủ, công thức, quyền, dữ liệu.
 
@@ -28,3 +28,9 @@ Antigravity viết, Claude duyệt và chỉnh. Chủ dự án duyệt danh sác
 - Danh sách chuyến trên máy tính: STT, Ngày, Khách đứng yên khi cuộn ngang; dòng "Tổng kết quả đang lọc" dính đáy khi cuộn dọc.
 - Ngăn chi tiết: nút Trước / Sau to hơn, có vị trí như 4/59.
 - Kiểm: 32/32 file test, build đạt; xem bằng tài khoản kế toán, dữ liệu giả, 1440, 1024 và 375 px. Chưa thử iPhone thật, chưa xem bằng vai trò khác.
+
+## Lên web 31/12/2026 04:47 KST: phần đưa Excel lên và 4 việc giao diện
+
+- Chủ dự án duyệt "Đưa lên web". Yêu cầu gộp số 3, GitHub kiểm đạt (Linux, Node 22), `main` = `3e3561f`.
+- Kiểm web thật không đăng nhập: bản mới đã chạy, health 200, các đường dữ liệu và nhập Excel đều trả 401 khi chưa đăng nhập. Tài khoản thư ký đã xem trên bản thử, số lãi vẫn che.
+- Chưa kiểm: màn hình sau đăng nhập trên web thật, đưa file Excel thật lên, bộ nhớ Render lúc đó. Lần đầu nên làm lúc vắng người dùng và xem bộ nhớ trên Render.

@@ -22,7 +22,7 @@ Nền: `5a6789e` (nhánh `pc/2026-12-30`). Antigravity (Gemini) viết, build1 s
 - Hoàn tác xong thì quay về màn chọn file, để không bấm nhầm "Áp dụng lựa chọn" ghi lại đợt vừa gỡ.
 - Ghi chuyến khác vào đúng dòng cũ (đổi cả số cont lẫn cước): nay hỏi, không tự đè.
 - build1 thử file thật trên bản chép với `2a116b1`: đưa lại không đổi gì, không nhân đôi, chỉ hỏi 13 khoản phơi. Chưa thử lại file thật sau chỗ sửa ở dòng trên.
-- **Chủ dự án chọn để sau (31/12/2026): chưa lên web cho tới khi chủ dự án nhắn.**
+- **Đã lên web 31/12/2026 04:47 KST theo chủ dự án duyệt, `main` = `3e3561f`.** Chưa đưa file thật lên web thật.
 - Thử bằng 2 file Excel giả (Antigravity soạn, 3 tháng, 42 chuyến, 22 tình huống): nhận đúng, không nhân đôi. Sau đó chủ dự án duyệt sửa thêm:
   - Ô phơi ghi chữ có số tiền ("1tr2") nay bị giữ lại kèm gợi ý; "K MẤT" vẫn là ghi chú.
   - Chỉ nhắc, chuyến vẫn vào: cước dưới 1.000.000, cước ra cao hơn cước vào, ngày khác tháng của sheet, số cont trống hoặc sai dạng, ĐÃ TT gõ sai dấu, ĐÃ TT đi cùng "CHƯA", phơi khác phí nâng cộng phí hạ.
