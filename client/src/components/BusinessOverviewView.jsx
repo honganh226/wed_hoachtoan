@@ -25,8 +25,10 @@ import {
 } from 'lucide-react';
 import {
   formatVnd,
-  formatTrieuDong
-} from '../data/unifiedBusinessData';
+  formatTrieuDong,
+  profitColor,
+  signedVnd
+} from '../data/unifiedBusinessData.js';
 import {
   fetchBusinessOverviewApi,
   fetchBusinessTripsApi,
@@ -35,7 +37,7 @@ import {
   fetchBusinessDebtsApi,
   saveBusinessGroupAllocationApi
 } from '../services/api.js';
-import { computeTripFinancials, getTripAccountingMonth } from '../utils/tripFinancials.js';
+import { computeAggregateMetrics, computeTripFinancials, getTripAccountingMonth, withAllocatedCosts } from '../utils/tripFinancials.js';
 import TripDetailDrawer from './TripDetailDrawer.jsx';
 import FuelPriceManagementModal from './FuelPriceManagementModal.jsx';
 import PhoiRefundModal from './PhoiRefundModal.jsx';
@@ -44,6 +46,7 @@ import CorporateFinancialReportView from './CorporateFinancialReportView.jsx';
 
 import { useModalEscape } from '../hooks/useModalEscape.js';
 import { todayInVietnam } from '../utils/businessDate.js';
+
 export default function BusinessOverviewView({
   onNavigateTab,
   onAssistantContext,
@@ -338,7 +341,8 @@ export default function BusinessOverviewView({
     let totalPhoiTraHo = 0;
     let totalPhoiConPhaiThu = 0;
 
-    effectiveTrips.forEach((t) => {
+    effectiveTrips.forEach((trip) => {
+      const t = withAllocatedCosts(trip);
       const f = computeTripFinancials({
         base_revenue: t.cuoc_goc ?? t.base_revenue ?? t.cuoc_vao ?? 0,
         lift_on_fee: t.phi_nang ?? t.lift_on_fee ?? 0,
@@ -411,7 +415,7 @@ export default function BusinessOverviewView({
     scopedTrips
       .filter((t) => !t.is_subcontractor)
       .forEach((t) => {
-        const p = t.vehicle_plate || t.so_xe;
+        const p = String(t.vehicle_plate || t.so_xe || '').trim();
         if (p && p !== 'Xe ngoài' && p !== 'ĐÃ TT' && p !== 'MẸ ĐÃ TT') {
           platesSet.add(p);
         }
@@ -420,57 +424,22 @@ export default function BusinessOverviewView({
 
     return housePlates.map((plate) => {
       const trips = scopedTrips.filter(
-        (t) => !t.is_subcontractor && (t.vehicle_plate === plate || t.so_xe === plate)
+        (t) => !t.is_subcontractor && String(t.vehicle_plate || t.so_xe || '').trim() === plate
       );
-      let cuocGoc = 0;
-      let cuocSauTru = 0;
-      let toll = 0;
-      let phatSinh = 0;
-      let phiNang = 0;
-      let phiHa = 0;
-      let fuelLiters = 0;
-      let fuelCost = 0;
-      let totalCost = 0;
-
-      trips.forEach((t) => {
-        const f = computeTripFinancials({
-          base_revenue: t.cuoc_goc ?? t.base_revenue ?? t.cuoc_vao ?? 0,
-          lift_on_fee: t.phi_nang ?? t.lift_on_fee ?? 0,
-          lift_off_fee: t.phi_ha ?? t.lift_off_fee ?? 0,
-          port_fee: t.port_fee ?? 0,
-          fuel_liters: t.dau_liters ?? t.dau_lit ?? t.fuel_liters ?? 0,
-          fuel_unit_price: t.don_gia_dau ?? t.fuel_unit_price ?? null,
-          fuel_cost: t.tien_dau ?? t.fuel_cost ?? null,
-          toll_fee: t.tien_duong ?? t.toll_fee ?? 0,
-          subcontractor_cost: t.cuoc_ra ?? t.subcontractor_cost ?? 0,
-          other_costs: t.phat_sinh ?? t.other_costs ?? 0
-        });
-        cuocGoc += f.cuoc_goc;
-        cuocSauTru += f.cuoc_sau_tru_17;
-        toll += f.tien_duong;
-        phatSinh += f.chi_phi_khac;
-        phiNang += f.phi_nang;
-        phiHa += f.phi_ha;
-        fuelLiters += f.fuel_liters;
-        fuelCost += f.fuel_cost;
-        totalCost += f.chi_phi_cong_ty;
-      });
-
-      const diff = cuocSauTru - totalCost;
-
+      const m = computeAggregateMetrics(trips);
       return {
         plate,
         trip_count: trips.length,
-        cuoc_goc: cuocGoc,
-        cuoc_sau_tru_17: cuocSauTru,
-        toll,
-        phat_sinh: phatSinh,
-        phi_nang: phiNang,
-        phi_ha: phiHa,
-        fuel_liters: fuelLiters,
-        fuel_cost: fuelCost,
-        total_cost: totalCost,
-        diff,
+        cuoc_goc: m.totalCuocGoc,
+        cuoc_sau_tru_17: m.totalCuocSauTru17,
+        toll: m.totalToll,
+        phat_sinh: m.totalPhatSinh,
+        phi_nang: m.totalPhiNang,
+        phi_ha: m.totalPhiHa,
+        fuel_liters: m.totalFuelLiters,
+        fuel_cost: m.totalTienDau,
+        total_cost: m.totalChiPhiCongTy,
+        diff: m.totalChenhLechSauTru17,
         trips
       };
     });
@@ -594,19 +563,10 @@ export default function BusinessOverviewView({
   // 6. Tổng hợp Xe thuê ngoài
   const subcontractorTotals = useMemo(() => {
     const subTrips = scopedTrips.filter((t) => t.is_subcontractor);
-    let cuoc_goc = 0;
-    let cuoc_sau_tru_17 = 0;
-    let cuoc_ra = 0;
-
-    subTrips.forEach((t) => {
-      const f = computeTripFinancials({
-        base_revenue: t.cuoc_goc ?? t.base_revenue ?? t.cuoc_vao ?? 0,
-        subcontractor_cost: t.cuoc_ra ?? t.subcontractor_cost ?? 0
-      });
-      cuoc_goc += f.cuoc_goc;
-      cuoc_sau_tru_17 += f.cuoc_sau_tru_17;
-      cuoc_ra += f.cuoc_ngoai;
-    });
+    const m = computeAggregateMetrics(subTrips);
+    const cuoc_goc = m.totalCuocGoc;
+    const cuoc_sau_tru_17 = m.totalCuocSauTru17;
+    const cuoc_ra = subcontractorPartners.reduce((sum, partner) => sum + partner.total_payable, 0);
 
     const isDebtAvailable = Boolean(effectiveDebts?.payables);
     const totalPaid = isDebtAvailable ? Number(effectiveDebts.payables.total_paid ?? 0) : null;
@@ -621,7 +581,7 @@ export default function BusinessOverviewView({
       paid: totalPaid,
       due: totalDue,
       isDebtAvailable,
-      diff: cuoc_sau_tru_17 - cuoc_ra
+      diff: cuoc_sau_tru_17 - m.totalCuocRa
     };
   }, [scopedTrips, subcontractorPartners, effectiveDebts]);
 
@@ -1096,9 +1056,7 @@ export default function BusinessOverviewView({
                     ? 'Đội xe nhà'
                     : 'Xe thuê ngoài'
                 }`,
-                subtitle: `Chênh lệch tạm tính: ${
-                  metrics.totalChenhLechSauTru17 >= 0 ? '+' : ''
-                }${formatVnd(metrics.totalChenhLechSauTru17)}`,
+                subtitle: `Chênh lệch tạm tính: ${signedVnd(metrics.totalChenhLechSauTru17)}`,
                 scope: scopeFilter,
                 metrics
               },
@@ -1121,8 +1079,7 @@ export default function BusinessOverviewView({
                 metrics.totalChenhLechSauTru17 >= 0 ? 'text-emerald-800' : 'text-rose-700'
               }`}
             >
-              {metrics.totalChenhLechSauTru17 >= 0 ? '+' : ''}
-              {formatVnd(metrics.totalChenhLechSauTru17)}
+              <span className={profitColor(metrics.totalChenhLechSauTru17)}>{signedVnd(metrics.totalChenhLechSauTru17)}</span>
             </div>
             <div className="text-xs text-slate-500 mt-1 line-clamp-1">
               Chưa trừ lương • <em>Chưa tính tiền dầu do thiếu đơn giá ngày chạy</em>
@@ -1181,7 +1138,7 @@ export default function BusinessOverviewView({
             <div className="text-xs text-slate-500 mt-0.5">
               Chiếm {houseTrucksTotal.trip_count}/{scopedTrips.length} cuốc ({Math.round(
                 (houseTrucksTotal.trip_count / (scopedTrips.length || 1)) * 100
-              )}% sản lượng) • Đóng góp +{formatVnd(houseTrucksTotal.diff)} chênh lệch trước lương & dầu
+              )}% sản lượng) • Đóng góp <span className={profitColor(houseTrucksTotal.diff)}>{signedVnd(houseTrucksTotal.diff)}</span> chênh lệch trước lương & dầu
             </div>
           </div>
           <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-blue-50 text-blue-800 border border-blue-200 self-start sm:self-auto">
@@ -1238,7 +1195,7 @@ export default function BusinessOverviewView({
                       {truck.fuel_liters > 0 ? `${truck.fuel_liters.toLocaleString('vi-VN')} L` : '-'}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
-                      +{formatVnd(truck.diff)}
+                      <span className={profitColor(truck.diff)}>{signedVnd(truck.diff)}</span>
                     </td>
                     <td className="py-2.5 px-3 text-center">
                       <button
@@ -1277,7 +1234,7 @@ export default function BusinessOverviewView({
                   {houseTrucksTotal.fuel_liters.toLocaleString('vi-VN')} L
                 </td>
                 <td className="py-2.5 px-3 text-right font-mono text-emerald-800">
-                  +{formatVnd(houseTrucksTotal.diff)}
+                  <span className={profitColor(houseTrucksTotal.diff)}>{signedVnd(houseTrucksTotal.diff)}</span>
                 </td>
                 <td className="py-2.5 px-3 text-center">-</td>
               </tr>
@@ -1320,7 +1277,7 @@ export default function BusinessOverviewView({
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-500 uppercase block">Chênh lệch</span>
-                    <span className="font-bold text-emerald-700">+{formatVnd(truck.diff)}</span>
+                    <span className="font-bold text-emerald-700"><span className={profitColor(truck.diff)}>{signedVnd(truck.diff)}</span></span>
                   </div>
                 </div>
                 <button
@@ -1524,7 +1481,7 @@ export default function BusinessOverviewView({
                 <div className="flex justify-between pt-1.5 border-t border-dashed border-slate-200 font-semibold text-slate-800">
                   <span>Chênh lệch tạm tính:</span>
                   <strong className="font-mono text-emerald-700">
-                    +{formatVnd(subcontractorTotals.diff)}
+                    <span className={profitColor(subcontractorTotals.diff)}>{signedVnd(subcontractorTotals.diff)}</span>
                   </strong>
                 </div>
                 <div className="text-[11px] text-slate-500 font-medium">
@@ -1640,7 +1597,7 @@ export default function BusinessOverviewView({
                   }
                   className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-800 border border-rose-300 rounded-lg font-semibold shrink-0 transition-colors cursor-pointer"
                 >
-                  Mở chia lãi nhóm (Lãi: +{formatVnd(group63_64Financials.margin)})
+                  Mở chia lãi nhóm (Lãi: <span className={profitColor(group63_64Financials.margin)}>{signedVnd(group63_64Financials.margin)}</span>)
                 </button>
               </div>
             ) : null}
@@ -1790,7 +1747,8 @@ export default function BusinessOverviewView({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {filteredDrawerTrips.map((t) => {
+                        {filteredDrawerTrips.map((trip) => {
+                          const t = withAllocatedCosts(trip);
                           const f = computeTripFinancials({
                             base_revenue: t.cuoc_goc ?? t.base_revenue ?? t.cuoc_vao ?? 0,
                             toll_fee: t.tien_duong ?? t.toll_fee ?? 0,
@@ -1802,7 +1760,7 @@ export default function BusinessOverviewView({
                           return (
                             <tr
                               key={t.id}
-                              onClick={() => setSelectedTrip(t)}
+                              onClick={() => setSelectedTrip(trip)}
                               className="hover:bg-slate-50 cursor-pointer transition-colors"
                               title="Bấm để mở chi tiết cuốc xe"
                             >
@@ -1935,7 +1893,7 @@ export default function BusinessOverviewView({
                 <div className="space-y-4 text-xs">
                   <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
                     <div className="font-bold text-emerald-950 text-sm">
-                      Chênh lệch tạm tính: +{formatVnd(activeDrawer.metrics.totalChenhLechSauTru17)}
+                      Chênh lệch tạm tính: <span className={profitColor(activeDrawer.metrics.totalChenhLechSauTru17)}>{signedVnd(activeDrawer.metrics.totalChenhLechSauTru17)}</span>
                     </div>
                     <div className="text-emerald-800 leading-relaxed font-mono text-[11px]">
                       = Cước sau trừ 17% ({formatVnd(activeDrawer.metrics.totalCuocSauTru17)}) − Chi phí ghi nhận ({formatVnd(activeDrawer.metrics.totalChiPhiCongTy)})
@@ -2138,13 +2096,13 @@ export default function BusinessOverviewView({
                         </div>
                         <div className="flex justify-between pt-1 border-t border-emerald-200 text-sm font-bold text-emerald-800">
                           <span>Chênh lệch tạm tính nhóm:</span>
-                          <span>+{formatVnd(fin.margin)}</span>
+                          <span className={profitColor(fin.margin)}>{signedVnd(fin.margin)}</span>
                         </div>
                       </div>
                     </div>
 
                     <div className="text-[11px] text-slate-500 leading-relaxed">
-                      * <em>Quy tắc chuẩn hóa 28/10/2026:</em> Không tự ý chia đôi hay phân bổ chi phí gộp cho từng cuốc khi chưa có tỷ lệ thỏa thuận. Chênh lệch cấp nhóm (+{formatVnd(fin.margin)}) được bảo toàn chính xác trong tổng chênh lệch toàn công ty (+{formatVnd(metrics.totalChenhLechSauTru17)}).
+                      * <em>Quy tắc chuẩn hóa 28/10/2026:</em> Không tự ý chia đôi hay phân bổ chi phí gộp cho từng cuốc khi chưa có tỷ lệ thỏa thuận. Chênh lệch cấp nhóm (<span className={profitColor(fin.margin)}>{signedVnd(fin.margin)}</span>) được bảo toàn chính xác trong tổng chênh lệch toàn công ty (<span className={profitColor(metrics.totalChenhLechSauTru17)}>{signedVnd(metrics.totalChenhLechSauTru17)}</span>).
                     </div>
                   </div>
                 );

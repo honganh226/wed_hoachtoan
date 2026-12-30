@@ -121,11 +121,16 @@ Codex viết phần lớn mã, Antigravity viết một phần giao diện, Clau
 
 **Sửa theo lượt kiểm của build1:** trang đăng nhập hết tràn ngang ở 320 và 375px; ô nhập trong hộp thoại trên điện thoại đủ 16px (iPhone không tự phóng to); "Khoảng ngày" mặc định kết thúc ở hôm nay thay vì 30/11; bỏ tên khách và số tiền ghi cứng ở Công nợ, Tổng quan và `excelMonthService.js`, khoản đối trừ lấy từ dữ liệu. `test:fixes` có thêm `quanLyKhu20261230` và `khoAnhPhoi20261230`. Tên khách vẫn còn trong lịch sử git và `directorAssistant.test.mjs`.
 
+**Lãi theo xe, tuyến, khách (Codex viết, build1 kiểm, MAIN duyệt; chưa lên web thật):**
+- Tab 3 của Báo cáo tài chính có "Theo xe / Theo tuyến / Theo khách", bấm một dòng hiện các chuyến. Helper `client/src/utils/profitBreakdown.js`; không thêm API, công thức hay thay đổi dữ liệu.
+- **Số có thể khác bản cũ:** `computeAggregateMetrics` (client) nay dùng chi phí nhóm đã chia (`allocated_toll`, `allocated_subcontractor_cost`) thay cho số gốc. Tổng của phạm vi chứa đủ nhóm không đổi; lọc theo xe, khách hoặc từng tháng khi nhóm bị tách thì đổi. Nợ nhà xe vẫn theo `cuoc_ra` gốc. Nhóm chưa chia giữ số gốc và hiện số chuyến chưa chia.
+- Số lỗ hiện dấu trừ, màu đỏ ở Báo cáo tài chính, Báo cáo tháng, Tổng quan (`signedVnd`, `profitColor`). Cột biểu đồ tháng lỗ không còn tràn khung.
+- Bảng theo xe có dòng "Chưa ghi biển số" cho các chuyến trước đây không nằm trong bảng. `directorAssistant.test.mjs` đã thay tên khách bằng tên giả.
+- 29/29 file test và build đạt, đã bấm thử bằng vai kế toán ở máy tính và 375px với dữ liệu giả. **Chưa thử:** dữ liệu thật, in ra giấy.
+
 **Chưa kiểm:** iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
 
 **Lưu ý khi lên web:** số "đã thu" ở báo cáo lãi lỗ, KPI và lương có thể khác trước, vì trước đây tính cả chuyến hủy và chuyến `PAID` chưa thu. Sau khi gộp, đối chiếu lại tổng đã thu và còn phải thu.
-
-**Còn chờ chủ dự án:** ảnh phơi nằm trên ổ đĩa máy chủ và không có trong bản sao lưu.
 
 ## Làm song song hai máy
 

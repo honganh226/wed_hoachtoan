@@ -330,6 +330,21 @@ export function getTripAccountingYear(trip) {
   return '2026';
 }
 
+export function isUnallocated(trip) {
+  if (!trip.is_grouped || trip.allocation_status === 'MANUAL') return false;
+  return trip.allocation_status !== 'PROPORTIONAL' ||
+    (trip.allocated_toll == null && trip.allocated_subcontractor_cost == null);
+}
+
+export function withAllocatedCosts(trip) {
+  if (!trip.is_grouped || isUnallocated(trip)) return trip;
+  return {
+    ...trip,
+    tien_duong: trip.allocated_toll ?? trip.tien_duong,
+    cuoc_ra: trip.allocated_subcontractor_cost ?? trip.cuoc_ra
+  };
+}
+
 /**
  * Tính toán đầy đủ tất cả các thông số sản lượng, doanh thu, chi phí, chênh lệch, công nợ và tiền phơi
  * cho một tập hợp chuyến xe (theo từng tháng, quý hoặc cả năm), chuẩn hóa theo hệ thống mã số MS.01 - MS.75.
@@ -370,7 +385,8 @@ export function computeAggregateMetrics(tripsList = []) {
   const subPartnersSet = new Set();
   const customersSet = new Set();
 
-  tripsList.forEach((t) => {
+  tripsList.forEach((original) => {
+    const t = withAllocatedCosts(original);
     const f = calculateTripFinancials({
       base_revenue: t.cuoc_goc ?? t.base_revenue ?? t.cuoc_vao ?? 0,
       lift_on_fee: t.phi_nang ?? t.lift_on_fee ?? 0,
@@ -398,21 +414,23 @@ export function computeAggregateMetrics(tripsList = []) {
       }
       // Sửa 25/11/2026: đọc số đã trả / trạng thái thanh toán nhà xe máy chủ lưu (khớp màn Công nợ),
       // chỉ dò chữ "ĐÃ TT" khi dữ liệu cũ không có các trường này.
+      // Công nợ luôn theo cước ra gốc, kể cả khi lọc một phần nhóm.
+      const payable = toIntVnd(original.cuoc_ra ?? original.subcontractor_cost ?? 0);
       let subPaid;
       if (t.sub_paid_amount !== undefined && t.sub_paid_amount !== null) {
-        subPaid = Math.min(f.cuoc_ngoai, Math.max(0, Math.round(Number(t.sub_paid_amount) || 0)));
+        subPaid = Math.min(payable, Math.max(0, Math.round(Number(t.sub_paid_amount) || 0)));
       } else if (t.subcontractor_payment_status) {
-        subPaid = t.subcontractor_payment_status === 'DA_TT' ? f.cuoc_ngoai : 0;
+        subPaid = t.subcontractor_payment_status === 'DA_TT' ? payable : 0;
       } else {
         const legacyPaid = Boolean(
           t.is_subcontractor_paid ||
             String(t.subcontractor_payment_note || t.raw_M || '').toUpperCase().includes('ĐÃ TT') ||
             String(t.vehicle_plate || '').toUpperCase().includes('ĐÃ TT')
         );
-        subPaid = legacyPaid ? f.cuoc_ngoai : 0;
+        subPaid = legacyPaid ? payable : 0;
       }
       totalDaTraNhaXe += subPaid;
-      totalConPhaiTraNhaXe += f.cuoc_ngoai - subPaid;
+      totalConPhaiTraNhaXe += payable - subPaid;
     } else {
       houseTripsCount += 1;
       ownCuocGoc += f.cuoc_goc;

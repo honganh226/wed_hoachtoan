@@ -22,18 +22,130 @@ import {
   Coins,
   Fuel
 } from 'lucide-react';
-import { formatVnd, formatTrieuDong } from '../data/unifiedBusinessData';
+import { formatVnd, formatTrieuDong, profitColor, signedVnd } from '../data/unifiedBusinessData.js';
 import {
   fetchBusinessTripsApi,
   fetchBusinessDebtsApi,
   fetchBusinessGroupsApi
 } from '../services/api.js';
 import {
-  computeTripFinancials,
   computeAggregateMetrics,
   getTripAccountingMonth,
   getTripAccountingYear
 } from '../utils/tripFinancials.js';
+import { isUnallocated, profitBreakdown } from '../utils/profitBreakdown.js';
+
+const dimensions = [
+  { id: 'VEHICLE', title: 'Theo xe', column: 'Đầu xe / Khối khai thác' },
+  { id: 'ROUTE', title: 'Theo tuyến', column: 'Tuyến' },
+  { id: 'CUSTOMER', title: 'Theo khách', column: 'Khách hàng' }
+];
+
+function revenueOf(metrics, basis) {
+  return basis === 'GOC_CHUA_VAT' ? metrics.totalCuocGoc : metrics.totalCuocSauTru17;
+}
+
+function profitOf(metrics, basis) {
+  return basis === 'GOC_CHUA_VAT' ? metrics.totalChenhLechTruocTruGoc : metrics.totalChenhLechSauTru17;
+}
+
+function BreakdownTrips({ trips, basis }) {
+  const [limit, setLimit] = useState(50);
+  const sorted = useMemo(() => [...trips].sort((a, b) =>
+    String(b.trip_date || '').localeCompare(String(a.trip_date || ''))
+  ), [trips]);
+
+  return (
+    <tr>
+      <td colSpan={11} className="bg-slate-50 p-3 text-left">
+        <table className="w-full text-xs">
+          <thead>
+            <tr>
+              <th>Ngày</th>
+              <th>Xe</th>
+              <th>Tuyến</th>
+              <th>Khách</th>
+              <th className="text-right">Doanh thu</th>
+              <th className="text-right">Chi phí</th>
+              <th className="text-right">Chênh lệch</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.slice(0, limit).map((t, index) => {
+              const metrics = computeAggregateMetrics([t]);
+              const profit = isUnallocated(t) ? null : profitOf(metrics, basis);
+              return (
+                <tr key={t.id ?? index} className="border-t border-slate-200">
+                  <td className="py-2">{t.trip_date || '—'}</td>
+                  <td>{t.vehicle_plate || t.so_xe || '—'}</td>
+                  <td>{t.route_name || '—'}</td>
+                  <td>{t.customer_name || '—'}</td>
+                  <td className="text-right">{formatVnd(revenueOf(metrics, basis))}</td>
+                  <td className="text-right">{formatVnd(metrics.totalChiPhiCongTy)}</td>
+                  <td className={`text-right font-bold ${profitColor(profit)}`}>
+                    {profit == null ? 'Chưa chia' : signedVnd(profit)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {sorted.length > limit && (
+          <button type="button" className="py-2 font-bold text-blue-800" onClick={() => setLimit(limit + 50)}>
+            Xem thêm 50
+          </button>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function BreakdownRow({ row, basis, total = false }) {
+  const [expanded, setExpanded] = useState(false);
+  const { metrics, label, unallocatedCount } = row;
+  const revenue = revenueOf(metrics, basis);
+  const profit = profitOf(metrics, basis);
+  const count = metrics.completedCount;
+  const margin = basis === 'GOC_CHUA_VAT' ? metrics.netMarginGocPct : metrics.netMarginSauTru17Pct;
+  const average = Math.round(profit / count);
+  const cell = 'py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap';
+
+  return (
+    <>
+      <tr
+        data-testid={total ? 'cfo-breakdown-total' : undefined}
+        className={total ? 'bg-slate-100 font-bold' : row.isSubcontract ? 'bg-amber-50' : 'hover:bg-slate-50'}
+      >
+        <td className="py-2.5 px-3 font-bold min-w-40">
+          {total ? label : (
+            <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+              className="text-left text-blue-900 underline underline-offset-2">
+              {label}
+            </button>
+          )}
+          <span className={`block font-mono sm:hidden ${profitColor(profit)}`}>{signedVnd(profit)}</span>
+          {unallocatedCount > 0 && (
+            <small className="block text-amber-800">{unallocatedCount} chuyến chưa chia chi phí gộp</small>
+          )}
+          {metrics.missingFuelPriceTrips > 0 && (
+            <small className="block text-amber-800">{metrics.missingFuelPriceTrips} chuyến thiếu giá dầu</small>
+          )}
+        </td>
+        <td className="text-center font-mono">{count}</td>
+        <td className={cell}>{formatVnd(metrics.totalCuocGoc)}</td>
+        <td className={cell}>{formatVnd(metrics.totalCuocSauTru17)}</td>
+        <td className={cell}>{metrics.totalFuelLiters.toLocaleString('vi-VN')} L</td>
+        <td className={cell}>{formatVnd(metrics.totalToll)}</td>
+        <td className={cell}>{formatVnd(metrics.totalChiPhiCongTy)}</td>
+        <td className={`${cell} font-bold ${profitColor(profit)}`}>{signedVnd(profit)}</td>
+        <td className={`${cell} ${profitColor(profit)}`}>{revenue ? `${margin}%` : '—'}</td>
+        <td className={cell}>{formatVnd(Math.round(revenue / count))}</td>
+        <td className={`${cell} font-bold ${profitColor(average)}`}>{signedVnd(average)}</td>
+      </tr>
+      {expanded && <BreakdownTrips trips={row.trips} basis={basis} />}
+    </>
+  );
+}
 
 const MONTHS_CONFIG = Array.from({ length: 12 }, (_, idx) => {
   const m = String(idx + 1).padStart(2, '0');
@@ -620,81 +732,24 @@ export default function CorporateFinancialReportView({
     };
   }, [monthlyDataList, focusedMonthCode]);
 
-  // 5. Phân tích Hiệu suất Đội xe (Unit Economics per Truck/Trip - Tab 3)
-  const unitEconomicsData = useMemo(() => {
-    const rows = [];
-    // Từng đầu xe nhà
-    housePlatesList.forEach((plate) => {
-      const pTrips = activePeriodTrips.filter(
-        (t) => !t.is_subcontractor && String(t.vehicle_plate || t.so_xe || '').trim() === plate
-      );
-      const m = computeAggregateMetrics(pTrips);
-      const rev = revenueBasis === 'GOC_CHUA_VAT' ? m.totalCuocGoc : m.totalCuocSauTru17;
-      const profit =
-        revenueBasis === 'GOC_CHUA_VAT'
-          ? m.totalChenhLechTruocTruGoc
-          : m.totalChenhLechSauTru17;
-      const marginPct = rev > 0 ? Math.round((profit / rev) * 1000) / 10 : 0;
-      const count = m.completedCount || 0;
+  // 5. Chênh lệch theo xe, tuyến hoặc khách
+  const [dimension, setDimension] = useState('VEHICLE');
+  const [sortBy, setSortBy] = useState('HIGH');
+  const [showAll, setShowAll] = useState(false);
+  const breakdown = useMemo(
+    () => profitBreakdown(activeReportTab === 'UNIT_ECONOMICS' ? activePeriodTrips : [], dimension),
+    [activeReportTab, activePeriodTrips, dimension]
+  );
+  const sortedRows = useMemo(() => [...breakdown.rows].sort((a, b) => {
+    if (sortBy === 'COUNT') return b.trips.length - a.trips.length;
+    const diff = profitOf(b.metrics, revenueBasis) - profitOf(a.metrics, revenueBasis);
+    return sortBy === 'LOW' ? -diff : diff;
+  }), [breakdown, revenueBasis, sortBy]);
+  const visibleRows = dimension === 'VEHICLE' || showAll ? sortedRows : sortedRows.slice(0, 30);
 
-      rows.push({
-        id: plate,
-        label: `Đầu kéo ${plate}`,
-        category: 'OWN_TRUCK',
-        tripsCount: count,
-        cuocGoc: m.totalCuocGoc,
-        cuocSauTru17: m.totalCuocSauTru17,
-        revMain: rev,
-        fuelLiters: m.totalFuelLiters,
-        fuelCost: m.totalTienDau,
-        tollCost: m.totalToll,
-        liftAndOtherCost: m.totalPhiNangHa + m.totalPhatSinh,
-        subCost: 0,
-        totalCost: m.totalChiPhiCongTy,
-        profitMain: profit,
-        marginPct,
-        revPerTrip: count > 0 ? Math.round(rev / count) : 0,
-        fuelLitersPerTrip: count > 0 ? Math.round((m.totalFuelLiters / count) * 10) / 10 : 0,
-        profitPerTrip: count > 0 ? Math.round(profit / count) : 0
-      });
-    });
-
-    rows.sort((a, b) => b.profitMain - a.profitMain || b.tripsCount - a.tripsCount);
-
-    // Khối Điều phối xe thuê ngoài
-    const subTrips = activePeriodTrips.filter((t) => t.is_subcontractor);
-    const subM = computeAggregateMetrics(subTrips);
-    const subRev =
-      revenueBasis === 'GOC_CHUA_VAT' ? subM.totalCuocGoc : subM.totalCuocSauTru17;
-    const subProfit =
-      revenueBasis === 'GOC_CHUA_VAT'
-        ? subM.totalChenhLechTruocTruGoc
-        : subM.totalChenhLechSauTru17;
-    const subCount = subM.completedCount || 0;
-
-    const subRow = {
-      id: 'SUBCONTRACT_ALL',
-      label: `Điều phối Xe thuê ngoài (${subM.subPartnersCount} nhà xe)`,
-      category: 'SUBCONTRACT',
-      tripsCount: subCount,
-      cuocGoc: subM.totalCuocGoc,
-      cuocSauTru17: subM.totalCuocSauTru17,
-      revMain: subRev,
-      fuelLiters: subM.totalFuelLiters,
-      fuelCost: subM.totalTienDau,
-      tollCost: subM.totalToll,
-      liftAndOtherCost: subM.totalPhiNangHa + subM.totalPhatSinh,
-      subCost: subM.totalCuocRa,
-      totalCost: subM.totalChiPhiCongTy,
-      profitMain: subProfit,
-      marginPct: subRev > 0 ? Math.round((subProfit / subRev) * 1000) / 10 : 0,
-      revPerTrip: subCount > 0 ? Math.round(subRev / subCount) : 0,
-      fuelLitersPerTrip: 0,
-      profitPerTrip: subCount > 0 ? Math.round(subProfit / subCount) : 0
-    };
-
+  const truck12Months = useMemo(() => {
     // Bảng 12 tháng của riêng đầu xe đang chọn (mặc định 15H00266)
-    const truck12Months = MONTHS_CONFIG.map((mCfg) => {
+    return MONTHS_CONFIG.map((mCfg) => {
       const ym = `${selectedYear}-${mCfg.monthCode}`;
       const mTrips = tripsData.filter(
         (t) =>
@@ -720,15 +775,10 @@ export default function CorporateFinancialReportView({
         liftAndOther: m.totalPhiNangHa + m.totalPhatSinh,
         totalCost: m.totalChiPhiCongTy,
         profitMain: profit,
-        marginPct: rev > 0 ? Math.round((profit / rev) * 1000) / 10 : 0
+        marginPct: rev ? (revenueBasis === 'GOC_CHUA_VAT' ? m.netMarginGocPct : m.netMarginSauTru17Pct) : null
       };
     });
-
-    return {
-      fleetRows: [...rows.filter((r) => r.tripsCount > 0 || housePlatesList.slice(0, 6).includes(r.id)), subRow],
-      truck12Months
-    };
-  }, [activePeriodTrips, housePlatesList, revenueBasis, tripsData, selectedYear, focusedTruckPlate]);
+  }, [revenueBasis, tripsData, selectedYear, focusedTruckPlate]);
 
   // 6. Quản trị Công nợ Khách hàng (AR) & Nhà xe ngoài (AP) trong kỳ đang chọn (Tab 4)
   const arApAnalysis = useMemo(() => {
@@ -787,7 +837,7 @@ export default function CorporateFinancialReportView({
           partnerName,
           tripsCount: m.completedCount,
           cuocSauTru17: m.totalCuocSauTru17,
-          totalPayable: m.totalCuocRa,
+          totalPayable: m.totalDaTraNhaXe + m.totalConPhaiTraNhaXe,
           paidAmount: m.totalDaTraNhaXe,
           apOutstanding: m.totalConPhaiTraNhaXe,
           marginSpread: m.totalCuocSauTru17 - m.totalCuocRa
@@ -837,26 +887,10 @@ export default function CorporateFinancialReportView({
     const plRows = buildCorporatePlRows(metrics, revenueBasis);
 
     // Đội xe trong kỳ in
-    const fleetRowsInPrint = [];
-    housePlatesList.forEach((plate) => {
-      const pTrips = targetTrips.filter(
-        (t) => !t.is_subcontractor && String(t.vehicle_plate || t.so_xe || '').trim() === plate
-      );
-      if (pTrips.length > 0) {
-        const pm = computeAggregateMetrics(pTrips);
-        fleetRowsInPrint.push({
-          label: `Đầu kéo ${plate}`,
-          ...pm
-        });
-      }
-    });
-    const subTripsInPrint = targetTrips.filter((t) => t.is_subcontractor);
-    if (subTripsInPrint.length > 0) {
-      fleetRowsInPrint.push({
-        label: `Khối Xe thuê ngoài (${subTripsInPrint.length} cuốc)`,
-        ...computeAggregateMetrics(subTripsInPrint)
-      });
-    }
+    const fleetRowsInPrint = profitBreakdown(targetTrips, 'VEHICLE').rows
+      .sort((a, b) => Number(a.isSubcontract) - Number(b.isSubcontract) ||
+        b.metrics.totalChenhLechSauTru17 - a.metrics.totalChenhLechSauTru17)
+      .map(({ key, label, metrics }) => ({ key, label, ...metrics }));
 
     // Khách hàng lớn nhất trong kỳ in
     const cMap = new Map();
@@ -891,8 +925,7 @@ export default function CorporateFinancialReportView({
     selectedYear,
     monthlyDataList,
     quarterlyDataList,
-    revenueBasis,
-    housePlatesList
+    revenueBasis
   ]);
 
   // Mở Modal In Báo Cáo cho bất kỳ kỳ nào (Cả năm, Quý, hoặc bất kỳ Tháng T1..T12)
@@ -1028,7 +1061,8 @@ export default function CorporateFinancialReportView({
         revenueBasis === 'GOC_CHUA_VAT'
           ? m.metrics.totalCuocGoc
           : m.metrics.totalCuocSauTru17;
-      if (rev > maxBar) maxBar = rev;
+      // Tháng lỗ có chi phí cao hơn doanh thu, phải tính vào mốc cao nhất để cột không tràn khung.
+      maxBar = Math.max(maxBar, rev, m.metrics.totalChiPhiCongTy);
       if (m.metrics.totalCuocGoc > maxCash) maxCash = m.metrics.totalCuocGoc;
     });
     return { maxBar, maxCash };
@@ -1435,11 +1469,10 @@ export default function CorporateFinancialReportView({
               data-testid="cfo-kpi-net-profit"
               className="text-2xl font-bold font-mono text-emerald-700 mt-1.5 tabular-nums"
             >
-              {kpiNetMain >= 0 ? '+' : ''}
-              {formatVnd(kpiNetMain)}
+              <span className={profitColor(kpiNetMain)}>{signedVnd(kpiNetMain)}</span>
             </div>
             <div className="text-[11px] text-slate-500 mt-1 font-mono">
-              BQ / chuyến: <strong>+{formatVnd(kpiProfitPerTrip)}</strong> ({activePeriodMetrics.completedCount}{' '}
+              BQ / chuyến: <strong><span className={profitColor(kpiProfitPerTrip)}>{signedVnd(kpiProfitPerTrip)}</span></strong> ({activePeriodMetrics.completedCount}{' '}
               cuốc)
             </div>
           </div>
@@ -1570,12 +1603,12 @@ export default function CorporateFinancialReportView({
                     }`}
                     title={`${m.fullLabel}: ${m.metrics.completedCount} chuyến\n• Doanh thu: ${formatVnd(
                       rev
-                    )}\n• Chi phí: ${formatVnd(cost)}\n• Chênh lệch: +${formatVnd(
+                    )}\n• Chi phí: ${formatVnd(cost)}\n• Chênh lệch: ${signedVnd(
                       prof
                     )} (Biên ${marginPct}%)`}
                   >
                     {m.hasData && (
-                      <span className="text-[9px] font-mono font-bold text-emerald-700 mb-0.5">
+                      <span className={`text-[9px] font-mono font-bold mb-0.5 ${profitColor(prof)}`}>
                         {marginPct}%
                       </span>
                     )}
@@ -1744,7 +1777,7 @@ export default function CorporateFinancialReportView({
               }`}
             >
               <Truck size={14} />
-              <span>3. Hiệu Suất Đội Xe (Unit Economics)</span>
+              <span>3. Lãi Theo Xe, Tuyến, Khách</span>
             </button>
 
             <button
@@ -2209,27 +2242,45 @@ export default function CorporateFinancialReportView({
         )}
 
         {/* ============================================================ */}
-        {/* TAB 3: HIỆU SUẤT ĐỘI XE (UNIT ECONOMICS PER TRUCK / TRIP) */}
+        {/* TAB 3: LÃI THEO XE, TUYẾN, KHÁCH */}
         {/* ============================================================ */}
         {activeReportTab === 'UNIT_ECONOMICS' && (
-          <div className="p-4 space-y-6">
-            <div>
-              <h3 className="text-sm font-bold text-[#1B365D] uppercase">
-                Bảng Phân Tích Hiệu Suất Đơn Vị Từng Đầu Xe (Unit Economics — Kỳ: {activePeriodLabel})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Đo lường Doanh thu/Chuyến, Lít dầu/Chuyến, Chênh lệch/Chuyến của 6 đầu kéo chủ lực và khối Điều phối xe thuê ngoài.
-              </p>
+          <div className="min-w-0 p-4 space-y-4">
+            <h3 className="text-sm font-bold text-[#1B365D]">Chênh lệch kỳ {activePeriodLabel}</h3>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {dimensions.map(({ id, title }) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`cfo-breakdown-${id.toLowerCase()}`}
+                  aria-pressed={dimension === id}
+                  onClick={() => {
+                    setDimension(id);
+                    setShowAll(false);
+                  }}
+                  className={`rounded-lg border px-2 py-2 font-bold ${
+                    dimension === id ? 'bg-[#1B365D] text-white' : 'bg-white text-slate-700'
+                  }`}
+                >
+                  {title}
+                </button>
+              ))}
+              <select aria-label="Sắp xếp" value={sortBy} onChange={(e) => setSortBy(e.target.value)}
+                className="max-w-full rounded-lg border bg-white p-2 sm:ml-auto">
+                <option value="HIGH">Chênh lệch cao nhất</option>
+                <option value="LOW">Chênh lệch thấp nhất</option>
+                <option value="COUNT">Nhiều chuyến nhất</option>
+              </select>
             </div>
 
-            <div className="ha-table-scroll border border-slate-200 rounded-xl">
+            <div className="ha-table-scroll max-w-full overflow-x-auto border border-slate-200 rounded-xl">
               <table
                 data-testid="cfo-unit-economics-table"
                 className="w-full text-xs border-collapse"
               >
                 <thead>
                   <tr className="bg-[#1B365D] text-white font-bold text-[11px]">
-                    <th className="py-2.5 px-3 text-left">Đầu xe / Khối khai thác</th>
+                    <th className="py-2.5 px-3 text-left">{dimensions.find((d) => d.id === dimension).column}</th>
                     <th className="py-2.5 px-2.5 text-center">Số chuyến</th>
                     <th className="py-2.5 px-3 text-right">Cước gốc (Chưa VAT)</th>
                     <th className="py-2.5 px-3 text-right">Cước sau trừ 17%</th>
@@ -2241,140 +2292,125 @@ export default function CorporateFinancialReportView({
                     </th>
                     <th className="py-2.5 px-2.5 text-right">Biên (%)</th>
                     <th className="py-2.5 px-3 text-right">DT / Chuyến</th>
-                    <th className="py-2.5 px-3 text-right">Lãi / Chuyến</th>
+                    <th className="py-2.5 px-3 text-right">Chênh lệch / chuyến</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {unitEconomicsData.fleetRows.map((r) => (
-                    <tr
-                      key={r.id}
-                      className={
-                        r.category === 'SUBCONTRACT'
-                          ? 'bg-amber-50/50 font-semibold'
-                          : 'hover:bg-slate-50'
-                      }
-                    >
-                      <td className="py-2.5 px-3 font-bold text-slate-900">{r.label}</td>
-                      <td className="py-2.5 px-2.5 text-center font-mono font-bold">
-                        {r.tripsCount}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        {formatVnd(r.cuocGoc)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-[#1B365D] tabular-nums">
-                        {formatVnd(r.cuocSauTru17)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        {r.fuelLiters > 0 ? `${r.fuelLiters.toLocaleString('vi-VN')} L` : '-'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        {formatVnd(r.tollCost)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-900">
-                        {formatVnd(r.totalCost)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-800 bg-emerald-50/40 tabular-nums">
-                        +{formatVnd(r.profitMain)}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-right font-mono font-bold text-[#0D9488] tabular-nums">
-                        {r.marginPct}%
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        {formatVnd(r.revPerTrip)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-emerald-700 tabular-nums">
-                        +{formatVnd(r.profitPerTrip)}
-                      </td>
-                    </tr>
+                  {visibleRows.map((row) => (
+                    <BreakdownRow key={row.key} row={row} basis={revenueBasis} />
                   ))}
+                  {!sortedRows.length && (
+                    <tr><td colSpan={11} className="p-4">Không có chuyến trong kỳ đang chọn.</td></tr>
+                  )}
                 </tbody>
+                {sortedRows.length > 0 && (
+                  <tfoot>
+                    <BreakdownRow total basis={revenueBasis} row={{
+                      label: 'Tổng',
+                      metrics: breakdown.total,
+                      unallocatedCount: sortedRows.reduce((sum, row) => sum + row.unallocatedCount, 0)
+                    }} />
+                  </tfoot>
+                )}
               </table>
             </div>
+            {visibleRows.length < sortedRows.length && (
+              <button type="button" className="text-xs font-bold text-blue-800" onClick={() => setShowAll(true)}>
+                Xem tất cả ({sortedRows.length})
+              </button>
+            )}
+            <p className="text-xs text-slate-600">
+              {revenueBasis === 'GOC_CHUA_VAT'
+                ? 'Chênh lệch tạm tính theo cước gốc chưa VAT sau trừ chi phí, chưa trừ lương.'
+                : 'Chênh lệch tạm tính sau trừ 17% và chi phí, chưa trừ lương.'}
+            </p>
 
             {/* Bảng theo dõi riêng 12 tháng của đầu xe chủ lực (15H00266 hoặc chọn xe bất kỳ) */}
-            <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-xs font-bold uppercase text-[#1B365D]">
-                    Bảng Theo Dõi P&L 12 Tháng Của Đầu Xe Chủ Lực: {focusedTruckPlate} (Năm {selectedYear})
-                  </h4>
-                  <p className="text-[11px] text-slate-500">
-                    Chọn biển số xe bất kỳ để xem biến động sản lượng, doanh thu, dầu cấp và chênh lệch 12 tháng của xe đó
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {housePlatesList.map((plate) => (
-                    <button
-                      key={plate}
-                      type="button"
-                      onClick={() => setFocusedTruckPlate(plate)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold cursor-pointer transition-all ${
-                        focusedTruckPlate === plate
-                          ? 'bg-[#1B365D] text-white'
-                          : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'
-                      }`}
-                    >
-                      {plate}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="ha-table-scroll bg-white border border-slate-200 rounded-xl">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-800 text-white font-bold text-[11px]">
-                      <th className="py-2 px-3 text-left">Tháng</th>
-                      <th className="py-2 px-2.5 text-center">Số chuyến</th>
-                      <th className="py-2 px-3 text-right">Cước gốc</th>
-                      <th className="py-2 px-3 text-right">Cước sau trừ 17%</th>
-                      <th className="py-2 px-3 text-right">Lít dầu cấp</th>
-                      <th className="py-2 px-3 text-right">Tiền đường BOT</th>
-                      <th className="py-2 px-3 text-right">Nâng hạ & PS</th>
-                      <th className="py-2 px-3 text-right">Tổng chi phí</th>
-                      <th className="py-2 px-3 text-right">Chênh lệch tạm tính</th>
-                      <th className="py-2 px-2.5 text-right">Biên (%)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {unitEconomicsData.truck12Months.map((tm) => (
-                      <tr key={tm.monthCode} className="hover:bg-slate-50">
-                        <td className="py-2 px-3 font-bold">
-                          Tháng {tm.monthCode}/{selectedYear}
-                        </td>
-                        <td className="py-2 px-2.5 text-center font-mono font-bold">
-                          {tm.tripsCount}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
-                          {formatVnd(tm.cuocGoc)}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono font-semibold text-[#1B365D] tabular-nums">
-                          {formatVnd(tm.cuocSauTru17)}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
-                          {tm.fuelLiters > 0 ? `${tm.fuelLiters.toLocaleString('vi-VN')} L` : '-'}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
-                          {formatVnd(tm.tollCost)}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
-                          {formatVnd(tm.liftAndOther)}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums text-amber-900">
-                          {formatVnd(tm.totalCost)}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700 tabular-nums">
-                          {tm.tripsCount > 0 ? `+${formatVnd(tm.profitMain)}` : '0 ₫'}
-                        </td>
-                        <td className="py-2 px-2.5 text-right font-mono tabular-nums">
-                          {tm.marginPct}%
-                        </td>
-                      </tr>
+            {dimension === 'VEHICLE' && activePeriodTrips.length > 0 && (
+              <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase text-[#1B365D]">
+                      Bảng Theo Dõi P&L 12 Tháng Của Đầu Xe Chủ Lực: {focusedTruckPlate} (Năm {selectedYear})
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Chọn biển số xe bất kỳ để xem biến động sản lượng, doanh thu, dầu cấp và chênh lệch 12 tháng của xe đó
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {housePlatesList.map((plate) => (
+                      <button
+                        key={plate}
+                        type="button"
+                        onClick={() => setFocusedTruckPlate(plate)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold cursor-pointer transition-all ${
+                          focusedTruckPlate === plate
+                            ? 'bg-[#1B365D] text-white'
+                            : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {plate}
+                      </button>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                </div>
+
+                <div className="ha-table-scroll bg-white border border-slate-200 rounded-xl">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-800 text-white font-bold text-[11px]">
+                        <th className="py-2 px-3 text-left">Tháng</th>
+                        <th className="py-2 px-2.5 text-center">Số chuyến</th>
+                        <th className="py-2 px-3 text-right">Cước gốc</th>
+                        <th className="py-2 px-3 text-right">Cước sau trừ 17%</th>
+                        <th className="py-2 px-3 text-right">Lít dầu cấp</th>
+                        <th className="py-2 px-3 text-right">Tiền đường BOT</th>
+                        <th className="py-2 px-3 text-right">Nâng hạ & PS</th>
+                        <th className="py-2 px-3 text-right">Tổng chi phí</th>
+                        <th className="py-2 px-3 text-right">Chênh lệch tạm tính</th>
+                        <th className="py-2 px-2.5 text-right">Biên (%)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {truck12Months.map((tm) => (
+                        <tr key={tm.monthCode} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-bold">
+                            Tháng {tm.monthCode}/{selectedYear}
+                          </td>
+                          <td className="py-2 px-2.5 text-center font-mono font-bold">
+                            {tm.tripsCount}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {formatVnd(tm.cuocGoc)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono font-semibold text-[#1B365D] tabular-nums">
+                            {formatVnd(tm.cuocSauTru17)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {tm.fuelLiters > 0 ? `${tm.fuelLiters.toLocaleString('vi-VN')} L` : '-'}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {formatVnd(tm.tollCost)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {formatVnd(tm.liftAndOther)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-amber-900">
+                            {formatVnd(tm.totalCost)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                            <span className={profitColor(tm.profitMain)}>{signedVnd(tm.profitMain)}</span>
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono tabular-nums">
+                            {tm.marginPct == null ? '—' : `${tm.marginPct}%`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 
@@ -2714,7 +2750,7 @@ export default function CorporateFinancialReportView({
                       4. Chênh lệch tạm tính (MS.60)
                     </div>
                     <div className="text-sm font-bold font-mono text-emerald-900 mt-0.5">
-                      +{formatVnd(printReportTarget.metrics.totalChenhLechSauTru17)}
+                      <span className={profitColor(printReportTarget.metrics.totalChenhLechSauTru17)}>{signedVnd(printReportTarget.metrics.totalChenhLechSauTru17)}</span>
                     </div>
                     <div className="text-[10px] text-slate-600">
                       Còn phải thu AR: {formatTrieuDong(printReportTarget.metrics.totalConPhaiThuKhach)}
@@ -2883,7 +2919,7 @@ export default function CorporateFinancialReportView({
                               {formatVnd(m.metrics.totalChiPhiCongTy)}
                             </td>
                             <td className="border border-slate-300 py-1 px-1.5 text-right font-mono font-bold">
-                              +{formatVnd(m.metrics.totalChenhLechSauTru17)}
+                              <span className={profitColor(m.metrics.totalChenhLechSauTru17)}>{signedVnd(m.metrics.totalChenhLechSauTru17)}</span>
                             </td>
                             <td className="border border-slate-300 py-1 px-1.5 text-right font-mono">
                               {formatVnd(m.metrics.totalConPhaiThuKhach)}
@@ -2925,7 +2961,7 @@ export default function CorporateFinancialReportView({
                             {formatVnd(annualSummary.metrics.totalChiPhiCongTy)}
                           </td>
                           <td className="border border-slate-300 py-1.5 px-1.5 text-right font-mono">
-                            +{formatVnd(annualSummary.metrics.totalChenhLechSauTru17)}
+                            <span className={profitColor(annualSummary.metrics.totalChenhLechSauTru17)}>{signedVnd(annualSummary.metrics.totalChenhLechSauTru17)}</span>
                           </td>
                           <td className="border border-slate-300 py-1.5 px-1.5 text-right font-mono">
                             {formatVnd(annualSummary.metrics.totalConPhaiThuKhach)}
@@ -2966,7 +3002,7 @@ export default function CorporateFinancialReportView({
                           </thead>
                           <tbody>
                             {printReportTarget.fleetRowsInPrint.map((fr) => (
-                              <tr key={fr.label}>
+                              <tr key={fr.key}>
                                 <td className="border border-slate-300 py-1 px-1.5 font-bold">
                                   {fr.label}
                                 </td>
@@ -2980,7 +3016,9 @@ export default function CorporateFinancialReportView({
                                   {formatVnd(fr.totalChiPhiCongTy)}
                                 </td>
                                 <td className="border border-slate-300 py-1 px-1.5 text-right font-mono font-bold">
-                                  +{formatVnd(fr.totalChenhLechSauTru17)}
+                                  <span className={profitColor(fr.totalChenhLechSauTru17)}>
+                                    {signedVnd(fr.totalChenhLechSauTru17)}
+                                  </span>
                                 </td>
                               </tr>
                             ))}
@@ -3070,18 +3108,7 @@ export default function CorporateFinancialReportView({
                       </thead>
                       <tbody>
                         {printReportTarget.targetTrips.map((t, idx) => {
-                          const f = computeTripFinancials({
-                            base_revenue: t.cuoc_goc ?? t.base_revenue ?? t.cuoc_vao ?? 0,
-                            lift_on_fee: t.phi_nang ?? t.lift_on_fee ?? 0,
-                            lift_off_fee: t.phi_ha ?? t.lift_off_fee ?? 0,
-                            port_fee: t.port_fee ?? 0,
-                            fuel_liters: t.dau_liters ?? t.dau_lit ?? 0,
-                            fuel_unit_price: t.don_gia_dau ?? t.fuel_unit_price ?? null,
-                            fuel_cost: t.tien_dau ?? t.fuel_cost ?? null,
-                            toll_fee: t.tien_duong ?? t.toll_fee ?? 0,
-                            subcontractor_cost: t.cuoc_ra ?? t.subcontractor_cost ?? 0,
-                            other_costs: t.phat_sinh ?? t.other_costs ?? 0
-                          });
+                          const f = computeAggregateMetrics([t]);
                           return (
                             <tr key={t.id || idx}>
                               <td className="border border-slate-300 py-0.5 px-1 text-center font-mono">
@@ -3105,16 +3132,16 @@ export default function CorporateFinancialReportView({
                                   : t.vehicle_plate}
                               </td>
                               <td className="border border-slate-300 py-0.5 px-1 text-right font-mono">
-                                {formatVnd(f.cuoc_goc)}
+                                {formatVnd(f.totalCuocGoc)}
                               </td>
                               <td className="border border-slate-300 py-0.5 px-1 text-right font-mono">
-                                {formatVnd(f.cuoc_sau_tru_17)}
+                                {formatVnd(f.totalCuocSauTru17)}
                               </td>
                               <td className="border border-slate-300 py-0.5 px-1 text-right font-mono">
-                                {formatVnd(f.chi_phi_cong_ty)}
+                                {formatVnd(f.totalChiPhiCongTy)}
                               </td>
                               <td className="border border-slate-300 py-0.5 px-1 text-right font-mono font-bold">
-                                {formatVnd(f.cuoc_sau_tru_17 - f.chi_phi_cong_ty)}
+                                <span className={profitColor(f.totalChenhLechSauTru17)}>{signedVnd(f.totalChenhLechSauTru17)}</span>
                               </td>
                             </tr>
                           );

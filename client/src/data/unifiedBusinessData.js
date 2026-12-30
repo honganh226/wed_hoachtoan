@@ -14,6 +14,16 @@ export const formatVnd = (amount) => {
   return new Intl.NumberFormat('vi-VN').format(amount) + ' đ';
 };
 
+export function signedVnd(amount, format = formatVnd) {
+  if (amount == null || Number.isNaN(amount)) return '—';
+  const sign = amount > 0 ? '+' : amount < 0 ? '−' : '';
+  return sign + format(Math.abs(amount));
+}
+
+export function profitColor(amount) {
+  return amount > 0 ? 'text-emerald-700' : amount < 0 ? 'text-red-700' : 'text-slate-500';
+}
+
 export const formatTrieuDong = (amount) => {
   if (amount === undefined || amount === null) return '0 tr đ';
   const valInMil = amount / 1000000;

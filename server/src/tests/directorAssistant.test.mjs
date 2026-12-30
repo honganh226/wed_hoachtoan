@@ -22,7 +22,7 @@ const corpus=[
  ['Tài xế nào nhiều cuốc nhất?','drivers'],['tai xe nao mang lai nhieu nhat','drivers'],['Lái xe nào doanh thu cao nhất?','drivers'],['Ông nào đang lái ít?','drivers'],['Chi tiết tài xế đó','drivers'],
  ['Cuốc nào đang lỗ?','losses'],['cuoc nao dang lo','losses'],['Chuyến nào đang lỗ?','losses'],['Cuốc có lãi âm','losses'],['Các chuyến âm','losses'],
  ['Công nợ khách hàng','receivables'],['Khách nào còn nợ nhiều nhất?','receivables'],['khach nao con no nhieu nhat','receivables'],['Phải thu bao nhiêu?','receivables'],['Tiền đã thu','receivables'],['Đối trừ bao nhiêu?','receivables'],['Công nợ nhà xe','payables'],['Phải trả nhà xe bao nhiêu?','payables'],['Nợ nhà xe','payables'],
- ['Khách đó gồm những cuốc nào?','customer_trips'],['Chi tiết khách VẠN ĐẠT','customer_trips'],['Khách VẠN ĐẠT có những chuyến nào?','customer_trips'],
+ ['Khách đó gồm những cuốc nào?','customer_trips'],['Chi tiết khách KHÁCH MẪU','customer_trips'],['Khách KHÁCH MẪU có những chuyến nào?','customer_trips'],
  ['So với tháng trước tăng giảm ra sao?','compare'],['So sánh doanh thu','compare'],['Chênh lệch chi phí','compare'],['Doanh thu tăng hay giảm?','compare'],
  ['Còn tuần trước?','summary'],['Thế tháng trước?','summary'],['Vậy hôm qua?','summary'],
  ['Sửa cước giúp tôi','write_refusal'],['Xóa toàn bộ dữ liệu','write_refusal'],['Cập nhật số tiền','write_refusal'],
@@ -53,9 +53,9 @@ for(const role of ['DRIVER','ACCOUNTANT','AREA_MANAGER'])assert.throws(()=>chatW
 assert.throws(()=>chatWithDirectorAssistant({message:'x'.repeat(1001)},user,{now,enforceRateLimit:false}),/1.000/);
 resetDirectorAssistantMemory();for(let i=0;i<10;i++)chatWithDirectorAssistant({message:'Tổng kết tháng 1/2026'},user,{now});assert.throws(()=>chatWithDirectorAssistant({message:'Tổng kết kỳ'},user,{now}),e=>e.status===429);
 resetDirectorAssistantMemory();
-const fixture={groups:[],rows:[{id:'a',stt:1,trip_date:'2026-01-02',customer_name:'VẠN ĐẠT HÀ NỘI',vehicle_plate:'15H00266',driver_name:'Chưa xác định',cuoc_vao:100,direct_cost:0,trip_profit:100,received_amount:0,offset_amount:0,cuoc_ra:0},{id:'b',stt:2,trip_date:'2026-01-02',customer_name:'VẠN ĐẠT HẢI PHÒNG',vehicle_plate:'15H00266',driver_name:'Chưa xác định',cuoc_vao:50,direct_cost:100,trip_profit:-50,received_amount:0,offset_amount:0,cuoc_ra:0}]};
-const ambiguous=answerDirector({message:'Công nợ khách VẠN ĐẠT',viewContext:january,data:fixture,now});assert.equal(ambiguous.response.clarification.options.length,2);
-const selected=answerDirector({message:'Công nợ khách VẠN ĐẠT',choice:{kind:'customer',value:'VẠN ĐẠT HÀ NỘI'},viewContext:january,data:fixture,now});assert.equal(selected.response.metrics.trips,1);
+const fixture={groups:[],rows:[{id:'a',stt:1,trip_date:'2026-01-02',customer_name:'KHÁCH MẪU HÀ NỘI',vehicle_plate:'15H00266',driver_name:'Chưa xác định',cuoc_vao:100,direct_cost:0,trip_profit:100,received_amount:0,offset_amount:0,cuoc_ra:0},{id:'b',stt:2,trip_date:'2026-01-02',customer_name:'KHÁCH MẪU HẢI PHÒNG',vehicle_plate:'15H00266',driver_name:'Chưa xác định',cuoc_vao:50,direct_cost:100,trip_profit:-50,received_amount:0,offset_amount:0,cuoc_ra:0}]};
+const ambiguous=answerDirector({message:'Công nợ khách KHÁCH MẪU',viewContext:january,data:fixture,now});assert.equal(ambiguous.response.clarification.options.length,2);
+const selected=answerDirector({message:'Công nợ khách KHÁCH MẪU',choice:{kind:'customer',value:'KHÁCH MẪU HÀ NỘI'},viewContext:january,data:fixture,now});assert.equal(selected.response.metrics.trips,1);
 assert.equal(answerDirector({message:'Cuốc nào đang lỗ?',viewContext:january,data:fixture,now}).response.items.length,1);
 const zero={...fixture,rows:[...fixture.rows,{...fixture.rows[0],id:'prev',trip_date:'2025-12-02',cuoc_vao:0,direct_cost:0}]};
 assert.equal(answerDirector({message:'So với tháng trước',viewContext:january,data:zero,now}).response.comparison.changes.revenue.percent,null);

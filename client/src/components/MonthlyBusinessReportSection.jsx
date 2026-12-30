@@ -17,9 +17,8 @@ import {
   ArrowUpRight,
   Check
 } from 'lucide-react';
-import { formatVnd, formatTrieuDong } from '../data/unifiedBusinessData';
+import { formatVnd, formatTrieuDong, profitColor, signedVnd } from '../data/unifiedBusinessData.js';
 import {
-  computeTripFinancials,
   computeAggregateMetrics,
   getTripAccountingMonth
 } from '../utils/tripFinancials.js';
@@ -114,6 +113,7 @@ export default function MonthlyBusinessReportSection({
       activeMonthsCount
     };
   }, [scopeFilteredTrips, monthlyReports]);
+  const averageProfit = Math.round(yearlyMetrics.totalChenhLechSauTru17 / yearlyMetrics.activeMonthsCount);
 
   // Danh sách các tháng hiển thị trên bảng theo bộ lọc hideEmptyMonths
   const visibleMonthlyReports = useMemo(() => {
@@ -127,6 +127,7 @@ export default function MonthlyBusinessReportSection({
     monthlyReports.forEach((m) => {
       if (m.metrics.totalCuocSauTru17 > maxVal) maxVal = m.metrics.totalCuocSauTru17;
       if (m.metrics.totalCuocCoVat > maxVal) maxVal = m.metrics.totalCuocCoVat;
+      if (m.metrics.totalChiPhiCongTy > maxVal) maxVal = m.metrics.totalChiPhiCongTy;
     });
     return maxVal;
   }, [monthlyReports]);
@@ -155,7 +156,7 @@ export default function MonthlyBusinessReportSection({
     targetTrips
       .filter((t) => !t.is_subcontractor)
       .forEach((t) => {
-        const p = t.vehicle_plate || t.so_xe;
+        const p = String(t.vehicle_plate || t.so_xe || '').trim();
         if (p && p !== 'Xe ngoài' && p !== 'ĐÃ TT' && p !== 'MẸ ĐÃ TT') {
           platesSet.add(p);
         }
@@ -164,7 +165,7 @@ export default function MonthlyBusinessReportSection({
       .sort()
       .map((plate) => {
         const pTrips = targetTrips.filter(
-          (t) => !t.is_subcontractor && (t.vehicle_plate === plate || t.so_xe === plate)
+          (t) => !t.is_subcontractor && String(t.vehicle_plate || t.so_xe || '').trim() === plate
         );
         return {
           plate,
@@ -537,15 +538,15 @@ export default function MonthlyBusinessReportSection({
                         m.metrics.totalCuocSauTru17
                       )}\n• Chi phí công ty: ${formatVnd(
                         m.metrics.totalChiPhiCongTy
-                      )}\n• Chênh lệch tạm tính: +${formatVnd(m.metrics.totalChenhLechSauTru17)}`}
+                      )}\n• Chênh lệch tạm tính: ${signedVnd(m.metrics.totalChenhLechSauTru17)}`}
                     >
                       {/* Số liệu tóm tắt trên đỉnh cột */}
                       <div className="text-[10px] font-mono font-bold text-blue-800 leading-tight">
                         {m.hasData ? formatTrieuDong(m.metrics.totalCuocSauTru17) : '-'}
                       </div>
-                      <div className="text-[9px] font-mono text-emerald-700 font-semibold mb-1">
+                      <div className={`text-[9px] font-mono font-semibold mb-1 ${profitColor(m.metrics.totalChenhLechSauTru17)}`}>
                         {m.hasData
-                          ? `+${formatTrieuDong(m.metrics.totalChenhLechSauTru17)}`
+                          ? signedVnd(m.metrics.totalChenhLechSauTru17, formatTrieuDong)
                           : ''}
                       </div>
 
@@ -751,8 +752,7 @@ export default function MonthlyBusinessReportSection({
                         {m.hasData ? (
                           <div>
                             <span>
-                              {mt.totalChenhLechSauTru17 >= 0 ? '+' : ''}
-                              {formatVnd(mt.totalChenhLechSauTru17)}
+                              <span className={profitColor(mt.totalChenhLechSauTru17)}>{signedVnd(mt.totalChenhLechSauTru17)}</span>
                             </span>
                             <span className="block text-[10px] font-normal text-emerald-700">
                               ({m.marginRate}% cước)
@@ -893,7 +893,7 @@ export default function MonthlyBusinessReportSection({
                     {formatVnd(yearlyMetrics.totalChiPhiCongTy)}
                   </td>
                   <td className="py-3 px-3 text-right font-mono text-emerald-900 bg-emerald-100/60">
-                    +{formatVnd(yearlyMetrics.totalChenhLechSauTru17)}
+                    <span className={profitColor(yearlyMetrics.totalChenhLechSauTru17)}>{signedVnd(yearlyMetrics.totalChenhLechSauTru17)}</span>
                   </td>
                   <td className="py-3 px-3 text-right font-mono text-rose-800">
                     {formatVnd(yearlyMetrics.totalConPhaiThuKhach)}
@@ -981,11 +981,7 @@ export default function MonthlyBusinessReportSection({
                     )}
                   </td>
                   <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-800">
-                    +{formatVnd(
-                      Math.round(
-                        yearlyMetrics.totalChenhLechSauTru17 / yearlyMetrics.activeMonthsCount
-                      )
-                    )}
+                    <span className={profitColor(averageProfit)}>{signedVnd(averageProfit)}</span>
                   </td>
                   <td className="py-2 px-3 text-right font-mono">
                     {formatVnd(
@@ -1082,7 +1078,7 @@ export default function MonthlyBusinessReportSection({
                     </div>
                     <div className="flex justify-between font-bold text-emerald-800 bg-emerald-50/70 px-2 py-1.5 rounded border border-emerald-200">
                       <span className="font-sans">Chênh lệch tạm tính:</span>
-                      <span>+{formatVnd(mt.totalChenhLechSauTru17)}</span>
+                      <span className={profitColor(mt.totalChenhLechSauTru17)}>{signedVnd(mt.totalChenhLechSauTru17)}</span>
                     </div>
                     <div className="flex justify-between text-slate-600 pt-1 text-[11px]">
                       <span className="font-sans">Dư nợ cước / Phơi trả hộ:</span>
@@ -1319,7 +1315,7 @@ export default function MonthlyBusinessReportSection({
                     4. Chênh lệch tạm tính (Chưa lương)
                   </div>
                   <div className="text-base font-bold font-mono text-emerald-900 mt-1">
-                    +{formatVnd(printTargetData.targetMetrics.totalChenhLechSauTru17)}
+                    <span className={profitColor(printTargetData.targetMetrics.totalChenhLechSauTru17)}>{signedVnd(printTargetData.targetMetrics.totalChenhLechSauTru17)}</span>
                   </div>
                   <div className="text-[10px] text-slate-600 mt-0.5">
                     Dư nợ cước: {formatTrieuDong(printTargetData.targetMetrics.totalConPhaiThuKhach)}
@@ -1478,7 +1474,7 @@ export default function MonthlyBusinessReportSection({
                                 {formatVnd(mt.totalChiPhiCongTy)}
                               </td>
                               <td className="border border-slate-300 py-1 px-2 text-right font-mono font-bold text-emerald-800">
-                                +{formatVnd(mt.totalChenhLechSauTru17)}
+                                <span className={profitColor(mt.totalChenhLechSauTru17)}>{signedVnd(mt.totalChenhLechSauTru17)}</span>
                               </td>
                               <td className="border border-slate-300 py-1 px-2 text-right font-mono">
                                 {formatVnd(mt.totalConPhaiThuKhach)}
@@ -1532,7 +1528,7 @@ export default function MonthlyBusinessReportSection({
                             {formatVnd(yearlyMetrics.totalChiPhiCongTy)}
                           </td>
                           <td className="border border-slate-300 py-1.5 px-2 text-right font-mono text-emerald-800">
-                            +{formatVnd(yearlyMetrics.totalChenhLechSauTru17)}
+                            <span className={profitColor(yearlyMetrics.totalChenhLechSauTru17)}>{signedVnd(yearlyMetrics.totalChenhLechSauTru17)}</span>
                           </td>
                           <td className="border border-slate-300 py-1.5 px-2 text-right font-mono">
                             {formatVnd(yearlyMetrics.totalConPhaiThuKhach)}
@@ -1596,7 +1592,7 @@ export default function MonthlyBusinessReportSection({
                                 : '-'}
                             </td>
                             <td className="border border-slate-300 py-1 px-2 text-right font-mono font-bold text-emerald-800">
-                              +{formatVnd(tr.totalChenhLechSauTru17)}
+                              <span className={profitColor(tr.totalChenhLechSauTru17)}>{signedVnd(tr.totalChenhLechSauTru17)}</span>
                             </td>
                           </tr>
                         ))}
@@ -1644,7 +1640,7 @@ export default function MonthlyBusinessReportSection({
                               {formatVnd(sr.totalCuocRa)}
                             </td>
                             <td className="border border-slate-300 py-1 px-2 text-right font-mono font-bold text-emerald-800">
-                              +{formatVnd(sr.totalChenhLechSauTru17)}
+                              <span className={profitColor(sr.totalChenhLechSauTru17)}>{signedVnd(sr.totalChenhLechSauTru17)}</span>
                             </td>
                           </tr>
                         ))}
@@ -1693,18 +1689,7 @@ export default function MonthlyBusinessReportSection({
                       </thead>
                       <tbody>
                         {printTargetData.targetTrips.map((t, idx) => {
-                          const f = computeTripFinancials({
-                            base_revenue: t.cuoc_goc ?? t.base_revenue ?? t.cuoc_vao ?? 0,
-                            lift_on_fee: t.phi_nang ?? t.lift_on_fee ?? 0,
-                            lift_off_fee: t.phi_ha ?? t.lift_off_fee ?? 0,
-                            port_fee: t.port_fee ?? 0,
-                            fuel_liters: t.dau_liters ?? t.dau_lit ?? t.fuel_liters ?? 0,
-                            fuel_unit_price: t.don_gia_dau ?? t.fuel_unit_price ?? null,
-                            fuel_cost: t.tien_dau ?? t.fuel_cost ?? null,
-                            toll_fee: t.tien_duong ?? t.toll_fee ?? 0,
-                            subcontractor_cost: t.cuoc_ra ?? t.subcontractor_cost ?? 0,
-                            other_costs: t.phat_sinh ?? t.other_costs ?? 0
-                          });
+                          const f = computeAggregateMetrics([t]);
                           return (
                             <tr key={t.id || idx}>
                               <td className="border border-slate-300 py-1 px-1.5 text-center font-mono">
@@ -1726,16 +1711,16 @@ export default function MonthlyBusinessReportSection({
                                   : t.vehicle_plate}
                               </td>
                               <td className="border border-slate-300 py-1 px-2 text-right font-mono">
-                                {formatVnd(f.cuoc_goc)}
+                                {formatVnd(f.totalCuocGoc)}
                               </td>
                               <td className="border border-slate-300 py-1 px-2 text-right font-mono text-blue-800 font-semibold">
-                                {formatVnd(f.cuoc_sau_tru_17)}
+                                {formatVnd(f.totalCuocSauTru17)}
                               </td>
                               <td className="border border-slate-300 py-1 px-2 text-right font-mono">
-                                {formatVnd(f.chi_phi_cong_ty)}
+                                {formatVnd(f.totalChiPhiCongTy)}
                               </td>
                               <td className="border border-slate-300 py-1 px-2 text-right font-mono font-bold text-emerald-800">
-                                +{formatVnd(f.cuoc_sau_tru_17 - f.chi_phi_cong_ty)}
+                                <span className={profitColor(f.totalChenhLechSauTru17)}>{signedVnd(f.totalChenhLechSauTru17)}</span>
                               </td>
                             </tr>
                           );
