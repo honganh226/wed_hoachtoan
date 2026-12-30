@@ -1125,6 +1125,8 @@ export default function App() {
         {(activeTab === 'trips' || activeTab === 'all') && (
           <div className="space-y-5 animate-fade-in">
             <TripsListView
+              key={isAreaManager ? [currentUser.username, currentUser.area_id, activeTab].join('/') : undefined}
+              role={currentUser?.role}
               assistantFocus={assistantFocus}
               onAssistantFocusConsumed={() => setAssistantFocus(null)}
               onAssistantContext={setAssistantContext}

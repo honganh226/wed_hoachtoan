@@ -106,7 +106,9 @@ Codex viết phần lớn mã, Antigravity viết một phần giao diện, Clau
 
 **Soát lại giao diện (tối 30/12):** Antigravity soát, Claude kiểm. Giữ mã chống trùng khi đóng form giữa chừng rồi gửi lại; ảnh phơi mở được cho chuyến ngoài danh sách; trạng thái thu để trống không hiện là đã thanh toán; Escape không đóng hai lớp cùng lúc; hàng đợi mất mạng gửi đúng kiểu JSON. 26/26 file test và build đạt. Đã mở đủ các tab của kế toán trên trình duyệt.
 
-**Lỗi còn mở:** quản lý khu mở tab chuyến xe thì danh sách trống, vì `GET /business/trips` chỉ cho giám đốc và kế toán (có từ trước đợt sửa). Thư ký cũng có tab này và dùng cùng đường gọi. Chờ chủ dự án chọn vai nào được xem số tiền nào.
+**Quản lý khu xem danh sách chuyến:** `GET /business/trips` nay cho quản lý khu, máy chủ chỉ trả chuyến thuộc khu của họ; các báo cáo khác trong `/business` vẫn đóng. Trên màn hình, khoản trừ 17%, cước sau trừ 17% và chênh lệch được che, bấm một lần là hiện (theo ý chủ dự án); đây là che trên màn hình, dữ liệu vẫn được gửi về máy họ. Nút ghi nhận/thu hoàn phơi ẩn với vai này. Không đổi công thức, không đổi cấu trúc dữ liệu. Test mới `quanLyKhu20261230`; 27/27 file test và build đạt; đã bấm thử ở cỡ máy tính và điện thoại.
+
+**Lỗi còn mở:** thư ký mở tab Chuyến xe cũng trống vì cùng đường gọi (đã thấy trên trình duyệt, có từ trước). Chờ chủ dự án chọn thư ký được xem gì.
 
 **Chưa kiểm:** iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
 

@@ -19,6 +19,9 @@ import PhoiRefundModal from './PhoiRefundModal.jsx';
 
 import { useModalEscape } from '../hooks/useModalEscape.js';
 export default function TripDetailDrawer({
+  isAreaManager,
+  revealButton,
+  hideButton,
   selectedTrip,
   onClose,
   onPrev,
@@ -208,6 +211,7 @@ export default function TripDetailDrawer({
                 <Coins className="w-3.5 h-3.5 text-indigo-600" />
                 <span>7 Chỉ Tiêu Tài Chính Chuyến (Chuẩn Hóa Cước Gốc Chưa VAT • VAT 8% • Trừ 17%)</span>
               </span>
+              {hideButton}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -235,14 +239,14 @@ export default function TripDetailDrawer({
               <div className="p-2.5 bg-amber-50/70 rounded-lg border border-amber-200 shadow-2xs">
                 <span className="text-[10px] text-amber-800 font-medium block">4. Khoản trừ 17% nội bộ</span>
                 <span className="text-sm font-bold font-mono text-amber-900 block mt-0.5">
-                  −{formatVnd(fin.khoan_tru_17)}
+                  {revealButton || <>−{formatVnd(fin.khoan_tru_17)}</>}
                 </span>
               </div>
 
               <div className="p-2.5 bg-blue-50/70 rounded-lg border border-blue-200 shadow-2xs">
                 <span className="text-[10px] text-blue-700 font-semibold block">5. Cước sau trừ 17% (×0,83)</span>
                 <span className="text-sm font-extrabold font-mono text-blue-800 block mt-0.5">
-                  {formatVnd(fin.cuoc_sau_tru_17)}
+                  {revealButton || formatVnd(fin.cuoc_sau_tru_17)}
                 </span>
               </div>
 
@@ -262,11 +266,11 @@ export default function TripDetailDrawer({
                 </div>
                 <div className="text-[10px] text-emerald-700 mt-0.5">
                   Chưa trừ lương • Không trừ tiền phơi trả hộ • Đối chiếu trước trừ 17% (Cước gốc − Chi phí):{' '}
-                  <strong className="text-emerald-950 font-mono">{formatVnd(fin.chenh_lech_truoc_tru_goc)}</strong>
+                  <strong className="text-emerald-950 font-mono">{revealButton || formatVnd(fin.chenh_lech_truoc_tru_goc)}</strong>
                 </div>
               </div>
               <div className="text-right">
-                {pendingAllocation ? (
+                {revealButton ? revealButton : pendingAllocation ? (
                   <span className="text-xs font-bold font-mono text-indigo-700 bg-indigo-100/80 px-2.5 py-1 rounded-md border border-indigo-200">
                     Theo nhóm ô gộp
                   </span>
@@ -436,23 +440,25 @@ export default function TripDetailDrawer({
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setPhoiModalMode(phoiAdvanceAmount > 0 ? 'REFUND' : 'CREATE');
-                  setPhoiModalOpen(true);
-                }}
-                className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-2xs flex items-center gap-1 cursor-pointer"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>
-                  {phoiAdvanceAmount > 0
-                    ? fin.phoi_con_phai_thu > 0
-                      ? 'Thu Hoàn Phơi / Đổi Ngày Hẹn'
-                      : 'Xem Lịch Sử Hoàn Phơi'
-                    : '+ Ghi Nhận Tiền Phơi Trả Hộ'}
-                </span>
-              </button>
+              {!isAreaManager && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhoiModalMode(phoiAdvanceAmount > 0 ? 'REFUND' : 'CREATE');
+                    setPhoiModalOpen(true);
+                  }}
+                  className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-2xs flex items-center gap-1 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    {phoiAdvanceAmount > 0
+                      ? fin.phoi_con_phai_thu > 0
+                        ? 'Thu Hoàn Phơi / Đổi Ngày Hẹn'
+                        : 'Xem Lịch Sử Hoàn Phơi'
+                      : '+ Ghi Nhận Tiền Phơi Trả Hộ'}
+                  </span>
+                </button>
+              )}
             </div>
 
             {phoiAdvanceAmount > 0 ? (
@@ -484,7 +490,7 @@ export default function TripDetailDrawer({
               </div>
             ) : (
               <div className="text-[11px] text-purple-800 bg-white/80 p-2.5 rounded-lg border border-purple-100">
-                Chuyến xe này chưa phát sinh khoản tiền phơi trả hộ. Bấm <b>&quot;+ Ghi Nhận Tiền Phơi Trả Hộ&quot;</b> nếu cần theo dõi hoàn tiền phơi.
+                Chuyến xe này chưa phát sinh khoản tiền phơi trả hộ.{!isAreaManager && <> Bấm <b>&quot;+ Ghi Nhận Tiền Phơi Trả Hộ&quot;</b> nếu cần theo dõi hoàn tiền phơi.</>}
               </div>
             )}
           </div>

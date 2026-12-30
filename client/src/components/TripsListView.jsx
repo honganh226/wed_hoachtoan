@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
+  Eye,
   Search,
   Filter,
   Calendar,
@@ -127,6 +128,7 @@ export function mapTripData(raw = {}, groupsMap = new Map()) {
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 200];
 
 export default function TripsListView({
+  role,
   assistantFocus,
   onAssistantFocusConsumed,
   onAssistantContext,
@@ -134,6 +136,10 @@ export default function TripsListView({
   onOpenEirModal,
   onOpenExcelImport
 }) {
+  const isAreaManager = role === 'AREA_MANAGER';
+  const [revealed, setRevealed] = useState(false);
+  const masked = isAreaManager && !revealed;
+
   // 1. Dữ liệu nguồn
   const [tripsData, setTripsData] = useState([]);
   const [groupsData, setGroupsData] = useState([]);
@@ -155,6 +161,32 @@ export default function TripsListView({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
+  const revealButton = masked && (
+    <button
+      type="button"
+      aria-label="Hiện tất cả số tiền đang ẩn"
+      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-lg px-1 text-sm text-slate-700 hover:bg-slate-100"
+      onClick={(e) => {
+        e.stopPropagation();
+        setRevealed(true);
+      }}
+    >
+      •••••• <Eye className="w-4 h-4" aria-hidden="true" />
+    </button>
+  );
+  const hideButton = isAreaManager && revealed && (
+    <button
+      type="button"
+      className="min-h-[44px] shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+      onClick={() => {
+        if (sortKey === 'profit_desc') setSortKey('stt_asc');
+        setRevealed(false);
+      }}
+    >
+      Ẩn lại
+    </button>
+  );
+
   // 4. Drawer chi tiết chuyến xe
   const [selectedTrip, setSelectedTrip] = useState(null);
   const requestSeqRef = useRef(0);
@@ -167,7 +199,7 @@ export default function TripsListView({
       setError(null);
       const [tripsRes, groupsRes] = await Promise.all([
         fetchBusinessTripsApi().catch((err) => ({ success: false, error: err.message })),
-        fetchBusinessGroupsApi().catch(() => ({ success: false, data: [] }))
+        isAreaManager ? null : fetchBusinessGroupsApi().catch(() => ({ success: false, data: [] }))
       ]);
 
       if (seq !== requestSeqRef.current) return;
@@ -187,7 +219,7 @@ export default function TripsListView({
         setLoading(false);
       }
     }
-  }, []);
+  }, [isAreaManager]);
 
   useEffect(() => {
     loadTrips();
@@ -690,6 +722,7 @@ export default function TripsListView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {hideButton}
             {onOpenExpenseModal && (
               <button
                 type="button"
@@ -933,7 +966,7 @@ export default function TripsListView({
               <option value="date_asc">Ngày chạy cũ nhất</option>
               <option value="revenue_desc">Cước gốc cao nhất</option>
               <option value="cost_desc">Chi phí cao nhất</option>
-              <option value="profit_desc">Chênh lệch cao nhất (đủ cơ sở)</option>
+              {!masked && <option value="profit_desc">Chênh lệch cao nhất (đủ cơ sở)</option>}
             </select>
           </div>
 
@@ -1143,7 +1176,7 @@ export default function TripsListView({
 
                       {/* 9. Chênh lệch tạm tính (Nếu thuộc nhóm chưa phân bổ thì hiển thị Chờ phân bổ / Chưa đủ cơ sở) */}
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                        {f.chenh_lech_sau_tru_17 != null ? (
+                        {masked ? revealButton : f.chenh_lech_sau_tru_17 != null ? (
                           <span
                             className={`font-mono font-bold ${
                               f.chenh_lech_sau_tru_17 >= 0 ? 'text-emerald-700' : 'text-rose-600'
@@ -1283,7 +1316,7 @@ export default function TripsListView({
 
                     <div className="text-right">
                       <span className="text-[11px] text-slate-500 mr-1.5">Gốc: {formatVnd(f.cuoc_goc)}</span>
-                      {f.chenh_lech_sau_tru_17 != null ? (
+                      {masked ? revealButton : f.chenh_lech_sau_tru_17 != null ? (
                         <span
                           className={`font-mono font-bold ${
                             f.chenh_lech_sau_tru_17 >= 0 ? 'text-emerald-700' : 'text-rose-600'
@@ -1324,7 +1357,7 @@ export default function TripsListView({
                 Có VAT: <strong>{formatVnd(filteredTotals.sumCoVat)}</strong>
               </span>
               <span>
-                Sau trừ 17%: <strong className="text-blue-700">{formatVnd(filteredTotals.sumSauTru17)}</strong>
+                Sau trừ 17%: <strong className="text-blue-700">{revealButton || formatVnd(filteredTotals.sumSauTru17)}</strong>
               </span>
               <span>
                 Chi phí:{' '}
@@ -1337,7 +1370,7 @@ export default function TripsListView({
               </span>
               <span>
                 Chênh lệch:{' '}
-                {filteredTotals.sumDiff !== null ? (
+                {masked ? revealButton : filteredTotals.sumDiff !== null ? (
                   <strong className={filteredTotals.sumDiff >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
                     {filteredTotals.sumDiff >= 0 ? '+' : ''}
                     {formatVnd(filteredTotals.sumDiff)}
@@ -1363,7 +1396,7 @@ export default function TripsListView({
                 </span>
               )}{' '}
               • Chênh lệch{' '}
-              {pageTotals.pDiff !== null ? (
+              {masked ? revealButton : pageTotals.pDiff !== null ? (
                 <strong
                   className={`font-mono ${pageTotals.pDiff >= 0 ? 'text-emerald-700 font-bold' : 'text-rose-600 font-bold'}`}
                 >
@@ -1418,6 +1451,9 @@ export default function TripsListView({
       {/* 5. DRAWER CHI TIẾT CHUYẾN XE (TRIP DETAIL DRAWER ĐÃ NGHIỆM THU ĐỢT 1) */}
       {selectedTrip && (
         <TripDetailDrawer
+          isAreaManager={isAreaManager}
+          revealButton={revealButton}
+          hideButton={hideButton}
           selectedTrip={selectedTrip}
           onClose={() => setSelectedTrip(null)}
           onPrev={hasPrevTrip ? handlePrevTrip : null}

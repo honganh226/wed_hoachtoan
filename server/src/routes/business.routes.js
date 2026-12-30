@@ -13,6 +13,8 @@ import {
 import { successResponse, errorResponse } from '../utils/response.js';
 import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/rbac.middleware.js';
+import { db } from '../db/database.js';
+import { overlayBusiness } from '../services/directorData.service.js';
 import { USER_ROLES } from '../db/schema.js';
 import { getVietnamTodayIso } from '../utils/tripFinancials.js';
 
@@ -100,6 +102,58 @@ router.get('/trip/:id', requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, 
       group,
       group_trips: groupTrips
     }, 'Lấy chi tiết cuốc xe thành công');
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+});
+
+/**
+ * GET /api/v1/business/trips
+ * Danh sách toàn bộ cuốc xe chuẩn hóa từ Excel tháng 1
+ */
+router.get('/trips', requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USER_ROLES.AREA_MANAGER), (req, res) => {
+  try {
+    const isAreaManager = req.user.role === USER_ROLES.AREA_MANAGER;
+    if (isAreaManager && !req.user.areaId?.trim()) {
+      return errorResponse(res, 'Tài khoản chưa được gán khu vực.', 403);
+    }
+
+    const data = excelMonthService.getData();
+    let { rows } = data;
+    if (isAreaManager) {
+      const ids = new Set(db.prepare('SELECT id FROM trips WHERE area_id = ?').all(req.user.areaId).map(t => t.id));
+      rows = rows.filter(r => ids.has(r.id));
+
+      // Nhóm có chuyến ngoài khu: chỉ dùng chi phí riêng, không sửa dữ liệu dùng chung trong cache.
+      const localGroups = new Set(data.groups.filter(g => g.trips.every(id => ids.has(id))).map(g => g.group_key));
+      const mixed = rows.filter(r => r.group_id && !localGroups.has(r.group_id));
+      if (mixed.length) {
+        const clean = overlayBusiness(mixed.map(r => {
+          const { group_id, is_grouped, allocation_status, allocated_shared_cost, allocated_shared_liters,
+            allocated_toll, allocated_subcontractor_cost, ...trip } = r;
+          return trip;
+        }));
+        const byId = new Map(clean.map(r => [r.id, r]));
+        rows = rows.map(r => byId.get(r.id) || r);
+      }
+    }
+
+    // Bộ lọc tùy chọn
+    if (req.query.customer) {
+      const q = req.query.customer.toLowerCase();
+      rows = rows.filter(r => r.customer_name.toLowerCase().includes(q));
+    }
+    if (req.query.vehicle) {
+      rows = rows.filter(r => r.vehicle_plate === req.query.vehicle);
+    }
+    if (req.query.group) {
+      rows = rows.filter(r => r.group_id === req.query.group);
+    }
+
+    return successResponse(res, {
+      total: rows.length,
+      trips: rows
+    }, 'Lấy danh sách cuốc xe thành công');
   } catch (err) {
     return errorResponse(res, err.message, 500);
   }
@@ -298,36 +352,6 @@ router.get('/financial-report', (req, res) => {
       },
       'Lấy báo cáo tài chính doanh nghiệp thành công'
     );
-  } catch (err) {
-    return errorResponse(res, err.message, 500);
-  }
-});
-
-/**
- * GET /api/v1/business/trips
- * Danh sách toàn bộ cuốc xe chuẩn hóa từ Excel tháng 1
- */
-router.get('/trips', (req, res) => {
-  try {
-    const data = excelMonthService.getData();
-    let { rows } = data;
-
-    // Bộ lọc tùy chọn
-    if (req.query.customer) {
-      const q = req.query.customer.toLowerCase();
-      rows = rows.filter(r => r.customer_name.toLowerCase().includes(q));
-    }
-    if (req.query.vehicle) {
-      rows = rows.filter(r => r.vehicle_plate === req.query.vehicle);
-    }
-    if (req.query.group) {
-      rows = rows.filter(r => r.group_id === req.query.group);
-    }
-
-    return successResponse(res, {
-      total: rows.length,
-      trips: rows
-    }, 'Lấy danh sách cuốc xe thành công');
   } catch (err) {
     return errorResponse(res, err.message, 500);
   }
