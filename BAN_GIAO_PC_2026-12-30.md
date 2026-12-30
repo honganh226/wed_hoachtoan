@@ -52,7 +52,12 @@ T10 và T32 tự tìm Playwright và Edge/Chrome. Thiếu thì ghi SKIP, không 
 
 ## Cần lưu ý
 
-- **`authRecovery` thỉnh thoảng dừng giữa chừng (mã 127), chưa rõ nguyên nhân.** 2 lần trong 49 lượt trên PC, đều khi chạy nhiều bộ cùng lúc qua Git Bash. Không có lỗi JavaScript hay bản ghi sập của Windows. Hai lần đó rơi vào bản đã sửa, nhưng mã máy chủ của bản đó giống hệt bản cũ. Nếu laptop cũng gặp thì cần tìm tiếp.
+- **`authRecovery` thỉnh thoảng dừng giữa chừng (mã 127): do Node 24.15.0 trên PC tự sập, không phải mã dự án.**
+  - Nguyên nhân: trên Windows, Node 24.15.0 dùng một biến chưa khởi tạo mỗi lần nối mạng (`uv__is_fast_loopback_fail_supported`, `deps/uv/src/win/tcp.c`). Thỉnh thoảng Windows tắt Node với mã `0xC0000409`, Git Bash hiện là 127.
+  - Số đo: đoạn thử chỉ dùng Node, nối vào cổng `127.0.0.1` không ai nghe. 24.15.0 sập 7/10 tiến trình; 24.22.1 và 22.22.0 đều 0/8; 24.14.0 và 24.11.1 đều 0/4. Phần mở/tắt máy chủ của `authRecovery` trên 24.15.0 cũng sập cùng mã.
+  - Mã nguồn Node đã khởi tạo biến này từ 24.16.0. Bản 22.22.0 thì chưa, nên laptop chạy Node 22 trên Windows có thể dính. Render chạy Linux nên không dính.
+  - Chưa xác nhận: chưa chạy đủ `authRecovery` trên bản Node đã vá; chưa có stack trace, nên việc lần sập nằm đúng dòng mã trên là suy từ mã nguồn và số đo.
+  - Đề xuất: nâng Node trên PC lên 24.16.0 trở lên, không sửa mã dự án. Đang chờ chủ dự án đồng ý.
 - **T33 trong bộ 33 ca gọi ra web Render thật:** thử đăng nhập giám đốc, nếu vào được thì gửi cả lệnh `POST /data/seed` để xem có bị chặn không. Khi chỉ muốn thử trên máy, đặt `TEST_ONLINE_URL=http://127.0.0.1:9`.
 
 ## Chờ chủ dự án quyết
