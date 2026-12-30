@@ -5,6 +5,7 @@ import { authenticateToken } from './auth.middleware.js';
 import { USER_ROLES } from '../db/schema.js';
 import { errorResponse } from '../utils/response.js';
 import { invalidateExcelMonthCache } from '../services/excelMonthService.js';
+import { runBatches } from '../services/excelSync.service.js';
 
 export function ensureWriteRequestsSchema() {
   db.exec(`
@@ -120,6 +121,9 @@ export function idempotentWrites(req, res, next) {
         });
       }
       const cachedData = JSON.parse(old.response);
+      if (fullPath === '/excel/sync/apply' && cachedData.data?.run_id) {
+        cachedData.data.run_batches = runBatches(req.user.username, cachedData.data.run_id);
+      }
       res.setHeader('X-Idempotent-Replay', 'true');
       return res.status(old.status).json(cachedData);
     }

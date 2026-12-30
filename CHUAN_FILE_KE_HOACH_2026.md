@@ -43,10 +43,15 @@ Sau đợt này, từng chuyến nhập mới giữ source_file, source_sheet, s
 - Chuyến mới thì thêm, chuyến đã có thì cập nhật, không nhân đôi. Chuyến có trên web mà không còn trong file chỉ báo, không xóa.
 - So ba bên: số lần nhập trước (`raw_data.excel_base`, thiếu thì lấy từ `raw_data`), số trên web, số trong file. Chỉ Excel đổi thì lấy Excel. Chỉ web đổi thì giữ web. Cả hai đổi thì hỏi.
 - Luôn hỏi: đổi cước của chuyến đã có tiền thu hoặc đối trừ; đưa chuyến đã thu về chưa thu; cước bị xóa trắng; phơi mới của chuyến đã có; dòng không chắc là chuyến cũ hay mới (giống từ 3 trong 5 phần ngày, khách, cont, tuyến, xe với một chuyến chưa ghép).
+- Phơi từ cột NÂNG HẠ gộp luôn hỏi, kể cả chuyến mới: chuyến vào trước, khoản phơi chờ chọn. Cột PHƠI riêng thì vào luôn cùng chuyến mới.
+- Đổi giữa đã thu và đối trừ: luôn hỏi.
+- Số trên web đổi sau lúc xem: không ghi, hiện số mới và chọn lại.
+- Mất kết nối lúc đang ghi: bấm Tiếp tục sẽ hỏi lại kết quả cũ, không ghi hai lần.
 - Ô ghi sai (chữ lẫn số tiền, số âm, lỗi công thức, cước dưới 100.000 đ, dầu trên 1.000 lít, ngày muộn hơn hôm nay quá 7 ngày) bị giữ lại và báo đúng tên ô. Chuyến mới có ô sai thì chưa vào web; chuyến đã có thì giữ số trên web ở ô đó.
 - Thiếu cột NGÀY, CHỦ HÀNG hoặc CƯỚC VÀO thì không đọc tháng đó. Thiếu cột khác thì giữ số trên web, không coi là 0.
 - Tháng đổi quá 20% số chuyến (và trên 10 chuyến), hoặc thiếu quá 20% (và trên 5 chuyến), phải bấm xác nhận mới ghi.
 - Giám đốc hoàn tác được từng lần nhập. Bị chặn khi tháng đã khóa sổ (423) hoặc chuyến đã sửa tay, đã nhập lần sau (409).
+- Một lần nhập có thể gồm nhiều đợt (ghi tự động, rồi áp dụng lựa chọn). Hoàn tác gỡ ngược từng đợt; đợt có người sửa tay chen vào thì dừng và nói rõ còn lại gì.
 
 ## Nghiệm thu các file cùng khuôn
 

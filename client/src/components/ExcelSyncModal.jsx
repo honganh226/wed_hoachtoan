@@ -50,6 +50,21 @@ function makeRunId() {
   return 'run-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
 }
 
+function makeAttemptId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function isUncertainApplyError(res) {
+  return Boolean(
+    !res?.success &&
+      (res?.uncertain ||
+        res?.code === 'NETWORK_ERROR' ||
+        res?.status === 0 ||
+        [502, 503, 504].includes(res?.status))
+  );
+}
+
 function isEmptyVal(val) {
   return val === null || val === undefined || (typeof val === 'string' && val.trim() === '');
 }
@@ -171,7 +186,8 @@ export default function ExcelSyncModal({
   const [progressTotal, setProgressTotal] = useState(0);
   const [completedAutoSheets, setCompletedAutoSheets] = useState([]);
   const [remainingAutoSheets, setRemainingAutoSheets] = useState([]);
-  const [appliedStats, setAppliedStats] = useState({}); // { [sheet]: { added, updated, applied } }
+  const [uncertainSheets, setUncertainSheets] = useState([]);
+  const [appliedStats, setAppliedStats] = useState({}); // { [sheet]: { added, updated, addedKeys, updatedKeys, fallbackAdded, fallbackUpdated, applied } }
   const [confirmedSheets, setConfirmedSheets] = useState({}); // { [sheet]: true }
   const [appliedBatches, setAppliedBatches] = useState([]); // [{ batch_id, sheet }]
 
@@ -188,6 +204,7 @@ export default function ExcelSyncModal({
   const [confirmingUndo, setConfirmingUndo] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [undoMessage, setUndoMessage] = useState(null);
+  const [partialUndoSummary, setPartialUndoSummary] = useState(null);
 
   // Errors & expired state
   const [errorMsg, setErrorMsg] = useState(null);
@@ -215,6 +232,8 @@ export default function ExcelSyncModal({
   const sessionRef = useRef(0);
   const initialPhoiNewRef = useRef({});
   const initialWebPhoiRef = useRef({});
+  const pendingAttemptsRef = useRef({});
+  const itemsBySheetRef = useRef({});
 
   const isDirector = currentUser?.role === 'DIRECTOR';
   const isBusy = phase === 'running' || Boolean(applyingSheet) || applyingChoices || undoing;
@@ -242,6 +261,7 @@ export default function ExcelSyncModal({
     setProgressTotal(0);
     setCompletedAutoSheets([]);
     setRemainingAutoSheets([]);
+    setUncertainSheets([]);
     setAppliedStats({});
     setConfirmedSheets({});
     setAppliedBatches([]);
@@ -254,9 +274,12 @@ export default function ExcelSyncModal({
     setApplyingChoices(false);
     initialPhoiNewRef.current = {};
     initialWebPhoiRef.current = {};
+    pendingAttemptsRef.current = {};
+    itemsBySheetRef.current = {};
     setConfirmingUndo(false);
     setUndoing(false);
     setUndoMessage(null);
+    setPartialUndoSummary(null);
     setErrorMsg(null);
     setPlanExpired(false);
     setLoiLimit(PAGE_SIZE);
@@ -296,7 +319,104 @@ export default function ExcelSyncModal({
     }
   }, [isOpen]);
 
-  const applyResponseToState = (sheetName, data, markConfirmed = false, extraPhoi = null) => {
+  const getOrCreateAttemptId = (key, signature = '') => {
+    const existing = pendingAttemptsRef.current[key];
+    if (existing && existing.signature === signature) {
+      return existing.attemptId;
+    }
+    const attemptId = makeAttemptId();
+    pendingAttemptsRef.current[key] = { attemptId, signature };
+    return attemptId;
+  };
+
+  const clearPendingAttempt = (key) => {
+    delete pendingAttemptsRef.current[key];
+  };
+
+  const clearSheetPendingAttempts = (sheetName) => {
+    delete pendingAttemptsRef.current[`auto:${sheetName}`];
+    delete pendingAttemptsRef.current[`confirm:${sheetName}`];
+    delete pendingAttemptsRef.current[`choices:${sheetName}`];
+  };
+
+  const markSheetUncertain = (sheetName) => {
+    setUncertainSheets((prev) => (prev.includes(sheetName) ? prev : [...prev, sheetName]));
+  };
+
+  const clearSheetUncertain = (sheetName) => {
+    setUncertainSheets((prev) => (prev.includes(sheetName) ? prev.filter((s) => s !== sheetName) : prev));
+  };
+
+  const applyStaleResponseToState = (sheetName, data, forceNeedsConfirm = false) => {
+    const oldItems = itemsBySheetRef.current[sheetName] || [];
+    const newItems = Array.isArray(data?.items) ? data.items : null;
+    const keysToClear = new Set([
+      ...oldItems.map((it) => it.key),
+      ...(newItems ? newItems.map((it) => it.key) : [])
+    ]);
+
+    if (data?.sheet_plan) {
+      const hasPendingAuto =
+        (Number(data.sheet_plan.counts?.new) || 0) > 0 ||
+        (Number(data.sheet_plan.counts?.changed) || 0) > 0;
+      const shouldConfirm = Boolean(
+        data.sheet_plan.needs_confirm || (forceNeedsConfirm && hasPendingAuto)
+      );
+      setSheets((prev) =>
+        prev.map((s) =>
+          s.sheet === sheetName
+            ? {
+                ...data.sheet_plan,
+                needs_confirm: shouldConfirm,
+                confirm_reason:
+                  data.sheet_plan.confirm_reason ||
+                  (shouldConfirm
+                    ? 'Số trên web vừa đổi. Xem lại rồi bấm "Ghi tháng này" nếu vẫn muốn ghi.'
+                    : data.sheet_plan.confirm_reason)
+              }
+            : s
+        )
+      );
+    }
+
+    if (newItems) {
+      itemsBySheetRef.current = { ...itemsBySheetRef.current, [sheetName]: newItems };
+      setItemsBySheet((prev) => ({ ...prev, [sheetName]: newItems }));
+    }
+
+    setConfirmedSheets((prev) => {
+      if (!prev[sheetName]) return prev;
+      const next = { ...prev };
+      delete next[sheetName];
+      return next;
+    });
+
+    if (keysToClear.size > 0) {
+      setUserChoices((prev) => {
+        const next = { ...prev };
+        for (const k of keysToClear) delete next[k];
+        return next;
+      });
+    }
+
+    clearSheetPendingAttempts(sheetName);
+    clearSheetUncertain(sheetName);
+    setErrorMsg('Số trên web vừa đổi. Bạn xem lại rồi chọn lại.');
+  };
+
+  const applyResponseToState = (
+    sheetName,
+    data,
+    markConfirmed = false,
+    extraPhoi = null,
+    sentChoices = null,
+    prevItems = null
+  ) => {
+    const beforeItems = Array.isArray(prevItems)
+      ? prevItems
+      : itemsBySheetRef.current[sheetName] || [];
+    const afterItems = Array.isArray(data?.items) ? data.items : null;
+
     if (data?.sheet_plan) {
       setSheets((prev) =>
         prev.map((s) =>
@@ -315,19 +435,104 @@ export default function ExcelSyncModal({
       setConfirmedSheets((prev) => ({ ...prev, [sheetName]: true }));
     }
 
-    if (Array.isArray(data?.items)) {
-      setItemsBySheet((prev) => ({ ...prev, [sheetName]: data.items }));
+    if (afterItems) {
+      itemsBySheetRef.current = { ...itemsBySheetRef.current, [sheetName]: afterItems };
+      setItemsBySheet((prev) => ({ ...prev, [sheetName]: afterItems }));
+    }
+
+    const addedNow = Number(data?.added) || 0;
+    const updatedNow = Number(data?.updated) || 0;
+    const beforeMap = new Map(beforeItems.map((it) => [it.key, it]));
+    const afterMap = afterItems ? new Map(afterItems.map((it) => [it.key, it])) : null;
+
+    const detectedAddedKeys = [];
+    if (addedNow > 0) {
+      if (Array.isArray(data?.added_keys)) {
+        for (const k of data.added_keys) {
+          if (k) detectedAddedKeys.push(k);
+        }
+      }
+      for (const it of beforeItems) {
+        if (it.kind === 'NEW') {
+          const afterIt = afterMap ? afterMap.get(it.key) : null;
+          if (!afterMap || !afterIt || afterIt.kind !== 'NEW') {
+            detectedAddedKeys.push(it.key);
+          }
+        }
+      }
+      if (sentChoices) {
+        for (const [k, choiceMap] of Object.entries(sentChoices)) {
+          if (choiceMap?.suspect === 'NEW') {
+            const afterIt = afterMap ? afterMap.get(k) : null;
+            if (!afterMap || !afterIt || !afterIt.suspect) {
+              detectedAddedKeys.push(k);
+            }
+          }
+        }
+      }
+    }
+
+    const detectedUpdatedKeys = [];
+    if (updatedNow > 0) {
+      if (Array.isArray(data?.updated_keys)) {
+        for (const k of data.updated_keys) {
+          if (k) detectedUpdatedKeys.push(k);
+        }
+      }
+      for (const it of beforeItems) {
+        if (it.kind === 'CHANGED') {
+          const afterIt = afterMap ? afterMap.get(it.key) : null;
+          if (!afterMap || !afterIt || afterIt.kind !== 'CHANGED') {
+            detectedUpdatedKeys.push(it.key);
+          }
+        }
+      }
+      if (sentChoices) {
+        for (const [k, choiceMap] of Object.entries(sentChoices)) {
+          if (!choiceMap || !beforeMap.has(k)) continue;
+          const choseExcelFields = Object.entries(choiceMap)
+            .filter(([f, v]) => f !== 'suspect' && v === 'EXCEL')
+            .map(([f]) => f);
+          const choseSuspectSame = choiceMap.suspect === 'SAME';
+          if (choseExcelFields.length === 0 && !choseSuspectSame) continue;
+          const afterIt = afterMap ? afterMap.get(k) : null;
+          if (!afterMap || !afterIt || afterIt.kind === 'SAME') {
+            detectedUpdatedKeys.push(k);
+          } else {
+            const remainingFields = new Set((afterIt.conflicts || []).map((c) => c.field));
+            const anyFieldResolved = choseExcelFields.some((f) => !remainingFields.has(f));
+            const suspectResolved = choseSuspectSame && !afterIt.suspect;
+            if (anyFieldResolved || suspectResolved) {
+              detectedUpdatedKeys.push(k);
+            }
+          }
+        }
+      }
     }
 
     setAppliedStats((prev) => {
       const cur = prev[sheetName] || {
         added: 0,
         updated: 0,
+        addedKeys: [],
+        updatedKeys: [],
+        fallbackAdded: 0,
+        fallbackUpdated: 0,
         applied: false,
         phoiNew: { count: 0, amount: 0 }
       };
-      const addedNow = Number(data?.added) || 0;
-      const updatedNow = Number(data?.updated) || 0;
+
+      const nextAddedKeySet = new Set(cur.addedKeys || []);
+      for (const k of detectedAddedKeys) nextAddedKeySet.add(k);
+      const nextUpdatedKeySet = new Set(cur.updatedKeys || []);
+      for (const k of detectedUpdatedKeys) nextUpdatedKeySet.add(k);
+
+      const nextFallbackAdded =
+        (cur.fallbackAdded || 0) + (addedNow > 0 && detectedAddedKeys.length === 0 ? addedNow : 0);
+      const nextFallbackUpdated =
+        (cur.fallbackUpdated || 0) +
+        (updatedNow > 0 && detectedUpdatedKeys.length === 0 ? updatedNow : 0);
+
       let nextPhoiCount = cur.phoiNew?.count || 0;
       let nextPhoiAmount = cur.phoiNew?.amount || 0;
 
@@ -356,21 +561,46 @@ export default function ExcelSyncModal({
         }
       }
 
+      const nextAddedKeys = Array.from(nextAddedKeySet);
+      const nextUpdatedKeys = Array.from(nextUpdatedKeySet);
+
       return {
         ...prev,
         [sheetName]: {
-          added: cur.added + addedNow,
-          updated: cur.updated + updatedNow,
+          added: nextAddedKeys.length + nextFallbackAdded,
+          updated: nextUpdatedKeys.length + nextFallbackUpdated,
+          addedKeys: nextAddedKeys,
+          updatedKeys: nextUpdatedKeys,
+          fallbackAdded: nextFallbackAdded,
+          fallbackUpdated: nextFallbackUpdated,
           applied: true,
           phoiNew: { count: nextPhoiCount, amount: nextPhoiAmount }
         }
       };
     });
 
+    const incomingBatches = [];
+    if (Array.isArray(data?.run_batches)) {
+      for (const b of data.run_batches) {
+        if (b?.batch_id) {
+          incomingBatches.push({ batch_id: b.batch_id, sheet: b.sheet || sheetName });
+        }
+      }
+    }
     if (data?.batch_id) {
+      incomingBatches.push({ batch_id: data.batch_id, sheet: sheetName });
+    }
+    if (incomingBatches.length > 0) {
       setAppliedBatches((prev) => {
-        if (prev.some((b) => b.batch_id === data.batch_id)) return prev;
-        return [...prev, { batch_id: data.batch_id, sheet: sheetName }];
+        const next = [...prev];
+        const seen = new Set(prev.map((b) => b.batch_id));
+        for (const item of incomingBatches) {
+          if (!seen.has(item.batch_id)) {
+            seen.add(item.batch_id);
+            next.push(item);
+          }
+        }
+        return next;
       });
     }
   };
@@ -390,6 +620,7 @@ export default function ExcelSyncModal({
 
     let doneList = [...alreadyDone];
     let anyWritten = doneList.length > 0;
+    let staleNotice = null;
 
     for (let i = 0; i < queue.length; i++) {
       if (sessionRef.current !== sessionId) return;
@@ -398,10 +629,15 @@ export default function ExcelSyncModal({
       setProgressDone(doneList.length);
       setProgressText(`Đang ghi ${sheetName} (${stepNum}/${totalCount})`);
 
+      const attemptKey = `auto:${sheetName}`;
+      const attemptId = getOrCreateAttemptId(attemptKey);
+      const prevItems = itemsBySheetRef.current[sheetName] || [];
+
       const res = await excelSyncApplyApi({
         plan_id: targetPlanId,
         sheet: sheetName,
         run_id: targetRunId,
+        attempt_id: attemptId,
         confirm: false,
         choices: {}
       });
@@ -409,6 +645,7 @@ export default function ExcelSyncModal({
       if (sessionRef.current !== sessionId) return;
 
       if (res.status === 410 || res.code === 'PLAN_EXPIRED') {
+        clearPendingAttempt(attemptKey);
         setPlanExpired(true);
         setRemainingAutoSheets(queue.slice(i));
         setCompletedAutoSheets(doneList);
@@ -421,7 +658,15 @@ export default function ExcelSyncModal({
         return;
       }
 
-      if (res.status === 409 || res.code === 'NEED_CONFIRM') {
+      if (res.code === 'STALE') {
+        applyStaleResponseToState(sheetName, res.data, true);
+        staleNotice = 'Số trên web vừa đổi. Bạn xem lại rồi chọn lại.';
+        continue;
+      }
+
+      if (res.code === 'NEED_CONFIRM' || res.status === 409) {
+        clearPendingAttempt(attemptKey);
+        clearSheetUncertain(sheetName);
         setSheets((prev) =>
           prev.map((s) =>
             s.sheet === sheetName
@@ -433,9 +678,17 @@ export default function ExcelSyncModal({
       }
 
       if (!res.success) {
+        const uncertain = isUncertainApplyError(res);
+        if (uncertain) {
+          markSheetUncertain(sheetName);
+          setErrorMsg(`Tháng ${sheetName} chưa rõ đã ghi chưa, bấm Tiếp tục để kiểm lại.`);
+        } else {
+          clearPendingAttempt(attemptKey);
+          clearSheetUncertain(sheetName);
+          setErrorMsg(res.error || 'Mất kết nối giữa chừng khi đang ghi dữ liệu.');
+        }
         setRemainingAutoSheets(queue.slice(i));
         setCompletedAutoSheets(doneList);
-        setErrorMsg(res.error || 'Mất kết nối giữa chừng khi đang ghi dữ liệu.');
         setPhase('paused');
         if (anyWritten) {
           onImportSuccess?.();
@@ -444,8 +697,15 @@ export default function ExcelSyncModal({
         return;
       }
 
-      applyResponseToState(sheetName, res.data, false);
-      if (res.data?.batch_id || (res.data?.added || 0) > 0 || (res.data?.updated || 0) > 0) {
+      clearPendingAttempt(attemptKey);
+      clearSheetUncertain(sheetName);
+      applyResponseToState(sheetName, res.data, false, null, null, prevItems);
+      if (
+        res.data?.batch_id ||
+        (Array.isArray(res.data?.run_batches) && res.data.run_batches.length > 0) ||
+        (res.data?.added || 0) > 0 ||
+        (res.data?.updated || 0) > 0
+      ) {
         anyWritten = true;
       }
       doneList = [...doneList, sheetName];
@@ -455,6 +715,7 @@ export default function ExcelSyncModal({
 
     if (sessionRef.current !== sessionId) return;
     setRemainingAutoSheets([]);
+    if (staleNotice) setErrorMsg(staleNotice);
     setPhase('result');
     if (anyWritten) {
       onImportSuccess?.();
@@ -482,6 +743,7 @@ export default function ExcelSyncModal({
     setErrorMsg(null);
     setPlanExpired(false);
     setUndoMessage(null);
+    setPartialUndoSummary(null);
     setConfirmingUndo(false);
     setUserChoices({});
     setExpandedChoiceGroups({});
@@ -494,9 +756,12 @@ export default function ExcelSyncModal({
     setAppliedBatches([]);
     setCompletedAutoSheets([]);
     setRemainingAutoSheets([]);
+    setUncertainSheets([]);
     setExpandedConfirmSheets({});
     initialPhoiNewRef.current = {};
     initialWebPhoiRef.current = {};
+    pendingAttemptsRef.current = {};
+    itemsBySheetRef.current = {};
 
     const res = await excelSyncPreviewApi(selectedFile);
     if (sessionRef.current !== sessionId) return;
@@ -528,11 +793,13 @@ export default function ExcelSyncModal({
     initialPhoiNewRef.current = initPhoiNew;
     initialWebPhoiRef.current = initWebPhoi;
 
+    const groupedItems = groupItemsBySheet(data.items || []);
+    itemsBySheetRef.current = groupedItems;
     setPlanId(data.plan_id);
     setFilename(data.filename || selectedFile.name);
     setSheets(sheetList);
     setInitialCounts(initCounts);
-    setItemsBySheet(groupItemsBySheet(data.items || []));
+    setItemsBySheet(groupedItems);
     setSourceOnly(Array.isArray(data.source_only) ? data.source_only : []);
     setUnknownCols(Array.isArray(data.unknown) ? data.unknown : []);
     setBadSheets(Array.isArray(data.bad_sheets) ? data.bad_sheets : []);
@@ -563,7 +830,7 @@ export default function ExcelSyncModal({
   };
 
   const handleContinuePaused = async () => {
-    if (!planId || !runId || remainingAutoSheets.length === 0 || isBusy) return;
+    if (!planId || !runId || remainingAutoSheets.length === 0 || isBusy || planExpired) return;
     const total = completedAutoSheets.length + remainingAutoSheets.length;
     await runAutoApplyQueue({
       targetPlanId: planId,
@@ -575,8 +842,42 @@ export default function ExcelSyncModal({
     });
   };
 
+  const getChoicesForSheet = (sheetName) => {
+    const sheetItems = itemsBySheetRef.current[sheetName] || itemsBySheet[sheetName] || [];
+    const allowedKeys = new Set(
+      sheetItems.filter((it) => it.kind !== 'LOCKED').map((it) => it.key)
+    );
+    const out = {};
+    for (const [key, val] of Object.entries(userChoices)) {
+      if (!val || Object.keys(val).length === 0) continue;
+      if (!allowedKeys.has(key)) continue;
+      out[key] = val;
+    }
+    return out;
+  };
+
+  const computeExtraPhoi = (sheetItemsBefore, sheetChoices) => {
+    let extraPhoiCount = 0;
+    let extraPhoiAmount = 0;
+    for (const [k, fieldMap] of Object.entries(sheetChoices || {})) {
+      if (fieldMap?.phoi === 'EXCEL') {
+        const matchedItem = sheetItemsBefore.find((it) => it.key === k);
+        const phoiConf = matchedItem?.conflicts?.find((cf) => cf.field === 'phoi');
+        const amt = Number(phoiConf?.excel) || 0;
+        extraPhoiCount += 1;
+        extraPhoiAmount += amt;
+      }
+    }
+    return extraPhoiCount > 0 ? { count: extraPhoiCount, amount: extraPhoiAmount } : null;
+  };
+
   const handleConfirmSheet = async (sheetName) => {
-    if (!planId || !runId || isBusy) return;
+    if (!planId || !runId || isBusy || planExpired) return;
+    const sheetItemsBefore = itemsBySheetRef.current[sheetName] || itemsBySheet[sheetName] || [];
+    const sheetChoices = getChoicesForSheet(sheetName);
+    const attemptKey = `confirm:${sheetName}`;
+    const attemptId = getOrCreateAttemptId(attemptKey, JSON.stringify(sheetChoices));
+
     setApplyingSheet(sheetName);
     setErrorMsg(null);
     setPlanExpired(false);
@@ -585,29 +886,55 @@ export default function ExcelSyncModal({
       plan_id: planId,
       sheet: sheetName,
       run_id: runId,
+      attempt_id: attemptId,
       confirm: true,
-      choices: {}
+      choices: sheetChoices
     });
 
     setApplyingSheet(null);
 
     if (res.status === 410 || res.code === 'PLAN_EXPIRED') {
+      clearPendingAttempt(attemptKey);
       setPlanExpired(true);
       setErrorMsg('Phiên kiểm file đã hết hạn. Vui lòng chọn lại file Excel.');
       return;
     }
 
-    if (!res.success) {
-      setErrorMsg(res.error || `Không ghi được tháng ${sheetName}. Vui lòng thử lại.`);
+    if (res.code === 'STALE') {
+      applyStaleResponseToState(sheetName, res.data, true);
       return;
     }
 
-    applyResponseToState(sheetName, res.data, true);
+    if (!res.success) {
+      if (isUncertainApplyError(res)) {
+        markSheetUncertain(sheetName);
+        setErrorMsg(`Tháng ${sheetName} chưa rõ đã ghi chưa, bấm "Ghi tháng này" để kiểm lại.`);
+      } else {
+        clearPendingAttempt(attemptKey);
+        clearSheetUncertain(sheetName);
+        setErrorMsg(res.error || `Không ghi được tháng ${sheetName}. Vui lòng thử lại.`);
+      }
+      return;
+    }
+
+    clearPendingAttempt(attemptKey);
+    clearSheetUncertain(sheetName);
+    const extraPhoi = computeExtraPhoi(sheetItemsBefore, sheetChoices);
+    applyResponseToState(sheetName, res.data, true, extraPhoi, sheetChoices, sheetItemsBefore);
+    const appliedKeys = Object.keys(sheetChoices);
+    if (appliedKeys.length > 0) {
+      setUserChoices((prev) => {
+        const next = { ...prev };
+        for (const k of appliedKeys) delete next[k];
+        return next;
+      });
+    }
     onImportSuccess?.();
     loadBatches();
   };
 
   const handleSelectFieldChoice = (itemKey, field, choice) => {
+    if (isBusy) return;
     setUserChoices((prev) => ({
       ...prev,
       [itemKey]: {
@@ -618,6 +945,7 @@ export default function ExcelSyncModal({
   };
 
   const handleSelectSuspectChoice = (itemKey, choice) => {
+    if (isBusy) return;
     setUserChoices((prev) => ({
       ...prev,
       [itemKey]: {
@@ -628,6 +956,7 @@ export default function ExcelSyncModal({
   };
 
   const handleSelectGroupChoice = (groupEntries, field, choice) => {
+    if (isBusy) return;
     setUserChoices((prev) => {
       const next = { ...prev };
       for (const entry of groupEntries) {
@@ -641,10 +970,11 @@ export default function ExcelSyncModal({
   };
 
   const handleApplyChoices = async () => {
-    if (!planId || !runId || isBusy) return;
-    const allItemsFlat = Object.values(itemsBySheet).flat();
+    if (!planId || !runId || isBusy || planExpired) return;
+    const allItemsFlat = Object.values(itemsBySheetRef.current).flat();
     const itemSheetMap = {};
     for (const it of allItemsFlat) {
+      if (it.kind === 'LOCKED') continue;
       itemSheetMap[it.key] = it.sheet;
     }
 
@@ -668,49 +998,88 @@ export default function ExcelSyncModal({
     const clearedKeys = [];
 
     for (const sh of targetSheets) {
-      const sheetObj = sheets.find((s) => s.sheet === sh);
+      const sheetItemsBefore = itemsBySheetRef.current[sh] || [];
+      const attemptKey = `choices:${sh}`;
+      const attemptId = getOrCreateAttemptId(attemptKey, JSON.stringify(choicesBySheet[sh]));
+
       const res = await excelSyncApplyApi({
         plan_id: planId,
         sheet: sh,
         run_id: runId,
-        confirm: Boolean(confirmedSheets[sh] || !sheetObj?.needs_confirm),
+        attempt_id: attemptId,
+        confirm: Boolean(confirmedSheets[sh]),
         choices: choicesBySheet[sh]
       });
 
       if (res.status === 410 || res.code === 'PLAN_EXPIRED') {
+        clearPendingAttempt(attemptKey);
         setPlanExpired(true);
         setErrorMsg('Phiên kiểm file đã hết hạn. Vui lòng chọn lại file Excel.');
         break;
       }
 
-      if (res.status === 409 || res.code === 'NEED_CONFIRM') {
-        setErrorMsg(`Tháng ${sh} cần bấm "Ghi tháng này" ở khung vàng phía trên trước khi áp dụng lựa chọn.`);
+      if (res.code === 'STALE') {
+        applyStaleResponseToState(sh, res.data, false);
+        break;
+      }
+
+      if (res.code === 'NEED_CONFIRM' || res.status === 409) {
+        clearPendingAttempt(attemptKey);
+        clearSheetUncertain(sh);
+        setConfirmedSheets((prev) => {
+          if (!prev[sh]) return prev;
+          const next = { ...prev };
+          delete next[sh];
+          return next;
+        });
+        setSheets((prev) =>
+          prev.map((s) =>
+            s.sheet === sh
+              ? {
+                  ...s,
+                  needs_confirm: true,
+                  confirm_reason:
+                    res.data?.confirm_reason ||
+                    res.data?.sheet_plan?.confirm_reason ||
+                    res.error ||
+                    s.confirm_reason ||
+                    'Tháng này có nhiều thay đổi, vui lòng xem lại trước khi ghi.'
+                }
+              : s
+          )
+        );
+        setErrorMsg(
+          res.error ||
+            `Tháng ${sh} cần xác nhận trước khi ghi. Bấm "Ghi tháng này" ở khung phía trên để áp dụng các lựa chọn.`
+        );
         break;
       }
 
       if (!res.success) {
-        setErrorMsg(res.error || `Không áp dụng được lựa chọn cho tháng ${sh}. Vui lòng thử lại.`);
+        if (isUncertainApplyError(res)) {
+          markSheetUncertain(sh);
+          setErrorMsg(
+            `Tháng ${sh} chưa rõ đã ghi chưa, bấm "Áp dụng lựa chọn" để kiểm lại.`
+          );
+        } else {
+          clearPendingAttempt(attemptKey);
+          clearSheetUncertain(sh);
+          setErrorMsg(res.error || `Không áp dụng được lựa chọn cho tháng ${sh}. Vui lòng thử lại.`);
+        }
         break;
       }
 
-      const sheetItemsBefore = itemsBySheet[sh] || [];
-      let extraPhoiCount = 0;
-      let extraPhoiAmount = 0;
-      for (const [k, fieldMap] of Object.entries(choicesBySheet[sh])) {
-        if (fieldMap?.phoi === 'EXCEL') {
-          const matchedItem = sheetItemsBefore.find((it) => it.key === k);
-          const phoiConf = matchedItem?.conflicts?.find((cf) => cf.field === 'phoi');
-          const amt = Number(phoiConf?.excel) || 0;
-          extraPhoiCount += 1;
-          extraPhoiAmount += amt;
-        }
-      }
+      clearPendingAttempt(attemptKey);
+      clearSheetUncertain(sh);
+      const extraPhoi = computeExtraPhoi(sheetItemsBefore, choicesBySheet[sh]);
 
       applyResponseToState(
         sh,
         res.data,
         false,
-        extraPhoiCount > 0 ? { count: extraPhoiCount, amount: extraPhoiAmount } : null
+        extraPhoi,
+        choicesBySheet[sh],
+        sheetItemsBefore
       );
       clearedKeys.push(...Object.keys(choicesBySheet[sh]));
       anyUpdated = true;
@@ -741,21 +1110,33 @@ export default function ExcelSyncModal({
     let totalRemoved = 0;
     let totalRestored = 0;
     const undoneIds = new Set();
+    const undoneEntries = [];
     let failedError = null;
+    let failedSheet = null;
 
     for (const entry of reversed) {
       setProgressText(`Đang hoàn tác ${entry.sheet}…`);
       const res = await excelSyncUndoApi(entry.batch_id);
       if (!res.success) {
         failedError = res.error || `Không thể hoàn tác tháng ${entry.sheet}.`;
+        failedSheet = entry.sheet;
         break;
       }
+      const removedNow = Number(res.data?.removed) || 0;
+      const restoredNow = Number(res.data?.restored) || 0;
       undoneIds.add(entry.batch_id);
-      totalRemoved += Number(res.data?.removed) || 0;
-      totalRestored += Number(res.data?.restored) || 0;
+      undoneEntries.push({
+        batch_id: entry.batch_id,
+        sheet: entry.sheet,
+        removed: removedNow,
+        restored: restoredNow
+      });
+      totalRemoved += removedNow;
+      totalRestored += restoredNow;
     }
 
-    setAppliedBatches((prev) => prev.filter((b) => !undoneIds.has(b.batch_id)));
+    const remainingBatches = appliedBatches.filter((b) => !undoneIds.has(b.batch_id));
+    setAppliedBatches(remainingBatches);
     setUndoing(false);
     setConfirmingUndo(false);
     setProgressText('');
@@ -766,14 +1147,34 @@ export default function ExcelSyncModal({
     }
 
     if (failedError) {
-      const prefix =
-        undoneIds.size > 0 ? `Đã hoàn tác ${undoneIds.size} tháng trước khi dừng. ` : '';
-      setErrorMsg(`${prefix}${failedError}`);
+      const prevUndone = partialUndoSummary?.undone || [];
+      const mergedUndone = [...prevUndone, ...undoneEntries];
+      if (mergedUndone.length > 0) {
+        const undoneSheetsText = Array.from(new Set(mergedUndone.map((x) => x.sheet))).join(', ');
+        setPartialUndoSummary({
+          undone: mergedUndone,
+          remaining: remainingBatches,
+          failedSheet,
+          error: failedError
+        });
+        setPhase('result');
+        setErrorMsg(`Đã hoàn tác ${undoneSheetsText} trước khi dừng. ${failedError}`);
+      } else {
+        setErrorMsg(failedError);
+      }
     } else {
+      const prevRemoved = (partialUndoSummary?.undone || []).reduce(
+        (sum, x) => sum + (Number(x.removed) || 0),
+        0
+      );
+      const prevRestored = (partialUndoSummary?.undone || []).reduce(
+        (sum, x) => sum + (Number(x.restored) || 0),
+        0
+      );
       // Bỏ kết quả cũ: nếu để lại, bấm "Áp dụng lựa chọn" sẽ ghi lại cả đợt vừa gỡ.
       resetAllState();
       setUndoMessage(
-        `Đã hoàn tác lần nhập này (gỡ ${totalRemoved} chuyến mới, khôi phục ${totalRestored} chuyến đã sửa).`
+        `Đã hoàn tác lần nhập này (gỡ ${totalRemoved + prevRemoved} chuyến mới, khôi phục ${totalRestored + prevRestored} chuyến đã sửa).`
       );
     }
   };
@@ -838,6 +1239,7 @@ export default function ExcelSyncModal({
   const choiceEntries = useMemo(() => {
     const list = [];
     for (const item of allItems) {
+      if (item.kind === 'LOCKED') continue;
       if (item.suspect) {
         list.push({
           id: `${item.key}-suspect`,
@@ -1008,6 +1410,44 @@ export default function ExcelSyncModal({
     [allItems]
   );
 
+  const lockedItems = useMemo(
+    () => allItems.filter((item) => item.kind === 'LOCKED'),
+    [allItems]
+  );
+
+  const lockedSheetsSummary = useMemo(() => {
+    const map = new Map();
+    for (const s of sheets) {
+      const cnt = Number(s.counts?.locked) || 0;
+      if (cnt > 0) map.set(s.sheet, cnt);
+    }
+    const byItem = new Map();
+    for (const it of lockedItems) {
+      const sh = it.sheet || '';
+      if (!sh) continue;
+      byItem.set(sh, (byItem.get(sh) || 0) + 1);
+    }
+    for (const [sh, cnt] of byItem.entries()) {
+      map.set(sh, Math.max(map.get(sh) || 0, cnt));
+    }
+    return Array.from(map.entries()).map(([sheet, count]) => ({ sheet, count }));
+  }, [sheets, lockedItems]);
+
+  const lockedCount = useMemo(
+    () => lockedSheetsSummary.reduce((sum, x) => sum + x.count, 0),
+    [lockedSheetsSummary]
+  );
+
+  const fileTotalMismatchSheets = useMemo(() => {
+    return sheets
+      .filter((s) => s.file_total && Number(s.file_total.diff) !== 0)
+      .map((s) => ({
+        sheet: s.sheet,
+        cell: s.file_total.cell || '',
+        diff: Number(s.file_total.diff) || 0
+      }));
+  }, [sheets]);
+
   const unusedEntries = useMemo(() => {
     const list = [];
     for (let i = 0; i < sourceOnly.length; i++) {
@@ -1035,6 +1475,18 @@ export default function ExcelSyncModal({
     const st = appliedStats[s.sheet];
     const currentSame = Number(s.counts?.same) || 0;
     if (!st?.applied) return currentSame;
+    const writtenKeys = new Set([...(st.addedKeys || []), ...(st.updatedKeys || [])]);
+    if (writtenKeys.size > 0) {
+      const sheetItems = itemsBySheet[s.sheet] || [];
+      const nonSameKeys = new Set(
+        sheetItems.filter((it) => it.kind !== 'SAME').map((it) => it.key)
+      );
+      let writtenNowSame = 0;
+      for (const k of writtenKeys) {
+        if (!nonSameKeys.has(k)) writtenNowSame += 1;
+      }
+      return Math.max(0, currentSame - writtenNowSame);
+    }
     const initSame = Number(initialCounts[s.sheet]?.same) || 0;
     const delta = (st.added || 0) + (st.updated || 0);
     if (currentSame >= initSame + delta) {
@@ -1064,9 +1516,9 @@ export default function ExcelSyncModal({
       changedCount: updated,
       sameCount: same,
       conflictCount: Math.max(sheetConflicts, distinctChoiceKeys),
-      heldCount: Math.max(sheetHeld, distinctHeldItems)
+      heldCount: Math.max(sheetHeld, distinctHeldItems) + lockedCount
     };
-  }, [sheets, appliedStats, initialCounts, choiceEntries, allItems]);
+  }, [sheets, appliedStats, initialCounts, choiceEntries, allItems, itemsBySheet, lockedCount]);
 
   const mismatchedSheetsCount = useMemo(() => {
     return sheets.filter((s) => {
@@ -1081,16 +1533,21 @@ export default function ExcelSyncModal({
     [sheets]
   );
 
-  const attentionCount = useMemo(() => {
-    const actionable =
+  const coreActionableCount = useMemo(
+    () =>
       badSheets.length +
       missingColumnRows.length +
       confirmSheets.length +
       loiEntries.length +
-      choiceEntries.length;
+      choiceEntries.length,
+    [badSheets.length, missingColumnRows.length, confirmSheets.length, loiEntries.length, choiceEntries.length]
+  );
+
+  const attentionCount = useMemo(() => {
+    const actionable = coreActionableCount + lockedCount;
     if (actionable > 0) return actionable;
-    return mismatchedSheetsCount;
-  }, [badSheets.length, missingColumnRows.length, confirmSheets.length, loiEntries.length, choiceEntries.length, mismatchedSheetsCount]);
+    return mismatchedSheetsCount + fileTotalMismatchSheets.length;
+  }, [coreActionableCount, lockedCount, mismatchedSheetsCount, fileTotalMismatchSheets.length]);
 
   const getSheetPhoiNew = (s) => {
     const pendingConfirm = s.needs_confirm && !confirmedSheets[s.sheet];
@@ -1408,36 +1865,51 @@ export default function ExcelSyncModal({
             <div className="space-y-4">
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-sm text-amber-950">
                 <p className="font-bold">Quá trình ghi tạm dừng giữa chừng</p>
-                <p>
-                  {completedAutoSheets.length > 0 ? (
-                    <>
-                      Đã ghi xong: <strong>{completedAutoSheets.join(', ')}</strong>.
-                    </>
-                  ) : (
-                    'Chưa có tháng nào được ghi xong.'
-                  )}
-                </p>
-                {remainingAutoSheets.length > 0 && (
-                  <p className="text-xs text-amber-900">
-                    Còn lại {remainingAutoSheets.length} tháng: {remainingAutoSheets.join(', ')}.
+                {completedAutoSheets.length > 0 && (
+                  <p>
+                    Đã ghi xong: <strong>{completedAutoSheets.join(', ')}</strong>.
                   </p>
                 )}
+                {uncertainSheets.length > 0 && (
+                  <p>
+                    {planExpired
+                      ? `Tháng ${uncertainSheets.join(', ')} chưa rõ đã ghi chưa (phiên đã hết hạn, hãy kiểm tra lại trên web hoặc chọn lại file).`
+                      : `Tháng ${uncertainSheets.join(', ')} chưa rõ đã ghi chưa, bấm Tiếp tục để kiểm lại.`}
+                  </p>
+                )}
+                {completedAutoSheets.length === 0 && uncertainSheets.length === 0 && (
+                  <p>Chưa có tháng nào được ghi xong.</p>
+                )}
+                {(() => {
+                  const notStarted =
+                    uncertainSheets.length > 0
+                      ? remainingAutoSheets.filter((s) => !uncertainSheets.includes(s))
+                      : remainingAutoSheets;
+                  if (notStarted.length === 0) return null;
+                  return (
+                    <p className="text-xs text-amber-900">
+                      Còn lại {notStarted.length} tháng: {notStarted.join(', ')}.
+                    </p>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
                 {!planExpired && remainingAutoSheets.length > 0 && (
                   <button
                     type="button"
+                    disabled={isBusy}
                     onClick={handleContinuePaused}
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors"
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Tiếp tục
                   </button>
                 )}
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={triggerPickFile}
-                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold transition-colors"
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Đưa file khác
                 </button>
@@ -1448,30 +1920,156 @@ export default function ExcelSyncModal({
           {/* ============================================================
               MÀN 3: KẾT QUẢ (ĐÚNG THỨ TỰ a -> h)
               ============================================================ */}
-          {phase === 'result' && (
-            <div className="space-y-5">
-              {/* 3a) CÂU KẾT LUẬN */}
+          {phase === 'result' && partialUndoSummary && (
+            <div className="space-y-4">
               <div
                 data-testid="xl-ket-luan"
-                className={`p-4 rounded-xl border flex items-start gap-3 ${
-                  attentionCount === 0
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                    : 'bg-amber-50 border-amber-200 text-amber-950'
-                }`}
+                className="p-4 rounded-xl border bg-amber-50 border-amber-200 text-amber-950 flex items-start gap-3"
               >
-                {attentionCount === 0 ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                )}
-                <p className="text-sm sm:text-base font-bold leading-snug">
-                  {attentionCount === 0
-                    ? 'Đã cập nhật xong. Số trên web khớp với file.'
-                    : kpiCounts.newCount + kpiCounts.changedCount > 0
-                      ? `Đã cập nhật, còn ${attentionCount} chỗ cần bạn xem.`
-                      : `Chưa ghi gì mới, có ${attentionCount} chỗ cần bạn xem.`}
-                </p>
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1 text-sm">
+                  <p className="font-bold leading-snug">
+                    Đã hoàn tác một phần. Kết quả nhập ban đầu không còn đúng nữa.
+                  </p>
+                  <p className="text-xs text-amber-900">
+                    Xử lý xong phần lỗi (ví dụ mở khóa sổ) rồi bấm thử lại để gỡ các tháng còn lại.
+                  </p>
+                </div>
               </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-2 text-sm">
+                <p className="font-bold text-emerald-950">
+                  Đã gỡ ({partialUndoSummary.undone.length} đợt)
+                </p>
+                <div className="divide-y divide-emerald-200/70">
+                  {partialUndoSummary.undone.map((u) => (
+                    <div key={u.batch_id} className="py-1.5 flex flex-wrap justify-between gap-2 text-xs text-emerald-900">
+                      <span className="font-bold">{u.sheet}</span>
+                      <span>
+                        Gỡ {u.removed} chuyến mới · Khôi phục {u.restored} chuyến đã sửa
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 space-y-2 text-sm">
+                <p className="font-bold text-rose-950">
+                  Còn lại trên web, chưa gỡ ({partialUndoSummary.remaining.length} đợt)
+                </p>
+                <div className="divide-y divide-rose-200/70">
+                  {partialUndoSummary.remaining.map((r) => (
+                    <div key={r.batch_id} className="py-1.5 flex flex-wrap justify-between gap-2 text-xs text-rose-900">
+                      <span className="font-bold">{r.sheet}</span>
+                      <span>
+                        {r.sheet === partialUndoSummary.failedSheet
+                          ? partialUndoSummary.error || 'Chưa gỡ được'
+                          : 'Chưa gỡ (dừng trước khi tới đợt này)'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {uncertainSheets.length > 0 && (
+                  <p className="text-xs text-amber-900 pt-1">
+                    Tháng chưa xác minh kết quả ghi: <strong>{uncertainSheets.join(', ')}</strong>.
+                  </p>
+                )}
+              </div>
+
+              {isDirector && partialUndoSummary.remaining.length > 0 && !confirmingUndo && (
+                <div>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setConfirmingUndo(true)}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                    <span>Thử hoàn tác phần còn lại</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {phase === 'result' && !partialUndoSummary && (
+            <div className="space-y-5">
+              {/* 3a) CÂU KẾT LUẬN */}
+              {(() => {
+                const hasNoValidSheets = sheets.length === 0 && badSheets.length === 0;
+                const hasLocked = lockedCount > 0;
+                const hasFileTotalMismatch = fileTotalMismatchSheets.length > 0;
+                const isAllClear =
+                  !hasNoValidSheets &&
+                  !hasLocked &&
+                  coreActionableCount === 0 &&
+                  mismatchedSheetsCount === 0 &&
+                  !hasFileTotalMismatch;
+
+                const fileTotalDetail = fileTotalMismatchSheets
+                  .map(
+                    (x) =>
+                      `${x.sheet} (${x.cell ? `ô ${x.cell}` : 'ô tổng'} lệch ${formatVnd(Math.abs(x.diff))})`
+                  )
+                  .join(', ');
+
+                let conclusionText = '';
+                if (hasNoValidSheets) {
+                  conclusionText = 'Chưa ghi gì. File không có trang tính tháng hợp lệ.';
+                } else if (isAllClear) {
+                  conclusionText = 'Đã cập nhật xong. Số trên web khớp với file.';
+                } else if (hasLocked) {
+                  const lockedDesc =
+                    lockedSheetsSummary.length === 1
+                      ? `Tháng ${lockedSheetsSummary[0].sheet} đã khóa sổ, ${lockedCount} dòng chưa ghi.`
+                      : `Các tháng ${lockedSheetsSummary.map((x) => `${x.sheet} (${x.count} dòng)`).join(', ')} đã khóa sổ, tổng ${lockedCount} dòng chưa ghi.`;
+                  const prefix =
+                    kpiCounts.newCount + kpiCounts.changedCount > 0
+                      ? 'Đã cập nhật phần chưa khóa. '
+                      : 'Chưa ghi được dữ liệu khóa sổ. ';
+                  const extra =
+                    coreActionableCount > 0
+                      ? ` Còn ${coreActionableCount} chỗ khác cần bạn xem.`
+                      : hasFileTotalMismatch
+                        ? ` Ô tổng trong file cần kiểm tra: ${fileTotalDetail}.`
+                        : '';
+                  conclusionText = `${prefix}${lockedDesc}${extra}`;
+                } else if (
+                  coreActionableCount === 0 &&
+                  mismatchedSheetsCount === 0 &&
+                  hasFileTotalMismatch
+                ) {
+                  conclusionText = `Tổng các dòng khớp với web, nhưng ô tổng trong file cần kiểm tra: ${fileTotalDetail}.`;
+                } else {
+                  const base =
+                    kpiCounts.newCount + kpiCounts.changedCount > 0
+                      ? `Đã cập nhật, còn ${attentionCount} chỗ cần bạn xem.`
+                      : `Chưa ghi gì mới, có ${attentionCount} chỗ cần bạn xem.`;
+                  conclusionText = hasFileTotalMismatch
+                    ? `${base} Ô tổng trong file cần kiểm tra: ${fileTotalDetail}.`
+                    : base;
+                }
+
+                return (
+                  <div
+                    data-testid="xl-ket-luan"
+                    className={`p-4 rounded-xl border flex items-start gap-3 ${
+                      isAllClear
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                        : 'bg-amber-50 border-amber-200 text-amber-950'
+                    }`}
+                  >
+                    {isAllClear ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    )}
+                    <p className="text-sm sm:text-base font-bold leading-snug">
+                      {conclusionText}
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* THÔNG BÁO NẾU FILE KHÔNG CÓ THÁNG NÀO */}
               {sheets.length === 0 && badSheets.length === 0 && (
@@ -1505,6 +2103,44 @@ export default function ExcelSyncModal({
                       <strong>{c.sheet}</strong>: không thấy cột {c.label}, web giữ nguyên số cũ của {c.count} chuyến.
                     </p>
                   ))}
+                </div>
+              )}
+
+              {/* THÁNG KHÓA SỔ: dòng bị khóa chưa ghi vào web */}
+              {lockedCount > 0 && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-950 space-y-2">
+                  <p className="font-bold">Tháng đã khóa sổ ({lockedCount} dòng chưa ghi)</p>
+                  <div className="space-y-1 text-xs text-amber-900">
+                    {lockedSheetsSummary.map((entry) => (
+                      <p key={`locked-${entry.sheet}`}>
+                        <strong>{entry.sheet}</strong>: {entry.count} dòng không được ghi vì tháng đã khóa sổ.
+                      </p>
+                    ))}
+                  </div>
+                  {lockedItems.length > 0 && (
+                    <div className="bg-white rounded-lg border border-amber-200/80 divide-y divide-slate-100">
+                      {lockedItems.slice(0, PAGE_SIZE).map((it) => (
+                        <div key={`locked-item-${it.key}`} className="p-2.5 text-xs space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 font-bold text-slate-800">
+                              {it.sheet}
+                            </span>
+                            {it.row && (
+                              <span className="text-slate-500">Dòng {it.row}</span>
+                            )}
+                          </div>
+                          <div className="text-slate-700 break-words">
+                            {formatTripBrief(it.label)}
+                          </div>
+                        </div>
+                      ))}
+                      {lockedItems.length > PAGE_SIZE && (
+                        <p className="p-2.5 text-xs text-slate-500">
+                          Và {lockedItems.length - PAGE_SIZE} dòng khóa sổ khác…
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1565,6 +2201,7 @@ export default function ExcelSyncModal({
                     const sheetItems = itemsBySheet[s.sheet] || [];
                     const changeRows = [];
                     for (const it of sheetItems) {
+                      if (it.kind === 'LOCKED') continue;
                       if (it.kind === 'CHANGED' && Array.isArray(it.changes) && it.changes.length > 0) {
                         for (let idx = 0; idx < it.changes.length; idx++) {
                           const ch = it.changes[idx];
@@ -1588,6 +2225,35 @@ export default function ExcelSyncModal({
                           from: 'trống',
                           to: 'Thêm mới'
                         });
+                      }
+                      const chosen = userChoices[it.key];
+                      if (chosen) {
+                        if (it.suspect && chosen.suspect) {
+                          changeRows.push({
+                            id: `${it.key}-chosen-suspect`,
+                            type: 'change',
+                            tripBrief: formatTripBrief(it.label),
+                            label: 'Chuyến nghi trùng',
+                            cell: it.row ? `Dòng ${it.row}` : '',
+                            from: 'Chờ chọn',
+                            to: chosen.suspect === 'NEW' ? 'Thêm chuyến mới' : 'Cập nhật chuyến cũ'
+                          });
+                        }
+                        if (Array.isArray(it.conflicts)) {
+                          for (const cf of it.conflicts) {
+                            if (chosen[cf.field] === 'EXCEL') {
+                              changeRows.push({
+                                id: `${it.key}-chosen-${cf.field}`,
+                                type: 'change',
+                                tripBrief: formatTripBrief(it.label),
+                                label: cf.label || (cf.field === 'phoi' ? 'Tiền phơi trả hộ' : cf.field),
+                                cell: cf.cell || '',
+                                from: formatFieldValue(cf.field, cf.web),
+                                to: formatFieldValue(cf.field, cf.excel)
+                              });
+                            }
+                          }
+                        }
                       }
                     }
                     const limit = confirmPreviewLimit[s.sheet] || PAGE_SIZE;
@@ -1629,9 +2295,9 @@ export default function ExcelSyncModal({
                             <button
                               type="button"
                               data-testid={`xl-confirm-${s.sheet}`}
-                              disabled={isBusy}
+                              disabled={isBusy || planExpired}
                               onClick={() => handleConfirmSheet(s.sheet)}
-                              className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold transition-colors disabled:opacity-50"
+                              className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               {applyingSheet === s.sheet ? 'Đang ghi…' : 'Ghi tháng này'}
                             </button>
@@ -1825,9 +2491,10 @@ export default function ExcelSyncModal({
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <button
                                   type="button"
+                                  disabled={isBusy}
                                   aria-pressed={selected === 'SAME'}
                                   onClick={() => handleSelectSuspectChoice(entry.key, 'SAME')}
-                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left transition-colors ${
+                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                     selected === 'SAME'
                                       ? 'bg-slate-900 text-white border-slate-900'
                                       : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -1837,9 +2504,10 @@ export default function ExcelSyncModal({
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={isBusy}
                                   aria-pressed={selected === 'NEW'}
                                   onClick={() => handleSelectSuspectChoice(entry.key, 'NEW')}
-                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left transition-colors ${
+                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                     selected === 'NEW'
                                       ? 'bg-emerald-600 text-white border-emerald-600'
                                       : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -1901,9 +2569,10 @@ export default function ExcelSyncModal({
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <button
                                   type="button"
+                                  disabled={isBusy}
                                   aria-pressed={selected === 'EXCEL'}
                                   onClick={() => handleSelectFieldChoice(entry.key, c.field, 'EXCEL')}
-                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left break-words transition-colors ${
+                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left break-words transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                     selected === 'EXCEL'
                                       ? 'bg-emerald-600 text-white border-emerald-600'
                                       : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -1913,9 +2582,10 @@ export default function ExcelSyncModal({
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={isBusy}
                                   aria-pressed={selected === 'WEB'}
                                   onClick={() => handleSelectFieldChoice(entry.key, c.field, 'WEB')}
-                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left break-words transition-colors ${
+                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left break-words transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                     selected === 'WEB'
                                       ? 'bg-slate-900 text-white border-slate-900'
                                       : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -1928,9 +2598,10 @@ export default function ExcelSyncModal({
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <button
                                   type="button"
+                                  disabled={isBusy}
                                   aria-pressed={selected === 'WEB'}
                                   onClick={() => handleSelectFieldChoice(entry.key, c.field, 'WEB')}
-                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left break-words transition-colors ${
+                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left break-words transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                     selected === 'WEB'
                                       ? 'bg-slate-900 text-white border-slate-900'
                                       : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -1940,9 +2611,10 @@ export default function ExcelSyncModal({
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={isBusy}
                                   aria-pressed={selected === 'EXCEL'}
                                   onClick={() => handleSelectFieldChoice(entry.key, c.field, 'EXCEL')}
-                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left break-words transition-colors ${
+                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left break-words transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                     selected === 'EXCEL'
                                       ? 'bg-emerald-600 text-white border-emerald-600'
                                       : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -2049,11 +2721,12 @@ export default function ExcelSyncModal({
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                               <button
                                 type="button"
+                                disabled={isBusy}
                                 aria-pressed={allExcel}
                                 onClick={() =>
                                   handleSelectGroupChoice(unit.entries, unit.field, 'EXCEL')
                                 }
-                                className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left transition-colors ${
+                                className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                   allExcel
                                     ? 'bg-emerald-600 text-white border-emerald-600'
                                     : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -2063,11 +2736,12 @@ export default function ExcelSyncModal({
                               </button>
                               <button
                                 type="button"
+                                disabled={isBusy}
                                 aria-pressed={allWeb}
                                 onClick={() =>
                                   handleSelectGroupChoice(unit.entries, unit.field, 'WEB')
                                 }
-                                className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left transition-colors ${
+                                className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-semibold text-left transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                   allWeb
                                     ? 'bg-slate-900 text-white border-slate-900'
                                     : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
@@ -2124,7 +2798,7 @@ export default function ExcelSyncModal({
                     <button
                       type="button"
                       data-testid="xl-ap-dung"
-                      disabled={selectedChoicesCount === 0 || isBusy}
+                      disabled={selectedChoicesCount === 0 || isBusy || planExpired}
                       onClick={handleApplyChoices}
                       className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
@@ -2534,12 +3208,27 @@ export default function ExcelSyncModal({
         </div>
 
         {/* 3h) HỎI XÁC NHẬN HOÀN TÁC NGAY TRONG MÀN (DIRECTOR) */}
-        {phase === 'result' && isDirector && confirmingUndo && appliedBatches.length > 0 && (
+        {(phase === 'result' || phase === 'paused') &&
+          isDirector &&
+          confirmingUndo &&
+          appliedBatches.length > 0 && (
           <div className="px-4 sm:px-5 py-3 bg-rose-50 border-t border-rose-200 space-y-2.5 shrink-0">
             <p className="text-sm font-semibold text-rose-900">
               Hoàn tác sẽ gỡ các chuyến mới thêm và khôi phục số cũ cho{' '}
-              {appliedBatches.length} đợt vừa ghi. Bạn chắc chắn muốn hoàn tác?
+              {appliedBatches.length} đợt vừa ghi
+              {(() => {
+                const knownSheets = Array.from(
+                  new Set(appliedBatches.map((b) => b.sheet).filter(Boolean))
+                );
+                return knownSheets.length > 0 ? ` (${knownSheets.join(', ')})` : '';
+              })()}
+              . Bạn chắc chắn muốn hoàn tác?
             </p>
+            {uncertainSheets.length > 0 && (
+              <p className="text-xs text-amber-900 font-medium">
+                Lưu ý: Tháng {uncertainSheets.join(', ')} chưa rõ đã ghi chưa nên chưa nằm trong danh sách hoàn tác này.
+              </p>
+            )}
             {undoing && progressText && (
               <p className="text-xs text-rose-700 font-medium">{progressText}</p>
             )}
@@ -2567,7 +3256,10 @@ export default function ExcelSyncModal({
         {/* FOOTER */}
         <div className="px-4 sm:px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
           <div>
-            {phase === 'result' && isDirector && appliedBatches.length > 0 && !confirmingUndo && (
+            {(phase === 'result' || phase === 'paused') &&
+              isDirector &&
+              appliedBatches.length > 0 &&
+              !confirmingUndo && (
               <button
                 type="button"
                 data-testid="xl-undo"
@@ -2576,7 +3268,7 @@ export default function ExcelSyncModal({
                 className="w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <RotateCcw className="w-4 h-4 shrink-0" />
-                <span>Hoàn tác lần nhập này</span>
+                <span>{partialUndoSummary ? 'Hoàn tác phần còn lại' : 'Hoàn tác lần nhập này'}</span>
               </button>
             )}
           </div>

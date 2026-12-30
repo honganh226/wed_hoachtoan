@@ -3,6 +3,35 @@
  * and sync value extraction helpers. Does NOT import database.
  */
 
+// SheetJS thay công thức XLSX thiếu <v> bằng số 0. Chỉ đánh dấu ô thật sự thiếu kết quả,
+// không nhầm công thức có kết quả bằng 0. Không chuyển dữ liệu ZIP sang luồng chính.
+export function markMissingFormulaResults(workbook) {
+  const files = workbook.files;
+  delete workbook.files;
+  delete workbook.keys;
+  delete workbook.cfb;
+  const rels = files?.['xl/_rels/workbook.xml.rels']?.content?.toString('utf8');
+  if (!rels) return;
+  const targets = new Map();
+  for (const [tag] of rels.matchAll(/<Relationship\b[^>]*>/g)) {
+    const id = /\bId=["']([^"']+)["']/.exec(tag)?.[1];
+    const target = /\bTarget=["']([^"']+)["']/.exec(tag)?.[1];
+    if (id && target) targets.set(id, target.startsWith('/') ? target.slice(1) : 'xl/' + target);
+  }
+  for (const meta of workbook.Workbook?.Sheets || []) {
+    const sheet = workbook.Sheets[meta.name];
+    const xml = files[targets.get(meta.id)]?.content?.toString('utf8');
+    if (!sheet || !xml?.includes('<f')) continue;
+    for (const [, address, content] of xml.matchAll(/<c\b[^>]*\br=["']([A-Z]+\d+)["'][^>]*>\s*(<f\b[\s\S]*?)<\/c>/g)) {
+      if (/<v\b[^>]*>\s*[^<\s]/.test(content)) continue;
+      const cell = sheet[address] ||= {};
+      cell.f ||= /<f\b[^>]*>([^<]+)/.exec(content)?.[1] || '?';
+      delete cell.v;
+      delete cell.w;
+    }
+  }
+}
+
 const EXCEL_ERROR_CODES = {
   0: '#NULL!',
   7: '#DIV/0!',

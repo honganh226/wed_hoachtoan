@@ -241,7 +241,10 @@ function normalizeTripValues(old, values, lo = false) {
  clean.cuoc_goc = fare.cuoc_goc;
  clean.cuoc_vao = fare.cuoc_goc;
 
- if (values.customer_payment_status && values.customer_payment_status !== old?.customer_payment_status) {
+ // Khi nhập Excel, X và CHUA_TT chỉ khác cách ghi hạn nợ.
+ const keepPartial = lo && ['CHUA_TT', 'X'].includes(old?.customer_payment_status) &&
+   ['CHUA_TT', 'X'].includes(values.customer_payment_status);
+ if (!keepPartial && values.customer_payment_status && values.customer_payment_status !== old?.customer_payment_status) {
   // Ghi theo lô gửi rõ số tiền thì giữ đúng số đó; form trên web gửi lại số cũ nên coi như chưa nhập.
   if (values.received_amount === undefined || (!lo && clean.received_amount === old?.received_amount)) clean.received_amount = ['TUOI', 'DA_TT'].includes(clean.customer_payment_status) ? fare.cuoc_goc : 0;
   if (values.offset_amount === undefined || (!lo && clean.offset_amount === old?.offset_amount)) clean.offset_amount = clean.customer_payment_status === 'DOI_TRU' ? fare.cuoc_goc : 0;
@@ -301,6 +304,17 @@ function writeTripRecord(id, old, values, clean, fare, user, reason, lo = false)
    if (Object.hasOwn(values, key)) updateData[columns[key] || key] = lo && key === 'container_size' ? (clean[key] ?? '') : clean[key];
   }
   updateTrip({ tripId: id, updateData, user, reason });
+  if (lo && Object.hasOwn(values, 'container_number')) {
+   const number = clean.container_number || null;
+   const now = new Date().toISOString();
+   const result = db.prepare('UPDATE containers SET container_number = ?, updated_at = ? WHERE trip_id = ? AND is_second_cont = 0')
+    .run(number, now, id);
+   if (!result.changes && number) {
+    const type = normalizeContainerType(clean.container_size, clean.container_size);
+    db.prepare('INSERT INTO containers (id,trip_id,container_number,container_size,container_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+     .run(randomUUID(), id, number, type.container_size || '', type.container_kind || '', now, now);
+   }
+  }
   if (lo && Object.hasOwn(values, 'container_size')) {
    const contNorm = normalizeContainerType(clean.container_size, clean.container_size);
    db.prepare('UPDATE containers SET container_size = ?, container_type = ? WHERE trip_id = ? AND is_second_cont = 0')

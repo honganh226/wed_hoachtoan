@@ -37,6 +37,111 @@ export function removeVietnameseTones(str) {
     .trim();
 }
 
+// Helper lọc chuyến dùng chung cho cả đếm nút xem nhanh và danh sách hiển thị
+function filterTripsByCriteria(
+  trips,
+  { vehicleFilter = 'ALL', statusFilter = 'ALL', warningFilter = 'ALL', searchTerm = '' } = {}
+) {
+  const normSearch = removeVietnameseTones(searchTerm);
+
+  return trips.filter((t) => {
+    // A. Lọc phương tiện / xe ngoài
+    if (vehicleFilter !== 'ALL') {
+      if (vehicleFilter === 'INTERNAL_ALL') {
+        if (t.is_subcontractor) return false;
+      } else if (vehicleFilter === 'NGOAI' || vehicleFilter === 'SUBCONTRACTOR_ALL') {
+        if (!t.is_subcontractor) return false;
+      } else {
+        // Lọc theo biển số hoặc nhà xe cụ thể (khử ký tự đặc biệt để '15H00266' khớp '15H-002.66')
+        const cleanTarget = String(vehicleFilter).toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const cleanPlate = String(t.vehicle_plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const normSub = removeVietnameseTones(t.subcontractor_name || '');
+        const normTarget = removeVietnameseTones(vehicleFilter);
+
+        const plateMatch = cleanPlate.includes(cleanTarget);
+        const subMatch = normSub.includes(normTarget);
+
+        if (!plateMatch && !subMatch) return false;
+      }
+    }
+
+    // B. Lọc trạng thái thanh toán (đọc từ cờ chuẩn)
+    if (statusFilter !== 'ALL') {
+      if (statusFilter === 'OFFSET' && !t.is_offset) return false;
+      if (statusFilter === 'TUOI' && !t.is_tuoi) return false;
+      if (statusFilter === 'PAID' && !t.is_customer_paid) return false;
+      if (statusFilter === 'UNPAID' && (t.is_customer_paid || t.is_offset)) return false;
+    }
+
+    // C. Lọc cảnh báo nghiệp vụ
+    if (warningFilter !== 'ALL') {
+      if (warningFilter === 'MISSING_FUEL' && !t.is_fuel_price_missing) return false;
+      if (warningFilter === 'MISSING_CONT' && String(t.container_number || '').trim() !== '') return false;
+      if (warningFilter === 'GROUP' && !t.is_grouped) return false;
+    }
+
+    // D. Tìm kiếm tiếng Việt thông minh (Luôn tìm trên ID thật từ API, tìm theo STT riêng)
+    if (normSearch) {
+      const normClean = normSearch.replace(/[^a-z0-9]/g, '');
+
+      // 1. Luôn tìm trên ID/mã chuyến thực tế từ API (ví dụ 't1-2026-003', 't1-2026-064')
+      const realId = String(t.id || '').toLowerCase();
+      const realIdClean = realId.replace(/[^a-z0-9]/g, '');
+      const idMatch =
+        realId.includes(normSearch) ||
+        (normClean.length >= 3 && realIdClean.includes(normClean));
+
+      // 2. Tìm theo STT nguồn là khả năng bổ sung riêng, không tự dựng ID giả từ STT
+      let sttMatch = false;
+      if (t.stt !== undefined && t.stt !== null) {
+        const sttStr = String(t.stt);
+        sttMatch =
+          normSearch === `stt ${sttStr}` ||
+          normSearch === `stt:${sttStr}` ||
+          normSearch === `#${sttStr}` ||
+          normSearch === `cuoc ${sttStr}` ||
+          normSearch === `chuyen ${sttStr}` ||
+          (normSearch === sttStr && normSearch.length <= 2);
+      }
+
+      const custName = removeVietnameseTones(t.customer_name);
+      const routeName = removeVietnameseTones(t.route_name);
+      const vehPlate = removeVietnameseTones(t.vehicle_plate);
+      const vehPlateClean = vehPlate.replace(/[^a-z0-9]/g, '');
+      const subName = removeVietnameseTones(t.subcontractor_name);
+      const contNum = removeVietnameseTones(t.container_number);
+      const contNumClean = contNum.replace(/[^a-z0-9]/g, '');
+      const contSize = removeVietnameseTones(t.container_size);
+      const driverName = removeVietnameseTones(t.driver_name);
+
+      const match =
+        idMatch ||
+        sttMatch ||
+        custName.includes(normSearch) ||
+        routeName.includes(normSearch) ||
+        vehPlate.includes(normSearch) ||
+        (normClean && vehPlateClean.includes(normClean)) ||
+        subName.includes(normSearch) ||
+        contNum.includes(normSearch) ||
+        (normClean && contNumClean.includes(normClean)) ||
+        contSize.includes(normSearch) ||
+        driverName.includes(normSearch);
+
+      if (!match) return false;
+    }
+
+    return true;
+  });
+}
+
+function getTripOpenAriaLabel(trip, fallbackIndex) {
+  const sttText = trip.stt ? String(trip.stt).padStart(2, '0') : String(fallbackIndex + 1);
+  const parts = [`Xem chi tiết chuyến #${sttText}`];
+  if (trip.customer_name) parts.push(`khách ${trip.customer_name}`);
+  if (trip.trip_date) parts.push(`ngày ${trip.trip_date.split('-').reverse().join('/')}`);
+  return parts.join(', ');
+}
+
 /**
  * Hàm ánh xạ dữ liệu chuẩn dùng chung cho lọc, hiển thị, tính tiền và sắp xếp.
  * Tuân thủ nghiêm ngặt hợp đồng dữ liệu từ /api/v1/business/trips và /api/v1/business/groups.
@@ -368,6 +473,11 @@ export default function TripsListView({
     });
   }, [mappedTrips, dateFilter, exactDate, rangeStart, rangeEnd]);
 
+  // 1b. Danh sách đã lọc theo kỳ, xe và từ khóa (bỏ qua trạng thái và cảnh báo)
+  const baseFilteredTrips = useMemo(() => {
+    return filterTripsByCriteria(scopedTrips, { vehicleFilter, searchTerm });
+  }, [scopedTrips, vehicleFilter, searchTerm]);
+
   // Các nhãn số lượng động cho bộ lọc kỳ và bộ lọc trạng thái (không viết cứng số lượng)
   const filterCounts = useMemo(() => {
     const monthCount = mappedTrips.filter((t) => getTripAccountingMonth(t) === '2026-01').length;
@@ -387,14 +497,14 @@ export default function TripsListView({
       }
     });
 
-    const paidCount = scopedTrips.filter((t) => t.is_customer_paid).length;
-    const tuoiCount = scopedTrips.filter((t) => t.is_tuoi).length;
-    const offsetCount = scopedTrips.filter((t) => t.is_offset).length;
-    const unpaidCount = scopedTrips.filter((t) => !t.is_customer_paid && !t.is_offset).length;
+    const paidCount = filterTripsByCriteria(baseFilteredTrips, { statusFilter: 'PAID' }).length;
+    const tuoiCount = filterTripsByCriteria(baseFilteredTrips, { statusFilter: 'TUOI' }).length;
+    const offsetCount = filterTripsByCriteria(baseFilteredTrips, { statusFilter: 'OFFSET' }).length;
+    const unpaidCount = filterTripsByCriteria(baseFilteredTrips, { statusFilter: 'UNPAID' }).length;
 
-    const missingFuelCount = scopedTrips.filter((t) => t.is_fuel_price_missing).length;
-    const missingContCount = scopedTrips.filter((t) => !String(t.container_number || '').trim()).length;
-    const groupedCount = scopedTrips.filter((t) => t.is_grouped).length;
+    const missingFuelCount = filterTripsByCriteria(baseFilteredTrips, { warningFilter: 'MISSING_FUEL' }).length;
+    const missingContCount = filterTripsByCriteria(baseFilteredTrips, { warningFilter: 'MISSING_CONT' }).length;
+    const groupedCount = filterTripsByCriteria(baseFilteredTrips, { warningFilter: 'GROUP' }).length;
 
     return {
       monthCount,
@@ -410,100 +520,11 @@ export default function TripsListView({
       missingContCount,
       groupedCount,
     };
-  }, [mappedTrips, scopedTrips]);
+  }, [mappedTrips, baseFilteredTrips]);
 
   // 2. Lọc theo xe, trạng thái thanh toán, cảnh báo và từ khóa
   const filteredTrips = useMemo(() => {
-    const normSearch = removeVietnameseTones(searchTerm);
-
-    let result = scopedTrips.filter((t) => {
-      // A. Lọc phương tiện / xe ngoài
-      if (vehicleFilter !== 'ALL') {
-        if (vehicleFilter === 'INTERNAL_ALL') {
-          if (t.is_subcontractor) return false;
-        } else if (vehicleFilter === 'NGOAI' || vehicleFilter === 'SUBCONTRACTOR_ALL') {
-          if (!t.is_subcontractor) return false;
-        } else {
-          // Lọc theo biển số hoặc nhà xe cụ thể (khử ký tự đặc biệt để '15H00266' khớp '15H-002.66')
-          const cleanTarget = String(vehicleFilter).toUpperCase().replace(/[^A-Z0-9]/g, '');
-          const cleanPlate = String(t.vehicle_plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-          const normSub = removeVietnameseTones(t.subcontractor_name || '');
-          const normTarget = removeVietnameseTones(vehicleFilter);
-
-          const plateMatch = cleanPlate.includes(cleanTarget);
-          const subMatch = normSub.includes(normTarget);
-
-          if (!plateMatch && !subMatch) return false;
-        }
-      }
-
-      // B. Lọc trạng thái thanh toán (đọc từ cờ chuẩn)
-      if (statusFilter !== 'ALL') {
-        if (statusFilter === 'OFFSET' && !t.is_offset) return false;
-        if (statusFilter === 'TUOI' && !t.is_tuoi) return false;
-        if (statusFilter === 'PAID' && !t.is_customer_paid) return false;
-        if (statusFilter === 'UNPAID' && (t.is_customer_paid || t.is_offset)) return false;
-      }
-
-      // C. Lọc cảnh báo nghiệp vụ
-      if (warningFilter !== 'ALL') {
-        if (warningFilter === 'MISSING_FUEL' && !t.is_fuel_price_missing) return false;
-        if (warningFilter === 'MISSING_CONT' && String(t.container_number || '').trim() !== '') return false;
-        if (warningFilter === 'GROUP' && !t.is_grouped) return false;
-      }
-
-      // D. Tìm kiếm tiếng Việt thông minh (Luôn tìm trên ID thật từ API, tìm theo STT riêng)
-      if (normSearch) {
-        const normClean = normSearch.replace(/[^a-z0-9]/g, '');
-
-        // 1. Luôn tìm trên ID/mã chuyến thực tế từ API (ví dụ 't1-2026-003', 't1-2026-064')
-        const realId = String(t.id || '').toLowerCase();
-        const realIdClean = realId.replace(/[^a-z0-9]/g, '');
-        const idMatch =
-          realId.includes(normSearch) ||
-          (normClean.length >= 3 && realIdClean.includes(normClean));
-
-        // 2. Tìm theo STT nguồn là khả năng bổ sung riêng, không tự dựng ID giả từ STT
-        let sttMatch = false;
-        if (t.stt !== undefined && t.stt !== null) {
-          const sttStr = String(t.stt);
-          sttMatch =
-            normSearch === `stt ${sttStr}` ||
-            normSearch === `stt:${sttStr}` ||
-            normSearch === `#${sttStr}` ||
-            normSearch === `cuoc ${sttStr}` ||
-            normSearch === `chuyen ${sttStr}` ||
-            (normSearch === sttStr && normSearch.length <= 2);
-        }
-
-        const custName = removeVietnameseTones(t.customer_name);
-        const routeName = removeVietnameseTones(t.route_name);
-        const vehPlate = removeVietnameseTones(t.vehicle_plate);
-        const vehPlateClean = vehPlate.replace(/[^a-z0-9]/g, '');
-        const subName = removeVietnameseTones(t.subcontractor_name);
-        const contNum = removeVietnameseTones(t.container_number);
-        const contNumClean = contNum.replace(/[^a-z0-9]/g, '');
-        const contSize = removeVietnameseTones(t.container_size);
-        const driverName = removeVietnameseTones(t.driver_name);
-
-        const match =
-          idMatch ||
-          sttMatch ||
-          custName.includes(normSearch) ||
-          routeName.includes(normSearch) ||
-          vehPlate.includes(normSearch) ||
-          (normClean && vehPlateClean.includes(normClean)) ||
-          subName.includes(normSearch) ||
-          contNum.includes(normSearch) ||
-          (normClean && contNumClean.includes(normClean)) ||
-          contSize.includes(normSearch) ||
-          driverName.includes(normSearch);
-
-        if (!match) return false;
-      }
-
-      return true;
-    });
+    const result = filterTripsByCriteria(baseFilteredTrips, { statusFilter, warningFilter });
 
     // Sắp xếp an toàn
     result.sort((a, b) => {
@@ -540,7 +561,7 @@ export default function TripsListView({
     });
 
     return result;
-  }, [scopedTrips, vehicleFilter, statusFilter, warningFilter, searchTerm, sortKey]);
+  }, [baseFilteredTrips, statusFilter, warningFilter, sortKey]);
 
   // 3. Tính toán tổng của tập kết quả đang lọc (Total Filtered Aggregates)
   const filteredTotals = useMemo(() => {
@@ -701,11 +722,17 @@ export default function TripsListView({
   const hasNextTrip = selectedTripIndex >= 0 && selectedTripIndex < filteredTrips.length - 1;
 
   const handlePrevTrip = () => {
-    if (hasPrevTrip) setSelectedTrip(filteredTrips[selectedTripIndex - 1]);
+    if (!hasPrevTrip) return;
+    const prevIndex = selectedTripIndex - 1;
+    setSelectedTrip(filteredTrips[prevIndex]);
+    setCurrentPage(Math.floor(prevIndex / pageSize) + 1);
   };
 
   const handleNextTrip = () => {
-    if (hasNextTrip) setSelectedTrip(filteredTrips[selectedTripIndex + 1]);
+    if (!hasNextTrip) return;
+    const nextIndex = selectedTripIndex + 1;
+    setSelectedTrip(filteredTrips[nextIndex]);
+    setCurrentPage(Math.floor(nextIndex / pageSize) + 1);
   };
 
   return (
@@ -880,7 +907,7 @@ export default function TripsListView({
               id: 'all',
               testId: 'trip-quick-all',
               label: 'Tất cả',
-              count: scopedTrips.length,
+              count: baseFilteredTrips.length,
               active: statusFilter === 'ALL' && warningFilter === 'ALL',
               onClick: () => {
                 setStatusFilter('ALL');
@@ -1008,7 +1035,7 @@ export default function TripsListView({
               onChange={(e) => setStatusFilter(e.target.value)}
               className="w-full py-2 px-2.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             >
-              <option value="ALL">Tất cả thanh toán ({scopedTrips.length})</option>
+              <option value="ALL">Tất cả thanh toán ({baseFilteredTrips.length})</option>
               <option value="PAID">Đã thanh toán ({filterCounts.paidCount})</option>
               <option value="TUOI">Tươi (Đã thanh toán - {filterCounts.tuoiCount})</option>
               {filterCounts.offsetCount > 0 && (
@@ -1200,9 +1227,17 @@ export default function TripsListView({
                     >
                       {/* 1. STT / Mã cuốc */}
                       <td className={`sticky left-0 z-10 w-[96px] min-w-[96px] max-w-[96px] py-2.5 px-2 text-center font-mono transition-colors ${stickyBgClass} ${rowBorderClass}`}>
-                        <div className="font-bold text-slate-800 text-xs">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedTrip(t);
+                          }}
+                          aria-label={getTripOpenAriaLabel(t, index)}
+                          className="font-bold text-slate-800 text-xs block mx-auto rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                        >
                           #{t.stt ? String(t.stt).padStart(2, '0') : index + 1}
-                        </div>
+                        </button>
                         <div className="text-[10px] text-slate-400 font-mono select-all truncate max-w-[80px] mx-auto" title={`Mã chuyến API: ${t.id}`}>
                           {t.id}
                         </div>
@@ -1350,9 +1385,17 @@ export default function TripsListView({
                   {/* Hàng 1: Mã cuốc, Ngày, Badge xe & Trạng thái thanh toán */}
                   <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center space-x-1.5">
-                      <span className="font-mono font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedTrip(t);
+                        }}
+                        aria-label={getTripOpenAriaLabel(t, idx)}
+                        className="font-mono font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      >
                         #{t.stt ? String(t.stt).padStart(2, '0') : idx + 1}
-                      </span>
+                      </button>
                       <span className="font-mono text-[10px] text-slate-500 bg-slate-50 border border-slate-200 px-1 py-0.5 rounded">
                         {t.id}
                       </span>

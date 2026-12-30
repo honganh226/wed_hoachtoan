@@ -165,7 +165,9 @@ const gui = (ai, b, ten = "KE HOACH.xlsx") => {
 const BO = ["_version", "updated_at", "raw_data"];
 const anh = () => JSON.stringify([ds().map((t) => Object.fromEntries(Object.entries(t).filter(([k, v]) => !BO.includes(k) && v !== null && v !== "" && v !== void 0).map(([k, v]) => [k, typeof v === "boolean" ? +v : v]).sort((a, b) => a[0] < b[0] ? -1 : 1))).sort((a, b) => a.id < b.id ? -1 : 1), db.prepare("SELECT trip_id,customer_name,advance_amount,refunded_amount FROM eir_advances ORDER BY trip_id").all(), db.prepare("SELECT id,json_extract(raw_data,'$.excel_base') b FROM trips ORDER BY id").all()]);
 const v10 = Array.from({ length: 12 }, (_, i) => dong(i + 1, 10)), v11 = Array.from({ length: 14 }, (_, i) => dong(i + 1, 11));
-v10[2]["NÂNG HẠ"] = 165e4;
+// Hợp đồng mục 5: chỉ cột phơi riêng tự tạo khoản khi thêm chuyến.
+const Hphoi = H.map(h => h === "NÂNG HẠ" ? "PHƠI" : h);
+v10[2]["PHƠI"] = 165e4;
 v11[4]["TIỀN ĐƯỜNG"] = "LH400";
 v11[5]["ĐÃ TT"] = "ĐÃ TT";
 v11[6]["CƯỚC RA"] = 4e6;
@@ -174,7 +176,7 @@ const sua = (a, f) => {
   const b = a.map((x) => ({ ...x }));
   f(b);
   return b;
-}, file = (a, b, them) => wb({ "T10-26": sheet(a), "T11-26": sheet(b, H, them), "BẢNG KÊ CƯỚC": sheet([dong(1, 1)]) });
+}, file = (a, b, them) => wb({ "T10-26": sheet(a, Hphoi), "T11-26": sheet(b, H, them), "BẢNG KÊ CƯỚC": sheet([dong(1, 1)]) });
 const f1 = file(v10, v11), C10 = 12 * 5e6 + 78e5, C11 = 14 * 5e6 + 105e5;
 let p1, b10, b11, run = randomUUID();
 await nhom("B1. lần đầu đưa file", async () => {
@@ -198,7 +200,7 @@ await nhom("B1. lần đầu đưa file", async () => {
   ok("báo khớp", b10.data?.matched && b11.data?.matched, [b10.data?.matched, b11.data?.matched]);
   ok("web có 25 chuyến, tổng đúng", ds().length === 25 && tong() === C10 + C11 - 55e5, [ds().length, tong()]);
   const t = cont("ABCU2000003"), a = db.prepare("SELECT * FROM eir_advances").all();
-  ok("NÂNG HẠ vào phơi, không vào chi phí", a.length === 1 && a[0].trip_id === t.id && a[0].advance_amount === 165e4 && !t.lift_on_fee && !t.lift_off_fee && t.direct_cost === 5e5, [a.length, a[0]?.advance_amount, t.direct_cost]);
+  ok("PHƠI riêng tạo khoản, không vào chi phí", a.length === 1 && a[0].trip_id === t.id && a[0].advance_amount === 165e4 && !t.lift_on_fee && !t.lift_off_fee && t.direct_cost === 5e5, [a.length, a[0]?.advance_amount, t.direct_cost]);
   const d = cont("ABCU2100006");
   ok("ĐÃ TT thành đã thu, ngày thu để trống", d.customer_payment_status === "DA_TT" && d.received_amount === d.cuoc_goc && !d.customer_paid_date, [d.customer_payment_status, d.received_amount]);
   const l = (await api("gd_thu", "GET", "/excel/batches")).data, x = (l?.batches ?? l)?.filter((b) => b.sync);
@@ -417,7 +419,7 @@ await nhom("B9. tên viết khác nhau", async () => {
 });
 await nhom("B10. phơi, khóa sổ, hai người cùng lúc, hết hạn", async () => {
   let c = sua(v10, (a) => {
-    a[1]["NÂNG HẠ"] = 9e5;
+    a[1]["PHƠI"] = 9e5;
   }), p = (await gui("gd_thu", file(c, v11b))).data;
   const d0 = tong("direct_cost"), a0 = db.prepare("SELECT COUNT(*) n FROM eir_advances").get().n;
   const f = p.items.find((i) => i.conflicts?.some((x) => x.field === "phoi" && x.excel === 9e5));
@@ -509,7 +511,7 @@ await nhom("B13. file mất cột, cước bị xóa trắng", async () => {
   ok("cước bị xóa trắng: hỏi, không về 0", s8(p).counts.conflict === 1 && anh() === g, [s8(p).counts, r.error]);
 });
 await nhom("B14. cập nhật không làm mất đối trừ, hạn trả, trạng thái phơi", async () => {
-  const v7 = Array.from({ length: 5 }, (_, i) => dong(i + 1, 7, i === 0 ? { "NÂNG HẠ": 8e5 } : {})), f7 = (a) => wb({ "T7-26": sheet(a) });
+  const v7 = Array.from({ length: 5 }, (_, i) => dong(i + 1, 7, i === 0 ? { "PHƠI": 8e5 } : {})), f7 = (a) => wb({ "T7-26": sheet(a, Hphoi) });
   let p = (await gui("gd_thu", f7(v7))).data, r = await ap("gd_thu", p, "T7-26");
   const so = "ABCU1700001";
   ok("nền tháng 7", r.data?.added === 5, r.error);

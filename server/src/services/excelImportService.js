@@ -28,6 +28,7 @@ import { getFuelPriceMap } from './fuelPrice.service.js';
 import { excelSheetDateWarning } from '../utils/excelSheetDateWarning.js';
 import {
   classifyCustomerPaidCell,
+  markMissingFormulaResults,
   daysBetweenIso,
   excelErrorText,
   foldVietnamese,
@@ -59,6 +60,21 @@ function tripDateHeaderScore(value) {
   if (/^NGAY(?: THANG)?(?: NAM)?$/.test(header) || header === 'DATE') return 2;
   return 0;
 }
+
+// Một ô có thể quyết định nhiều trường. Khi công thức lỗi, giữ cả các trường phụ thuộc.
+const formulaFields = {
+  stt: ['stt'], trip_date: ['trip_date'], customer_name: ['customer_name'], route_name: ['route_name'],
+  vehicle_plate: ['vehicle_plate', 'is_subcontractor', 'subcontractor_name'], container_number: ['container_number'],
+  container_type_col: ['container_size'], cont_40: ['container_size'], cont_20: ['container_size'],
+  lift_on: ['lift_on_location'], lift_off: ['lift_off_location'],
+  lift_on_fee_col: ['lift_on_fee'], lift_off_fee_col: ['lift_off_fee'], phoi_nang_ha: ['phoi'],
+  fuel_liters: ['dau_liters'], toll_fee: ['tien_duong'], lach_huyen: ['notes_r'], notes: ['notes_r'],
+  subcontractor_name: ['subcontractor_name', 'is_subcontractor', 'vehicle_plate'],
+  other_costs: ['other_costs', 'subcontractor_payment_status'],
+  subcontractor_cost: ['cuoc_ra', 'subcontractor_payment_status', 'is_subcontractor', 'subcontractor_name', 'vehicle_plate'],
+  base_revenue: ['cuoc_goc'], customer_paid: ['customer_payment_status'],
+  payment_timing: ['payment_terms', 'customer_payment_status'], extra_last_col: ['payment_terms', 'customer_payment_status'],
+};
 
 export class ExcelImportService {
   /**
@@ -348,7 +364,7 @@ export class ExcelImportService {
           foldVietnamese(getCell('route_name', r)?.v).startsWith('TONG')
         ))
       );
-      if (hasSumFormula || startsWithTong) {
+      if ((throwOnBadDate && hasSumFormula) || startsWithTong) {
         // Chỉ đối chiếu số tổng gõ tay; công thức do Excel tự cộng, thường chỉ cộng một đoạn đang lọc.
         if (revCellForTotal && !revCellForTotal.f && revCellForTotal.t !== 'e' && colMap.base_revenue) {
           const totalNum = readNumericCell(revCellForTotal, { liters: false });
@@ -474,6 +490,16 @@ export class ExcelImportService {
         pushIssue('LOI', 'trip_date', 'trip_date', isEmptyDate ? '' : String(rawDate), msg, null);
       }
 
+      // SUM cũng có thể là công thức tính cước của một chuyến, kể cả ngày gộp.
+      if (hasSumFormula && !(normalizedDate && isValidCalendarDate(normalizedDate) &&
+          [getCell('customer_name', r), getCell('vehicle_plate', r)].some(c => c?.t !== 'e' && String(c?.v ?? '').trim()))) {
+        if (revCellForTotal && !revCellForTotal.f) {
+          const total = readNumericCell(revCellForTotal);
+          if (!total.empty && !total.error) fileTotal = { cell: `${colMap.base_revenue}${r}`, value: total.value };
+        }
+        continue;
+      }
+
       const dateWarning = normalizedDate ? excelSheetDateWarning(sourceDate, selectedSheetName) : null;
       if (normalizedDate) {
         const ngayVn = iso => String(iso).slice(0, 10).split('-').reverse().join('/');
@@ -553,10 +579,10 @@ export class ExcelImportService {
             fee = feeRes.value;
           }
         }
-        return { location, fee };
+        return { location, fee, numeric: !placeRes.empty && !placeRes.error };
       };
-      const { location: liftOnLocation, fee: liftOnFee } = parseLift('lift_on', 'lift_on_fee_col', 'lift_on_fee', 'NÂNG', 'PHÍ NÂNG');
-      const { location: liftOffLocation, fee: liftOffFee } = parseLift('lift_off', 'lift_off_fee_col', 'lift_off_fee', 'HẠ', 'PHÍ HẠ');
+      const { location: liftOnLocation, fee: liftOnFee, numeric: numericLiftOn } = parseLift('lift_on', 'lift_on_fee_col', 'lift_on_fee', 'NÂNG', 'PHÍ NÂNG');
+      const { location: liftOffLocation, fee: liftOffFee, numeric: numericLiftOff } = parseLift('lift_off', 'lift_off_fee_col', 'lift_off_fee', 'HẠ', 'PHÍ HẠ');
 
       // 5. PHƠI NÂNG HẠ (Tiền phơi trả hộ chủ hàng; giữ nguyên chữ "K MẤT" làm ghi chú nguồn)
       let phoiAdvanceAmount = 0;
@@ -628,7 +654,8 @@ export class ExcelImportService {
       let cuocRa = 0;
       let cuocRaDaTt = false;
       if (!cuocRaRes.empty) {
-        if (cuocRaRes.error === 'TEXT' && isDaThanhToan(cuocRaRes.rawDisplay)) {
+        if (cuocRaRes.error === 'TEXT' && isDaThanhToan(cuocRaRes.rawDisplay) &&
+            (throwOnBadDate || !/\d/.test(cuocRaRes.rawDisplay))) {
           cuocRa = 0;
           cuocRaDaTt = true;
           pushIssue('NHAC', 'cuoc_ra', 'subcontractor_cost', cuocRaRes.rawDisplay, `${cellLabel('subcontractor_cost', 'CƯỚC RA')} ghi "${cuocRaRes.rawDisplay}", hiểu là nhà xe đã trả (cước ra = 0).`, null);
@@ -733,9 +760,31 @@ export class ExcelImportService {
         }
       }
 
+      const invalidFields = new Set();
+      if (!throwOnBadDate) {
+        for (const [key, fields] of Object.entries(formulaFields)) {
+          const cell = key === 'trip_date' ? dateCell : getCell(key, r);
+          if (!cell || (cell.t !== 'e' && !(cell.f && (cell.v == null || cell.v === '')))) continue;
+          for (const field of fields) invalidFields.add(field);
+          const ref = `${colMap[key]}${r}`;
+          // Bỏ lời nhắc suy ra từ mã lỗi (ví dụ #REF! có giá trị số 23).
+          for (let i = issues.length - 1; i >= 0; i--) {
+            if (issues[i].cell === ref) issues.splice(i, 1);
+          }
+          const value = cell.v == null && cell.f ? '=' + cell.f : cell.w || excelErrorText(cell.v);
+          pushIssue('LOI', fields[0], key, value, `${cellLabel(key, key)} lỗi công thức hoặc thiếu kết quả (${value}).`);
+        }
+        if (cuocRaRes.error && !cuocRaDaTt) {
+          for (const field of formulaFields.subcontractor_cost) invalidFields.add(field);
+        }
+      }
+
       const numberErrors = issues.filter(i => i.level === 'LOI' && i.field !== 'trip_date').map(i => i.message);
       rows.push({
         source_cells: sourceCellsByRow.get(r) || {},
+        ...(invalidFields.size ? { invalid_fields: [...invalidFields] } : {}),
+        ...(!throwOnBadDate && numericLiftOn ? { numeric_lift_on: true } : {}),
+        ...(!throwOnBadDate && numericLiftOff ? { numeric_lift_off: true } : {}),
         source_row: r,
         stt,
         stt_source: sttSource || stt,
@@ -865,7 +914,8 @@ export class ExcelImportService {
   }
 
   static parseSheetForSync({ workbook: uploadedWorkbook = null, buffer = null, filename = '', sheetName = null }) {
-    const workbook = uploadedWorkbook || XLSX.read(buffer, { type: 'buffer', cellFormula: true, cellStyles: true });
+    const workbook = uploadedWorkbook || XLSX.read(buffer, { type: 'buffer', cellFormula: true, cellStyles: true, bookFiles: true });
+    if (!uploadedWorkbook) markMissingFormulaResults(workbook);
     const availableSheets = workbook.SheetNames || [];
     if (sheetName && !availableSheets.includes(sheetName)) {
       const trimmedMatch = availableSheets.find(n => String(n).trim() === String(sheetName).trim());
@@ -913,6 +963,7 @@ export class ExcelImportService {
       month,
       rows,
       col_map: colMap,
+      combined_lift: headers[colMap.phoi_nang_ha] === 'NÂNG HẠ',
       source_only,
       unknown,
       file_total,

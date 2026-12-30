@@ -3,7 +3,7 @@ import { isExcelFile } from '../utils/uploadSecurity.js';
 
 let activeWorkers = 0;
 
-export function readUploadedWorkbook(buffer, filename) {
+export function readUploadedWorkbook(buffer, filename, { sync = false } = {}) {
   if (!isExcelFile(buffer, filename)) {
     const error = new Error('Tệp phải là file Excel .xlsx hoặc .xls hợp lệ.');
     error.status = 400;
@@ -16,7 +16,7 @@ export function readUploadedWorkbook(buffer, filename) {
   }
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../workers/readExcel.worker.js', import.meta.url), {
-      workerData: buffer,
+      workerData: { buffer, sync },
       resourceLimits: {maxOldGenerationSizeMb:128, maxYoungGenerationSizeMb:32, stackSizeMb:4},
     });
     activeWorkers++;

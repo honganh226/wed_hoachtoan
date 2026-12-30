@@ -18,6 +18,14 @@ import { computeTripFinancials } from '../utils/tripFinancials.js';
 import PhoiRefundModal from './PhoiRefundModal.jsx';
 
 import { useModalEscape } from '../hooks/useModalEscape.js';
+
+function formatPositionText(positionLabel) {
+  if (!positionLabel) return '';
+  const match = String(positionLabel).trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+  if (match) return `Chuyến ${match[1]} trên ${match[2]}`;
+  return `Vị trí ${positionLabel}`;
+}
+
 export default function TripDetailDrawer({
   canManagePhoi = true,
   revealButton,
@@ -32,6 +40,9 @@ export default function TripDetailDrawer({
   onTripUpdated
 }) {
   const dialogRef = useRef(null);
+  const prevBtnRef = useRef(null);
+  const nextBtnRef = useRef(null);
+  const closeBtnRef = useRef(null);
   const open = Boolean(selectedTrip);
 
   const [phoiModalOpen, setPhoiModalOpen] = useState(false);
@@ -57,14 +68,19 @@ export default function TripDetailDrawer({
       if (e.key === '[' && handlers.current.hasPrev) handlers.current.onPrev();
       if (e.key === ']' && handlers.current.hasNext) handlers.current.onNext();
       if (e.key !== 'Tab') return;
+      if (!dialogRef.current) return;
       const buttons = [
         ...dialogRef.current.querySelectorAll(
           'button:not(:disabled), input, select, textarea, a[href], [tabindex="0"]'
         )
       ];
+      if (!buttons.length) return;
       const first = buttons[0],
         last = buttons.at(-1);
-      if (e.shiftKey && document.activeElement === first) {
+      if (!dialogRef.current.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last?.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -79,6 +95,21 @@ export default function TripDetailDrawer({
       if (previousFocus?.isConnected) previousFocus.focus();
     };
   }, [open]);
+
+  // Giữ tiêu điểm trong ngăn khi nút Trước/Sau bị vô hiệu ở chuyến đầu hoặc cuối
+  useEffect(() => {
+    if (!open || phoiModalOpen || !dialogRef.current) return;
+    const active = document.activeElement;
+    const insideDrawer = active && dialogRef.current.contains(active) && !active.disabled;
+    if (insideDrawer) return;
+    if (!hasNext && hasPrev && prevBtnRef.current) {
+      prevBtnRef.current.focus();
+    } else if (!hasPrev && hasNext && nextBtnRef.current) {
+      nextBtnRef.current.focus();
+    } else {
+      (closeBtnRef.current || dialogRef.current.querySelector('button:not(:disabled)'))?.focus();
+    }
+  }, [open, tripKey, hasPrev, hasNext, phoiModalOpen]);
 
   if (!selectedTrip) return null;
 
@@ -126,6 +157,10 @@ export default function TripDetailDrawer({
   const isMergedGroup = selectedTrip.is_merged_group || Boolean(selectedTrip.group_id);
   const groupId = selectedTrip.group_id || 'Chung';
   const pendingAllocation = isMergedGroup && selectedTrip.allocation_status !== 'MANUAL';
+  const positionAnnouncement = formatPositionText(positionLabel);
+  const tripAnnouncement = positionAnnouncement
+    ? `${positionAnnouncement}, mã ${tripCode}${tripDate && tripDate !== 'N/A' ? `, ngày ${tripDate}` : ''}`
+    : `Chuyến ${tripCode}${tripDate && tripDate !== 'N/A' ? `, ngày ${tripDate}` : ''}`;
 
   const drawerContent = (
     <div
@@ -149,6 +184,7 @@ export default function TripDetailDrawer({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
+                ref={prevBtnRef}
                 type="button"
                 onClick={onPrev}
                 disabled={!hasPrev}
@@ -160,6 +196,7 @@ export default function TripDetailDrawer({
                 <span className="hidden sm:inline">Trước</span>
               </button>
               <button
+                ref={nextBtnRef}
                 type="button"
                 onClick={onNext}
                 disabled={!hasNext}
@@ -172,7 +209,8 @@ export default function TripDetailDrawer({
               </button>
               {positionLabel && (
                 <span className="text-xs font-mono font-medium text-slate-500 pl-1 whitespace-nowrap">
-                  {positionLabel}
+                  <span className="sr-only">{positionAnnouncement}</span>
+                  <span aria-hidden="true">{positionLabel}</span>
                 </span>
               )}
             </div>
@@ -184,6 +222,7 @@ export default function TripDetailDrawer({
                 </span>
               )}
               <button
+                ref={closeBtnRef}
                 type="button"
                 onClick={onClose}
                 aria-label="Đóng chi tiết"
@@ -204,6 +243,9 @@ export default function TripDetailDrawer({
               Dòng nguồn #{selectedTrip.row_index || selectedTrip.stt || selectedTrip.id} •{' '}
               {selectedTrip.area_id === 'TUAN' ? 'Khu Tuân (Xe nhà)' : 'Toàn công ty'}
             </p>
+          </div>
+          <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+            {tripAnnouncement}
           </div>
         </div>
 

@@ -94,11 +94,11 @@ router.post('/commit', (req, res) => {
 function sendSyncError(res, err) {
   if (err && err.message && !err.message.includes('SqliteError')) {
     const status = [400, 403, 404, 409, 410, 423, 429].includes(err.status) ? err.status : 400;
-    const body = { success: false, data: null, error: err.message };
-    if (err.code) body.code = err.code;
-    return res.status(status).json(body);
+    return res.status(status).json({
+      success: false, error: err.message, code: err.code || 'SYNC_ERROR', data: err.data ?? null,
+    });
   }
-  return serverErrorResponse(res, err);
+  return res.status(500).json({ success: false, error: 'Lỗi máy chủ nội bộ.', code: 'SYNC_ERROR', data: null });
 }
 
 /**
@@ -136,12 +136,13 @@ router.post(
   requireRole([USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT]),
   (req, res) => {
     try {
-      const { plan_id, sheet, run_id, confirm = false, choices = {} } = req.body || {};
+      const { plan_id, sheet, run_id, attempt_id, confirm = false, choices = {} } = req.body || {};
       const ipAddress = req.ip || req.connection?.remoteAddress || null;
       const data = applySync({
         plan_id,
         sheet,
         run_id,
+        attempt_id,
         confirm: confirm === true,
         choices: choices && typeof choices === 'object' ? choices : {},
         user: req.user,

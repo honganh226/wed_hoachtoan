@@ -41,7 +41,9 @@ const MATCH_PARTS = ['trip_date', 'customer_name', 'container_number', 'route_na
 const MONEY_FIELDS = new Set(['lift_on_fee', 'lift_off_fee', 'tien_duong', 'other_costs', 'cuoc_ra', 'cuoc_goc', 'phoi']);
 const FLOAT_FIELDS = new Set(['dau_liters']);
 const BOOL_FIELDS = new Set(['is_subcontractor']);
-const PAID_STATUSES = new Set(['DA_TT', 'TUOI', 'DOI_TRU']);
+const SETTLED_STATUSES = new Set(['DA_TT', 'TUOI', 'DOI_TRU']);
+const switchesSettlement = (from, to) => SETTLED_STATUSES.has(from) && SETTLED_STATUSES.has(to) &&
+  (from === 'DOI_TRU') !== (to === 'DOI_TRU');
 
 const FIELD_LABELS = Object.fromEntries([
   ...entities.trips.fields.map(f => [f.key, f.label]),
@@ -829,7 +831,8 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
   });
 
   // 2. Tập ứng viên trên web
-  const sameSheetTrips = ctx.allTrips.filter(t => t._sheetTrimmed === sheet);
+  const sameSheetTrips = ctx.allTrips.filter(t => t._sheetTrimmed === sheet ||
+    (month && t.source_type === 'EXCEL' && t._sheetTrimmed && t._accountingMonth === month));
   const sameSheetIdSet = new Set(sameSheetTrips.map(t => t.id));
   const otherTrips = ctx.allTrips.filter(t => {
     if (sameSheetIdSet.has(t.id)) return false;
@@ -848,6 +851,12 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
   runPass(rowEntries, sameSheetTrips, unmatchedRowIdxs, matchedTripIds, rowMatch, (entry, trip) => {
     if (!allSyncFieldsMatchWebOrBase(entry.excelVals, trip)) return null;
     return [rowDist(entry.row, trip)];
+  });
+
+  // Cước có thể đã sửa. Giữ chuyến trùng cả 5 phần trước khi xét vị trí.
+  runPass(rowEntries, sameSheetTrips, unmatchedRowIdxs, matchedTripIds, rowMatch, (entry, trip) => {
+    if (!MATCH_PARTS.every(part => partMatches(entry.excelVals, trip, part))) return null;
+    return [-countMatchingSyncFields(entry.excelVals, trip), rowDist(entry.row, trip)];
   });
 
   // Lượt a: cùng sheet, trùng ngày, khách, tuyến, cont (hoặc cùng trống) và cước.
@@ -953,6 +962,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
   const phoiNew = { count: 0, amount: 0 };
   const phoiAsk = { count: 0, amount: 0 };
 
+  const versions = new Map();
   const items = [];
   const rowsToAdd = [];
   const tripsToUpdate = [];
@@ -966,6 +976,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
 
     const rowChoice = (choices && typeof choices === 'object' && choices[key]) || {};
     const loiFields = new Set(row.issues.filter(i => i.level === 'LOI' && i.field).map(i => i.field));
+    for (const field of row.invalid_fields || []) loiFields.add(field);
     const rowDateLocked = Boolean(row.trip_date && isPeriodLocked(String(row.trip_date).slice(0, 10)));
 
     let matchedTrip = rowMatch.get(idx) || null;
@@ -990,6 +1001,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
           matchedTripIds.add(bestSuspect.id);
           rowMatch.set(idx, bestSuspect);
         } else if (rowChoice.suspect !== 'NEW') {
+          versions.set(bestSuspect.id, bestSuspect._version);
           suspect = { trip_id: bestSuspect.id, label: makeTripLabel(bestSuspect) };
           const isLocked = sheetLocked || rowDateLocked;
           const kind = isLocked ? 'LOCKED' : 'HELD';
@@ -1021,9 +1033,11 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
         kind = 'HELD';
       } else {
         kind = 'NEW';
-        rowsToAdd.push(row);
         const exPhoi = toIntVnd(excelVals.phoi ?? 0);
-        if (exPhoi > 0) {
+        // Giữ ô gốc trong source_cells, nhưng mốc phơi chưa ghi là 0 để sau khi thêm sẽ hỏi.
+        const deferPhoi = parsed.combined_lift && exPhoi > 0;
+        rowsToAdd.push(deferPhoi ? { ...row, phoi_advance_amount: 0 } : row);
+        if (exPhoi > 0 && !deferPhoi) {
           phoiNew.count += 1;
           phoiNew.amount += exPhoi;
         }
@@ -1063,6 +1077,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
     }
 
     // Ghép với chuyến web đang hoạt động
+    versions.set(matchedTrip.id, matchedTrip._version);
     addWebTotals(webTotals, matchedTrip);
     // Tên trong Excel không đổi so với web thì không nhắc lại chuyện viết khác ở mỗi lần đưa file.
     row.issues = row.issues.filter(i => !(i.naming && sameFieldValue(i.field, excelVals[i.field], webFieldValue(matchedTrip, i.field))));
@@ -1071,6 +1086,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
       sheetLocked ||
       rowDateLocked ||
       matchedTrip._isLocked ||
+      isPeriodLocked(matchedTrip._accountingMonth) ||
       (matchedTrip.trip_date && isPeriodLocked(String(matchedTrip.trip_date).slice(0, 10)))
     );
 
@@ -1097,7 +1113,9 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
       if (baseVal !== undefined && sameFieldValue(f, exVal, baseVal)) continue;
 
       // File lần này không còn cột đó: giữ số trên web, chỉ báo khi lần trước cột từng có dữ liệu.
-      if (columnMissing(parsed.col_map, f, exVal, webVal)) {
+      if (columnMissing(parsed.col_map, f, exVal, webVal) ||
+          (f === 'lift_on_fee' && !parsed.col_map?.lift_on_fee_col && !row.numeric_lift_on) ||
+          (f === 'lift_off_fee' && !parsed.col_map?.lift_off_fee_col && !row.numeric_lift_off)) {
         missingColFields.add(f);
         const cot = COLUMN_NAMES[f] || label;
         if (baseVal !== undefined) missingColumns.set(cot, (missingColumns.get(cot) || new Set()).add(matchedTrip.id));
@@ -1107,8 +1125,11 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
       let forceConflict = false;
       let conflictNote = '';
 
-      // Không bao giờ tự chuyển chuyến đã thu (DA_TT, TUOI, DOI_TRU) về chưa thu.
-      if (f === 'customer_payment_status' && PAID_STATUSES.has(webVal) && !PAID_STATUSES.has(exVal)) {
+      // Không tự đổi hình thức tất toán hay đưa chuyến đã thu hoặc đối trừ về chưa thu.
+      if (f === 'customer_payment_status' && switchesSettlement(webVal, exVal)) {
+        forceConflict = true;
+        conflictNote = 'Đổi giữa tiền đã thu và đối trừ. Cần xác nhận lại khoản thanh toán.';
+      } else if (f === 'customer_payment_status' && SETTLED_STATUSES.has(webVal) && !SETTLED_STATUSES.has(exVal)) {
         forceConflict = true;
         conflictNote = 'Chuyến trên web đã thu hoặc đối trừ; Excel đang ghi chưa thu.';
       }
@@ -1178,10 +1199,17 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
     const oldOffset = toIntVnd(matchedTrip.offset_amount || 0);
     const nextStatus = updates.customer_payment_status ?? webFieldValue(matchedTrip, 'customer_payment_status');
 
-    if (Object.hasOwn(updates, 'cuoc_goc') && (oldReceived > 0 || oldOffset > 0)) {
+    if (switchesSettlement(matchedTrip.customer_payment_status, nextStatus)) {
+      const amount = updates.cuoc_goc ?? oldCuoc;
+      updates.received_amount = nextStatus === 'DOI_TRU' ? 0 : amount;
+      updates.offset_amount = nextStatus === 'DOI_TRU' ? amount : 0;
+    } else if (Object.hasOwn(updates, 'cuoc_goc') && (oldReceived > 0 || oldOffset > 0)) {
       const newCuoc = toIntVnd(updates.cuoc_goc);
       if (['CHUA_TT', 'X'].includes(nextStatus)) {
-        // Người dùng cũng chọn chuyển về chưa thu → normalizeTripValues sẽ đưa received/offset về 0.
+        // Giữa hai ký hiệu còn nợ, vẫn phải giữ phần đã thu và đối trừ.
+        if (!SETTLED_STATUSES.has(matchedTrip.customer_payment_status) && oldReceived + oldOffset > newCuoc) {
+          applyErrors.push(`Chuyến ${tripDisplayText(matchedTrip, matchedTrip.id)}: tiền đã thu và đối trừ vượt cước mới.`);
+        }
       } else if (oldReceived >= oldCuoc && oldCuoc > 0 && oldOffset === 0 && ['DA_TT', 'TUOI'].includes(nextStatus)) {
         // Trước đó đã thu đủ và Excel vẫn ghi đã thu → tiền thu bằng cước mới.
         updates.received_amount = newCuoc;
@@ -1397,6 +1425,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
   return {
     sheet_plan,
     items,
+    versions,
     actions: {
       rowsToAdd,
       tripsToUpdate,
@@ -1412,7 +1441,7 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
 // ============================================================
 
 export async function previewSync({ buffer, filename, user }) {
-  const workbook = await readUploadedWorkbook(buffer, filename);
+  const workbook = await readUploadedWorkbook(buffer, filename, { sync: true });
   const { months = [], skipped = [] } = ExcelImportService.listMonthSheets(workbook);
 
   const parsedSheets = [];
@@ -1455,6 +1484,7 @@ export async function previewSync({ buffer, filename, user }) {
 
   for (const entry of parsedSheets) {
     const planned = planSheet(entry.parsed, { webContext, fileCatalog });
+    entry.versions = planned.versions;
     sheets.push(planned.sheet_plan);
     items.push(...planned.items);
     for (const s of entry.parsed.source_only || []) {
@@ -1503,7 +1533,38 @@ function buildPriorFileCatalog(plan, targetSheetTrimmed) {
   return { webContext, fileCatalog };
 }
 
-export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {}, user, ipAddress = null }) {
+export function runBatches(owner, runId) {
+  return db.prepare(`
+    SELECT id AS batch_id, sheet_name AS sheet FROM import_batches
+    WHERE status = 'ACTIVE' AND created_by = ?
+      AND CASE WHEN json_valid(notes) THEN json_extract(notes, '$.sync.run_id') END = ?
+    ORDER BY rowid
+  `).all(owner, runId);
+}
+
+// Lưu phản hồi cùng giao dịch với đợt nhập. Gửi lại sau mất mạng có thể dùng khóa HTTP khác.
+export function applySync(input) {
+  const { user, plan_id, sheet, attempt_id } = input;
+  const key = typeof attempt_id === 'string' && attempt_id
+    ? JSON.stringify(['excel/sync', user.username, plan_id, normText(sheet), attempt_id]) : null;
+  return db.transaction(() => {
+    if (key) {
+      const cached = db.prepare('SELECT response FROM write_requests WHERE id = ?').get(key);
+      if (cached) {
+        const result = JSON.parse(cached.response);
+        return { ...result, run_batches: runBatches(user.username, result.run_id) };
+      }
+    }
+    const result = applySheet(input);
+    if (key) {
+      db.prepare('INSERT INTO write_requests (id,body_hash,status,response,created_at) VALUES (?,?,?,?,?)')
+        .run(key, 'excel/sync', 200, JSON.stringify(result), new Date().toISOString());
+    }
+    return result;
+  })();
+}
+
+function applySheet({ plan_id, sheet, run_id, confirm = false, choices = {}, user, ipAddress = null }) {
   const plan = requirePlan(plan_id, user.username);
   const sheetTrimmed = normText(sheet);
   if (!sheetTrimmed) {
@@ -1523,6 +1584,21 @@ export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {
   const { webContext, fileCatalog } = buildPriorFileCatalog(plan, sheetEntry.sheet);
   const planned = planSheet(sheetEntry.parsed, { choices, webContext, fileCatalog: cloneFileCatalog(fileCatalog) });
 
+  const { rowsToAdd, tripsToUpdate, phoiToCreate, baseUpdates, applyErrors } = planned.actions;
+  const writeIds = new Set([
+    ...tripsToUpdate.map(t => t.id),
+    ...phoiToCreate.map(p => p.trip_id),
+    ...baseUpdates.map(b => b.tripId),
+  ]);
+  // Chỉ so những chuyến sắp ghi với bản cuối đã trả cho đúng tháng này.
+  if ([...writeIds].some(id => sheetEntry.versions.get(id) !== planned.versions.get(id))) {
+    const fresh = planSheet(sheetEntry.parsed, { webContext, fileCatalog: cloneFileCatalog(fileCatalog) });
+    sheetEntry.versions = fresh.versions;
+    throw Object.assign(new Error('Số trên web vừa đổi. Bạn xem lại rồi chọn lại.'), {
+      status: 409, code: 'STALE', data: { sheet_plan: fresh.sheet_plan, items: fresh.items },
+    });
+  }
+
   if (planned.sheet_plan.needs_confirm && confirm !== true) {
     const err = new Error(planned.sheet_plan.confirm_reason || 'Thay đổi quá lớn, cần xác nhận trước khi ghi.');
     err.status = 409;
@@ -1530,7 +1606,6 @@ export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {
     throw err;
   }
 
-  const { rowsToAdd, tripsToUpdate, phoiToCreate, baseUpdates, applyErrors } = planned.actions;
   if (applyErrors.length > 0) {
     const err = new Error(applyErrors[0]);
     err.status = 400;
@@ -1543,6 +1618,7 @@ export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {
     phoiToCreate.length > 0 ||
     baseUpdates.length > 0;
 
+  const addedIds = [];
   let batchId = null;
   let added = 0;
   let updated = 0;
@@ -1552,6 +1628,19 @@ export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {
       const historyIds = [];
       const advanceIds = [];
       const baseBefore = [];
+      const tripBefore = [];
+      const hasOverlay = db.prepare("SELECT 1 FROM director_records WHERE entity='trips' AND record_id=?");
+
+      assertPeriodOpen(sheetEntry.month);
+      for (const t of webContext.allTrips) {
+        if (!writeIds.has(t.id)) continue;
+        assertPeriodOpen(t._accountingMonth);
+        assertPeriodOpen(t.trip_date);
+        // Lần sửa đầu tiên có thể tạo lớp phủ, còn tạo phơi cũng đổi updated_at.
+        if (t._dbTrip) {
+          tripBefore.push([t.id, t._dbTrip.updated_at, t._dbTrip.eir_paid_status, !!hasOverlay.get(t.id)]);
+        }
+      }
 
       // 1. Thêm chuyến mới không có LOI
       if (rowsToAdd.length > 0) {
@@ -1566,6 +1655,7 @@ export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {
         });
         batchId = commitRes.batch_id || null;
         added = commitRes.inserted_count || 0;
+        addedIds.push(...commitRes.trip_ids);
       }
 
       // 2. Cập nhật các chuyến đã có
@@ -1630,6 +1720,7 @@ export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {
         history_ids: historyIds,
         advance_ids: advanceIds,
         base_before: baseBefore,
+        trip_before: tripBefore,
       };
 
       // 5. Ghi thông tin đợt nhập trong import_batches
@@ -1677,11 +1768,25 @@ export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {
     fileCatalog: cloneFileCatalog(afterCtx.fileCatalog),
   });
 
+  const touched = new Set([...writeIds, ...addedIds]);
+  const afterVersions = afterCtx.webContext.allTrips.filter(t => touched.has(t.id)).map(t => [t.id, t._version]);
+  if (batchId) {
+    db.prepare("UPDATE import_batches SET notes=json_set(notes,'$.sync.trip_versions',json(?)) WHERE id=?")
+      .run(JSON.stringify(afterVersions), batchId);
+  }
+  sheetEntry.versions = afterPlan.versions;
+  // Không lấy phiên bản đọc thầm của tháng khác. Chỉ chuyển tiếp chính các thay đổi của lần ghi này.
+  for (const sibling of plan.sheets) {
+    if (sibling === sheetEntry) continue;
+    for (const [id, version] of afterVersions) sibling.versions.set(id, version);
+  }
+
   const matched = afterPlan.sheet_plan.counts.new === 0 && afterPlan.sheet_plan.counts.changed === 0;
   const skipped = Math.max(0, planned.sheet_plan.rows - added - updated);
 
   return {
     run_id: effectiveRunId,
+    run_batches: runBatches(user.username, effectiveRunId),
     batch_id: batchId,
     sheet: sheetEntry.sheet,
     added,
@@ -1697,16 +1802,23 @@ export function applySync({ plan_id, sheet, run_id, confirm = false, choices = {
 // 3. UNDO: HOÀN TÁC ĐỢT ĐỒNG BỘ TRONG MỘT TRANSACTION (YÊU CẦU 7)
 // ============================================================
 
-function findLaterSyncTouchTripIds(batchId, batchRowid) {
+function findLaterSyncChanges(batchId, batchRowid) {
   const touched = new Set();
+  const rolledBackHistory = new Set();
   const laterBatches = db.prepare(
-    "SELECT id, notes FROM import_batches WHERE status = 'ACTIVE' AND id != ? AND rowid > ?"
+    "SELECT status, notes FROM import_batches WHERE status IN ('ACTIVE','ROLLED_BACK') AND id != ? AND rowid > ?"
   ).all(batchId, batchRowid);
   for (const lb of laterBatches) {
     let notes = null;
     try { notes = lb.notes ? JSON.parse(lb.notes) : null; } catch (_) {}
     const sync = notes?.sync;
     if (!sync) continue;
+    if (lb.status === 'ROLLED_BACK') {
+      for (const id of sync.history_ids || []) rolledBackHistory.add(id);
+      for (const id of sync.undo_history_ids || []) rolledBackHistory.add(id);
+      continue;
+    }
+    for (const [id] of sync.trip_versions || []) touched.add(id);
     for (const entry of sync.base_before || []) {
       if (Array.isArray(entry) && entry[0]) touched.add(String(entry[0]));
     }
@@ -1719,7 +1831,38 @@ function findLaterSyncTouchTripIds(batchId, batchRowid) {
       if (a?.trip_id) touched.add(String(a.trip_id));
     }
   }
-  return touched;
+  return { touched, rolledBackHistory };
+}
+
+function undoConflict(message) {
+  throw Object.assign(new Error(message), { status: 409 });
+}
+
+// Dù đợt nhập cũ chưa lưu phiên bản, phải chứng minh được phơi còn nguyên từ lúc tạo.
+function checkImportedAdvance(adv, trip, hasVersion, added) {
+  const history = db.prepare('SELECT action,new_values FROM eir_advance_history WHERE advance_id=?').all(adv.id);
+  const refunds = db.prepare('SELECT * FROM eir_refunds WHERE advance_id=?').all(adv.id);
+  let initial;
+  try { initial = JSON.parse(history[0]?.new_values); } catch (_) {}
+  const autoRefund = added && initial?.payment_term_type === 'TUOI' && adv.advance_amount > 0;
+  const intact = autoRefund
+    ? refunds.length === 1 && refunds[0].is_tuoi && refunds[0].status === 'ACTIVE' &&
+      refunds[0].refund_amount === adv.advance_amount && refunds[0].refund_date === adv.advance_date &&
+      refunds[0].created_at === adv.created_at && adv.refunded_amount === adv.advance_amount
+    : refunds.length === 0 && !adv.refunded_amount;
+  if (!intact || history.length !== 1 || history[0].action !== 'CREATE_ADVANCE' ||
+      initial?.advance_amount !== adv.advance_amount || initial.advance_date !== adv.advance_date ||
+      initial.payment_term_type !== adv.payment_term_type || adv.updated_at !== adv.created_at) {
+    undoConflict(`Phơi của chuyến ${trip.trip_code} đã thay đổi hoặc thiếu lịch sử đối chiếu.`);
+  }
+  if (!hasVersion && !added) {
+    const later = db.prepare('SELECT 1 FROM director_history WHERE record_id=? AND created_at>? LIMIT 1')
+      .get(trip.id, adv.created_at);
+    if (trip.updated_at !== adv.created_at || later || adv.payment_term_type !== 'CHUA_DAT' ||
+        adv.reference_code || adv.due_date || adv.is_non_financial_note) {
+      undoConflict(`Không xác minh được trạng thái chuyến ${trip.trip_code} sau khi tạo phơi.`);
+    }
+  }
 }
 
 export function undoSync({ batchId, user }) {
@@ -1759,34 +1902,64 @@ export function undoSync({ batchId, user }) {
         if (sheetMonth) assertPeriodOpen(sheetMonth);
       }
 
-      const laterTouchedTripIds = findLaterSyncTouchTripIds(batchId, batch._rowid);
+      const { touched: laterTouchedTripIds, rolledBackHistory } = findLaterSyncChanges(batchId, batch._rowid);
+      const addedTrips = db.prepare('SELECT * FROM trips WHERE raw_data LIKE ?')
+        .all(`%${batchId}%`)
+        .filter(t => {
+          try { return JSON.parse(t.raw_data)?.batch_id === batchId; } catch { return false; }
+        });
+      const versions = new Map(syncMeta?.trip_versions || []);
+      const tripIds = new Set([...versions.keys(), ...addedTrips.map(t => t.id), ...baseBefore.map(b => b[0])]);
+      for (const id of historyIds) {
+        const h = db.prepare('SELECT record_id FROM director_history WHERE id=?').get(id);
+        if (h) tripIds.add(h.record_id);
+      }
+      for (const id of advanceIds) {
+        const adv = db.prepare('SELECT trip_id FROM eir_advances WHERE id=?').get(id);
+        if (adv) tripIds.add(adv.trip_id);
+      }
+      // Ưu tiên 423, kể cả lần hoàn đã hủy ở tháng khác.
+      for (const id of tripIds) {
+        const trip = db.prepare('SELECT * FROM trips WHERE id=?').get(id);
+        if (trip) {
+          assertPeriodOpen(excelMonthService.getAccountingMonth(trip));
+          assertTripDocumentsOpen(trip);
+        }
+      }
+      if (versions.size) {
+        invalidateExcelMonthCache();
+        const live = new Map(listEntity('trips').map(t => [t.id, t._version]));
+        for (const [id, version] of versions) {
+          if (!version || live.get(id) !== version || laterTouchedTripIds.has(id)) {
+            const trip = db.prepare('SELECT * FROM trips WHERE id=?').get(id);
+            undoConflict(`Chuyến ${tripDisplayText(trip, id)} hoặc khoản phơi của chuyến đã được sửa sau đợt nhập.`);
+          }
+        }
+      }
+      for (const trip of addedTrips) {
+        const advances = db.prepare('SELECT * FROM eir_advances WHERE trip_id=?').all(trip.id);
+        if (!versions.has(trip.id)) {
+          const raw = JSON.parse(trip.raw_data);
+          const expected = raw.phoi_advance_amount || raw.phoi_raw_source_value ? 1 : 0;
+          if (advances.length !== expected || (expected && advances[0].advance_amount !== raw.phoi_advance_amount)) {
+            undoConflict(`Không đối chiếu được phơi của chuyến ${trip.trip_code} với dữ liệu gốc.`);
+          }
+        }
+        for (const adv of advances) checkImportedAdvance(adv, trip, versions.has(trip.id), true);
+      }
 
       // 2. Kiểm và xóa các khoản phơi do đợt này tạo (trước khi kiểm version chuyến để không lệch version nếu cùng chuyến vừa cập nhật vừa tạo phơi; mọi lỗi sau đó sẽ tự rollback).
       const deletedAdvanceTripIds = new Set();
       for (const advId of advanceIds) {
         const adv = db.prepare('SELECT * FROM eir_advances WHERE id = ?').get(advId);
         if (!adv) {
-          const err = new Error(`Không thể hoàn tác: khoản tiền phơi [${advId}] của đợt nhập đã bị sửa hoặc xóa trước đó.`);
+          const err = new Error(`Không thể hoàn tác: một khoản tiền phơi của đợt nhập đã bị sửa hoặc xóa trước đó.`);
           err.status = 409;
           throw err;
         }
         const tripRow = db.prepare('SELECT * FROM trips WHERE id = ?').get(adv.trip_id);
-        const label = tripDisplayText(tripRow, adv.trip_id);
-        assertPeriodOpen(adv.advance_date);
-        if (tripRow?.is_locked || (tripRow?.trip_date && isPeriodLocked(tripRow.trip_date))) {
-          const err = new Error(`Kỳ kế toán hoặc chuyến ${label} đã bị khóa sổ.`);
-          err.status = 423;
-          throw err;
-        }
-        const hasRefund = db.prepare(
-          "SELECT 1 FROM eir_refunds WHERE advance_id = ? AND status = 'ACTIVE' LIMIT 1"
-        ).get(advId);
-        if (hasRefund || toIntVnd(adv.refunded_amount) > 0) {
-          const err = new Error(`Không thể hoàn tác: khoản tiền phơi của chuyến ${label} đã có tiền hoàn.`);
-          err.status = 409;
-          throw err;
-        }
-        db.prepare('DELETE FROM eir_refunds WHERE advance_id = ?').run(advId);
+        if (!tripRow) undoConflict('Không còn chuyến gốc của khoản phơi.');
+        checkImportedAdvance(adv, tripRow, versions.has(tripRow.id), false);
         db.prepare('DELETE FROM eir_advance_history WHERE advance_id = ?').run(advId);
         db.prepare('DELETE FROM eir_advances WHERE id = ?').run(advId);
 
@@ -1880,12 +2053,6 @@ export function undoSync({ batchId, user }) {
       }
 
       // 4. Kiểm các chuyến do đợt này THÊM: không khóa sổ, chưa sửa tay, chưa có đợt sau đụng vào.
-      const addedTrips = db.prepare('SELECT * FROM trips WHERE raw_data LIKE ?')
-        .all(`%${batchId}%`)
-        .filter(t => {
-          try { return JSON.parse(t.raw_data)?.batch_id === batchId; } catch { return false; }
-        });
-
       for (const trip of addedTrips) {
         assertTripDocumentsOpen(trip);
         const label = tripDisplayText(trip, trip.id);
@@ -1902,16 +2069,20 @@ export function undoSync({ batchId, user }) {
           throw err;
         }
 
-        let rawObj = {};
-        try { rawObj = JSON.parse(trip.raw_data || '{}'); } catch (_) {}
-        const touchedByLaterSync = Object.hasOwn(rawObj, 'excel_base') || laterTouchedTripIds.has(String(trip.id));
-        const hasHistory = Boolean(db.prepare('SELECT 1 FROM director_history WHERE record_id = ? LIMIT 1').get(trip.id));
-        const hasOverlay = Boolean(db.prepare("SELECT 1 FROM director_records WHERE entity = 'trips' AND record_id = ? LIMIT 1").get(trip.id));
-        const isModified = trip.updated_at !== trip.created_at;
+        // Đã so phiên bản và kiểm đợt còn hiệu lực ở bước 1. Chỉ bỏ qua đúng
+        // các mã lịch sử của lần nhập đã gỡ và của chính thao tác gỡ đó.
+        const verified = versions.has(trip.id);
+        const hasHistory = db.prepare('SELECT id FROM director_history WHERE record_id=?').all(trip.id)
+          .some(h => !verified || !rolledBackHistory.has(h.id));
+        const legacyModified = !verified && (
+          Object.hasOwn(JSON.parse(trip.raw_data), 'excel_base') || laterTouchedTripIds.has(trip.id) ||
+          trip.updated_at !== trip.created_at ||
+          db.prepare("SELECT 1 FROM director_records WHERE entity='trips' AND record_id=?").get(trip.id)
+        );
         const hasTripAdvance = Boolean(db.prepare('SELECT 1 FROM trip_advances WHERE trip_id = ? LIMIT 1').get(trip.id));
         const hasEditedExpense = Boolean(db.prepare('SELECT 1 FROM expenses WHERE trip_id = ? AND (source_component IS NULL OR updated_at <> created_at) LIMIT 1').get(trip.id));
 
-        if (touchedByLaterSync || hasHistory || hasOverlay || isModified || hasTripAdvance || hasEditedExpense) {
+        if (legacyModified || hasHistory || hasTripAdvance || hasEditedExpense) {
           const err = new Error(`Không thể hoàn tác: chuyến ${label} (do đợt này thêm) đã bị sửa tay hoặc bị đợt nhập sau tác động.`);
           err.status = 409;
           throw err;
@@ -1940,11 +2111,20 @@ export function undoSync({ batchId, user }) {
       // 5. Trả giá trị cũ bằng saveTripsBatch và đánh dấu is_undone như undoCompactHistory
       const now = new Date().toISOString();
       if (restoreItems.length > 0) {
-        saveTripsBatch(restoreItems, user, `Hoàn tác đợt nhập Excel ${batch.file_name || batchId}`);
+        const saved = saveTripsBatch(restoreItems, user, `Hoàn tác đợt nhập Excel ${batch.file_name || batchId}`);
+        syncMeta.undo_history_ids = saved.map(s => s.history_id);
         const markUndone = db.prepare('UPDATE director_history SET is_undone = 1, undone_at = ?, undone_by = ? WHERE id = ?');
         for (const hid of historyIds) {
           markUndone.run(now, user?.username || 'DIRECTOR', hid);
         }
+      }
+
+      const deleteOverlay = db.prepare("DELETE FROM director_records WHERE entity='trips' AND record_id=?");
+      const restoreStamp = db.prepare('UPDATE trips SET updated_at=?, eir_paid_status=? WHERE id=?');
+      for (const [id, updatedAt, eirStatus, hadOverlay] of syncMeta?.trip_before || []) {
+        if (!versions.has(id)) continue;
+        if (!hadOverlay) deleteOverlay.run(id);
+        restoreStamp.run(updatedAt, eirStatus, id);
       }
 
       // 6. Trả excel_base cũ trong raw_data
@@ -1972,7 +2152,11 @@ export function undoSync({ batchId, user }) {
 
       // 7. Chuyến đợt này thêm thì gọi rollbackBatch; đợt chỉ có cập nhật thì tự đổi status giống rollbackBatch.
       if (addedTrips.length > 0 || Number(batch.total_rows || 0) > 0) {
-        const rbRes = ExcelImportService.rollbackBatch({ batchId, user, force: false });
+        // rollbackBatch dùng bộ chặn cũ (kể cả lịch sử đã gỡ) và không dọn director_records.
+        // Chỉ thay bộ chặn đó khi toàn bộ chuyến thêm đã qua kiểm tra phiên bản và chứng từ.
+        const verified = addedTrips.length > 0 && addedTrips.every(t => versions.has(t.id));
+        for (const trip of addedTrips) deleteOverlay.run(trip.id);
+        const rbRes = ExcelImportService.rollbackBatch({ batchId, user, force: verified });
         removed = rbRes.deleted_trips || 0;
         // Giữ lại khóa sync trong notes để /batches vẫn hiển thị đúng.
         if (syncMeta) {

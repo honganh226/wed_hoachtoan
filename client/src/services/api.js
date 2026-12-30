@@ -1329,12 +1329,15 @@ export async function rollbackExcelBatchApi(batchId, requestId = null) {
 
 function normalizeExcelSyncResponse(result, status) {
   const success = Boolean(result?.success);
+  const isGatewayTimeout = [502, 503, 504].includes(status);
+  const code = result?.code ?? (isGatewayTimeout && !success ? 'NETWORK_ERROR' : null);
   return {
     success,
     data: result?.data ?? null,
     error: success ? null : (result?.error || result?.message || `Lỗi máy chủ (${status}).`),
-    code: result?.code || null,
-    status
+    code,
+    status,
+    uncertain: !success && (status === 0 || code === 'NETWORK_ERROR' || isGatewayTimeout)
   };
 }
 
@@ -1376,6 +1379,8 @@ export async function excelSyncApplyApi(payload) {
     if (normalized.success) {
       clearSharedGetCache();
       if (typeof window !== 'undefined') window.dispatchEvent(new Event('business-data-changed'));
+    } else if (normalized.code === 'STALE') {
+      clearSharedGetCache();
     }
     return normalized;
   } catch {
@@ -1384,7 +1389,8 @@ export async function excelSyncApplyApi(payload) {
       data: null,
       error: 'Mất kết nối mạng khi đang ghi dữ liệu. Vui lòng thử lại.',
       code: 'NETWORK_ERROR',
-      status: 0
+      status: 0,
+      uncertain: true
     };
   }
 }
