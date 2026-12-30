@@ -128,6 +128,11 @@ Codex viết phần lớn mã, Antigravity viết một phần giao diện, Clau
 - Bảng theo xe có dòng "Chưa ghi biển số" cho các chuyến trước đây không nằm trong bảng. `directorAssistant.test.mjs` đã thay tên khách bằng tên giả.
 - 29/29 file test và build đạt, đã bấm thử bằng vai kế toán ở máy tính và 375px với dữ liệu giả. **Chưa thử:** dữ liệu thật, in ra giấy.
 
+**Đã lên web thật 30/12/2026 23:48 giờ Hàn (chủ dự án đồng ý):** `main` = `f8a1a5b`, yêu cầu gộp số 1, GitHub kiểm đạt hết trên Linux/Node 22. Trước khi lên đã diễn tập với kho giả: khôi phục dữ liệu bản cũ ghi, quay lại `2550073` vẫn đọc và ghi được (chỉ không mở được ảnh lưu bằng bản mới).
+- Đã kiểm không đăng nhập: trang mới, health 200, API nghiệp vụ trả 401.
+- **Còn phải kiểm khi đăng nhập:** số chuyến, đã thu, còn phải thu; lưu thử một ảnh phơi, khởi động lại dịch vụ rồi mở lại; danh sách chuyến mất ảnh.
+- `.gitleaksignore` chỉ bỏ qua hai khóa JWT giả của `writeFlows20261128.test.mjs`. Thêm mục mới phải xem từng giá trị trước.
+
 **Chưa kiểm:** iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
 
 **Lưu ý khi lên web:** số "đã thu" ở báo cáo lãi lỗ, KPI và lương có thể khác trước, vì trước đây tính cả chuyến hủy và chuyến `PAID` chưa thu. Sau khi gộp, đối chiếu lại tổng đã thu và còn phải thu.
