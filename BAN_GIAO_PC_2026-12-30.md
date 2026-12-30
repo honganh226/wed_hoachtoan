@@ -130,7 +130,7 @@ Codex viết phần lớn mã, Antigravity viết một phần giao diện, Clau
 
 **Đã lên web thật 30/12/2026 23:48 giờ Hàn (chủ dự án đồng ý):** `main` = `f8a1a5b`, yêu cầu gộp số 1, GitHub kiểm đạt hết trên Linux/Node 22. Trước khi lên đã diễn tập với kho giả: khôi phục dữ liệu bản cũ ghi, quay lại `2550073` vẫn đọc và ghi được (chỉ không mở được ảnh lưu bằng bản mới).
 - Đã kiểm không đăng nhập: trang mới, health 200, API nghiệp vụ trả 401.
-- **Còn phải kiểm khi đăng nhập:** số chuyến, đã thu, còn phải thu; lưu thử một ảnh phơi, khởi động lại dịch vụ rồi mở lại; danh sách chuyến mất ảnh.
+- Chủ dự án đã đăng nhập kiểm số liệu và ảnh phơi trên web thật, báo đều đúng (31/12/2026). **Còn phải kiểm:** mở lại ảnh đó sau lần Render khởi động lại kế tiếp.
 - `.gitleaksignore` chỉ bỏ qua hai khóa JWT giả của `writeFlows20261128.test.mjs`. Thêm mục mới phải xem từng giá trị trước.
 
 **Chưa kiểm:** iPhone thật, chụp ảnh bằng camera, mất mạng trên máy thật, bản in giấy, file Excel thật ngoài tháng 1, Supabase thật.
