@@ -152,6 +152,7 @@ router.post(
       });
       return successResponse(res, created, `Tạo mới chuyến xe ${created.trip_code} thành công`, 201);
     } catch (err) {
+      if (err.status === 423 || err.status === 403) return errorResponse(res, err.message, err.status);
       return serverErrorResponse(res, err);
     }
   }
@@ -179,6 +180,7 @@ router.post(
       });
       return successResponse(res, result, `Đã xử lý nhập theo lô: ${result.inserted} thành công, ${result.failed} lỗi/trùng`, 201);
     } catch (err) {
+      if (err.status === 423 || err.status === 403) return errorResponse(res, err.message, err.status);
       return serverErrorResponse(res, err);
     }
   }
@@ -204,6 +206,7 @@ router.post(
       });
       return successResponse(res, duplicated, `Đã nhân bản chuyến xe thành công thành ${duplicated.trip_code}`, 201);
     } catch (err) {
+      if (err.status === 423 || err.status === 403) return errorResponse(res, err.message, err.status);
       return serverErrorResponse(res, err);
     }
   }
@@ -231,6 +234,7 @@ router.put(
       });
       return successResponse(res, updated, 'Cập nhật chuyến xe thành công');
     } catch (err) {
+      if (err.status === 423 || err.status === 403) return errorResponse(res, err.message, err.status);
       return serverErrorResponse(res, err);
     }
   }
@@ -316,6 +320,11 @@ router.delete(
   }
 );
 
+// durableWrites chỉ kết thúc phản hồi thành công sau khi lưu bền vững.
+function afterPhotoSave(res) {
+  return fn => res.once('finish', () => { if (res.statusCode < 400) fn(); });
+}
+
 /**
  * POST /api/v1/trips/:id/eir-photo
  * Tải lên ảnh phiếu phơi / phiếu hạ (Task 3.5)
@@ -348,6 +357,7 @@ router.post(
           return errorResponse(res, 'Nội dung tệp không phải ảnh hợp lệ.', 400);
         }
         result = saveTripEirPhoto({
+          afterSave: afterPhotoSave(res),
           tripId,
           filename: req.file.filename,
           user: req.user,
@@ -355,6 +365,7 @@ router.post(
         });
       } else if (req.body && (req.body.photo_base64 || req.body.image_base64)) {
         result = saveTripEirPhoto({
+          afterSave: afterPhotoSave(res),
           tripId,
           base64Data: req.body.photo_base64 || req.body.image_base64,
           user: req.user,
@@ -415,6 +426,7 @@ router.delete(
       const tripId = req.params.id;
       const ipAddress = req.ip || req.connection.remoteAddress;
       const updated = removeTripEirPhoto({
+        afterSave: afterPhotoSave(res),
         tripId,
         user: req.user,
         ipAddress

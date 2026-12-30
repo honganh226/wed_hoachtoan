@@ -1,3 +1,4 @@
+import { apiPath } from '../utils/apiPath.js';
 import { authenticateToken } from './auth.middleware.js';
 import { requireRole } from './rbac.middleware.js';
 import { db } from '../db/database.js';
@@ -33,7 +34,7 @@ export function applyApiCachePolicy(req, res, route) {
 // Authenticate before entering the durable write queue, including legacy routes.
 export function protectApi(req, res, next) {
   res.setHeader('Cache-Control', 'no-store');
-  const route = req.path.replace(/\/+$/, '') || '/';
+  const route = apiPath(req);
   if ((['GET','HEAD'].includes(req.method) && ['/health','/health/live'].includes(route)) || (req.method === 'POST' && route === '/auth/login')) return next();
   authenticateToken(req, res, () => {
     applyApiCachePolicy(req, res, route);
@@ -43,13 +44,16 @@ export function protectApi(req, res, next) {
     if (req.user.role === 'AREA_MANAGER') {
       if (!req.user.areaId) return res.status(403).json({success:false,error:'Tài khoản chưa được gán khu vực.'});
       const tripMatch = route.match(/^\/(?:trips|(?:expenses|advances)\/trip|business\/trip)\/([^/]+)(?:\/|$)/);
-      if (tripMatch && !['routes','default-price','pending-eir','unpaid-summary','validate-container','batch','batch-pay'].includes(tripMatch[1])) {
-        const trip = db.prepare('SELECT area_id FROM trips WHERE id=?').get(tripMatch[1]);
+      const read = ['GET', 'HEAD'].includes(req.method);
+      const staticTrip = read ? /^\/trips\/(routes|default-price|pending-eir|unpaid-summary|validate-container)$/.test(route)
+        : req.method === 'POST' && ['/trips/batch','/trips/batch-pay'].includes(route);
+      if (tripMatch && !staticTrip) {
+        const trip = db.prepare('SELECT area_id FROM trips WHERE id=?').get(decodeURIComponent(tripMatch[1]));
         if (!trip || trip.area_id !== req.user.areaId) return res.status(403).json({success:false,error:'Chuyến xe ngoài khu vực được phép.'});
       }
       const driverMatch = route.match(/^\/kpi\/driver\/([^/]+)$/);
       if (driverMatch) {
-        const driver = db.prepare('SELECT area_id FROM drivers WHERE id=?').get(driverMatch[1]);
+        const driver = db.prepare('SELECT area_id FROM drivers WHERE id=?').get(decodeURIComponent(driverMatch[1]));
         if (!driver || driver.area_id !== req.user.areaId) return res.status(403).json({success:false,error:'Tài xế ngoài khu vực được phép.'});
       }
       if (req.method !== 'GET' && (route === '/trips' || (tripMatch && ['PUT','PATCH'].includes(req.method)))) req.body.area_id = req.user.areaId;
@@ -57,13 +61,13 @@ export function protectApi(req, res, next) {
         for (const trip of req.body.trips) { if (trip && typeof trip === 'object') trip.area_id = req.user.areaId; }
       }
       const expenseMatch = route.match(/^\/expenses\/([^/]+)$/);
-      if (expenseMatch && !['evaluate','analytics','types'].includes(expenseMatch[1])) {
-        const expense = db.prepare('SELECT t.area_id FROM expenses e JOIN trips t ON t.id=e.trip_id WHERE e.id=?').get(expenseMatch[1]);
+      if (expenseMatch && !(read && ['analytics','types'].includes(expenseMatch[1])) && !(req.method === 'POST' && route === '/expenses/evaluate')) {
+        const expense = db.prepare('SELECT t.area_id FROM expenses e JOIN trips t ON t.id=e.trip_id WHERE e.id=?').get(decodeURIComponent(expenseMatch[1]));
         if (!expense || expense.area_id !== req.user.areaId) return res.status(403).json({success:false,error:'Chi phí ngoài khu vực được phép.'});
       }
       const advanceMatch = route.match(/^\/advances\/([^/]+)(?:\/settle)?$/);
-      if (advanceMatch && !['summary', 'trip'].includes(advanceMatch[1])) {
-        const advance = db.prepare('SELECT t.area_id FROM trip_advances a JOIN trips t ON t.id=a.trip_id WHERE a.id=?').get(advanceMatch[1]);
+      if (advanceMatch && !(read && route === '/advances/summary')) {
+        const advance = db.prepare('SELECT t.area_id FROM trip_advances a JOIN trips t ON t.id=a.trip_id WHERE a.id=?').get(decodeURIComponent(advanceMatch[1]));
         if (!advance || advance.area_id !== req.user.areaId) return res.status(403).json({success:false,error:'Tạm ứng ngoài khu vực được phép.'});
       }
       if (!['GET','HEAD'].includes(req.method) && /^\/(expenses|advances)(?:\/|$)/.test(route)) {

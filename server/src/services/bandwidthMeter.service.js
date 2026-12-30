@@ -1,3 +1,4 @@
+import { decodePathPart } from '../utils/apiPath.js';
 /**
  * Đồng hồ băng thông gửi đi (29/11/2026).
  *
@@ -119,7 +120,7 @@ export function bandwidthMiddleware(req, res, next) {
   };
   res.once('finish', count);
   res.once('close', count);
-  if (req.path.startsWith('/api/')) res.setHeader('X-Bandwidth-Mode', bandwidthMode());
+  if (/^\/api\//i.test(decodePathPart(req.path))) res.setHeader('X-Bandwidth-Mode', bandwidthMode());
   next();
 }
 

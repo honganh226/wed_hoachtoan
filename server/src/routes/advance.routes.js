@@ -165,6 +165,7 @@ router.delete(
       });
       return successResponse(res, result, 'Đã xóa phiếu tạm ứng');
     } catch (err) {
+      if (err.status === 400 || err.status === 423) return errorResponse(res, err.message, err.status);
       return serverErrorResponse(res, err);
     }
   }

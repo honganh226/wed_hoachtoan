@@ -15,6 +15,7 @@
  * - RBAC: Chỉ DIRECTOR mới được sửa KPI
  * ============================================================
  */
+import { activeTrips } from './tripLedger.js';
 import { db } from '../db/database.js';
 import { USER_ROLES } from '../db/schema.js';
 
@@ -52,9 +53,9 @@ export function getDriverKpiProgress({ startDate = null, endDate = null, month =
 
   // Lọc RBAC
   if (user) {
-    if (user.role === USER_ROLES.AREA_MANAGER && user.areaId) {
+    if (user.role === USER_ROLES.AREA_MANAGER) {
       timeClauses.push('t.area_id = ?');
-      timeParams.push(user.areaId);
+      timeParams.push(user.areaId || null);
     }
     // DRIVER chỉ xem KPI của chính mình
     if (user.role === USER_ROLES.DRIVER) {
@@ -63,6 +64,8 @@ export function getDriverKpiProgress({ startDate = null, endDate = null, month =
     }
   }
 
+  const areaFilter = user?.role === USER_ROLES.AREA_MANAGER;
+  if (areaFilter) timeParams.push(user.areaId || null);
   const whereClause = timeClauses.length > 0 ? `AND ${timeClauses.join(' AND ')}` : '';
 
   // Query: Tổng hợp doanh thu thực tế của từng tài xế trong kỳ
@@ -81,14 +84,14 @@ export function getDriverKpiProgress({ startDate = null, endDate = null, month =
       COALESCE(SUM(t.trip_revenue), 0) AS actual_trip_revenue,
       COUNT(DISTINCT t.id) AS trip_count,
       COALESCE(SUM(t.driver_salary), 0) AS total_driver_salary,
-      COALESCE(SUM(CASE WHEN t.status = 'PAID' OR t.customer_payment_status IN ('DA_TT','TUOI') THEN t.trip_revenue ELSE 0 END), 0) AS collected_revenue,
-      COALESCE(SUM(CASE WHEN t.status = 'PAID' THEN 1 ELSE 0 END), 0) AS paid_trip_count,
+      COALESCE(SUM(t.cash_received), 0) AS collected_revenue,
+      COALESCE(SUM(CASE WHEN t.customer_payment_status IN ('DA_TT','TUOI') THEN 1 ELSE 0 END), 0) AS paid_trip_count,
       COALESCE(SUM(CASE WHEN t.status = 'RUNNING' OR t.status = 'DISPATCHED' THEN 1 ELSE 0 END), 0) AS active_trip_count,
       MAX(t.trip_date) AS last_trip_date
     FROM drivers d
     LEFT JOIN vehicles v ON d.default_vehicle_id = v.id
-    LEFT JOIN trips t ON t.driver_id = d.id ${whereClause}
-    WHERE d.is_active = 1
+    LEFT JOIN ${activeTrips} t ON t.driver_id = d.id ${whereClause}
+    WHERE d.is_active = 1 ${areaFilter ? 'AND d.area_id = ?' : ''}
     GROUP BY d.id
     ORDER BY actual_revenue DESC
   `).all(...timeParams);
@@ -195,7 +198,7 @@ export function getDriverKpiProgress({ startDate = null, endDate = null, month =
 /**
  * Lấy chi tiết cuốc xe và chi phí của một tài xế trong kỳ
  */
-export function getDriverDrilldown({ driverId, startDate = null, endDate = null, month = null, year = null } = {}) {
+export function getDriverDrilldown({ driverId, user = null, startDate = null, endDate = null, month = null, year = null } = {}) {
   if (!driverId) throw new Error('Thiếu driverId');
 
   // Thông tin tài xế
@@ -226,6 +229,12 @@ export function getDriverDrilldown({ driverId, startDate = null, endDate = null,
     timeParams.push(`${year}%`);
   }
 
+  const areaFilter = user?.role === USER_ROLES.AREA_MANAGER;
+  if (areaFilter) {
+    if (!user.areaId || driver.area_id !== user.areaId) throw Error('Tài xế ngoài khu vực được phép.');
+    timeClauses.push('t.area_id = ?');
+    timeParams.push(user.areaId);
+  }
   const whereTime = timeClauses.length > 0 ? `AND ${timeClauses.join(' AND ')}` : '';
 
   // Danh sách cuốc xe
@@ -235,16 +244,16 @@ export function getDriverDrilldown({ driverId, startDate = null, endDate = null,
       t.vehicle_plate, t.total_revenue AS total_revenue_with_vat, t.trip_revenue AS total_revenue, t.trip_revenue, t.vat_amount,
       t.driver_salary, t.status, t.eir_paid_status, t.vat_type,
       t.is_subcontractor, t.subcontractor_cost
-    FROM trips t
+    FROM ${activeTrips} t
     WHERE t.driver_id = ? ${whereTime}
     ORDER BY t.trip_date DESC
     LIMIT 50
   `).all(...timeParams);
 
   // Chi phí liên quan đến tài xế này trong kỳ
-  const expenseParams = [driverId];
+  const expenseParams = timeParams;
   const expenseTimeWhere = timeClauses.length > 0
-    ? timeClauses.map(c => c.replace('trip_date', 'e.expense_date')).join(' AND ')
+    ? timeClauses.map(c => c.replaceAll('trip_date', 'e.expense_date')).join(' AND ')
     : '';
   const expenseWhere = expenseTimeWhere ? `AND ${expenseTimeWhere}` : '';
 
@@ -252,7 +261,7 @@ export function getDriverDrilldown({ driverId, startDate = null, endDate = null,
     SELECT e.id, e.expense_type, e.category, e.amount, e.expense_date, e.note, e.is_anomaly,
            t.trip_code, t.route_name
     FROM expenses e
-    LEFT JOIN trips t ON e.trip_id = t.id
+    LEFT JOIN ${activeTrips} t ON e.trip_id = t.id
     WHERE t.driver_id = ? ${expenseWhere}
     ORDER BY e.expense_date DESC
     LIMIT 30

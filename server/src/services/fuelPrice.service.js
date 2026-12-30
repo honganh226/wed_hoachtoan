@@ -8,8 +8,19 @@
 import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { toIntVnd, isValidCalendarDate } from '../utils/tripFinancials.js';
-import { isPeriodLocked } from './periodLock.service.js';
+import { assertPeriodOpen, assertTripOpen } from './periodLock.service.js';
 import { invalidateExcelMonthCache } from './excelMonthService.js';
+
+function fuelTripsForUpdate(date) {
+  assertPeriodOpen(date);
+  const trips = db.prepare('SELECT id, fuel_liters, vehicle_id, trip_date, is_locked FROM trips WHERE trip_date = ?').all(date);
+  const expenses = db.prepare("SELECT expense_date FROM expenses WHERE trip_id=? AND source_component='fuel_cost'");
+  for (const trip of trips) {
+    assertTripOpen(trip);
+    for (const row of expenses.all(trip.id)) assertPeriodOpen(row.expense_date);
+  }
+  return trips;
+}
 
 /**
  * Đồng bộ dòng chi phí FUEL (source_component = 'fuel_cost') của một chuyến với tiền dầu hiện tại.
@@ -68,9 +79,6 @@ export function upsertFuelPrice({ apply_date, price_per_liter, note = '', actor 
   if (!isValidCalendarDate(dateStr)) {
     throw new Error('Ngày áp dụng giá dầu không hợp lệ trong lịch thực tế (định dạng chuẩn: YYYY-MM-DD).');
   }
-  if (isPeriodLocked(dateStr)) {
-    throw new Error(`Kỳ kế toán tháng [${dateStr.slice(0, 7)}] đã bị KHÓA SỔ. Không thể thay đổi giá dầu.`);
-  }
   const price = toIntVnd(price_per_liter);
   if (price <= 0) {
     throw new Error('Đơn giá dầu phải là số nguyên lớn hơn 0 (đồng/lít).');
@@ -81,10 +89,10 @@ export function upsertFuelPrice({ apply_date, price_per_liter, note = '', actor 
   const oldPrice = existing ? toIntVnd(existing.price_per_liter) : null;
 
   // Cập nhật các chuyến trong bảng trips có cùng trip_date
-  const matchingTrips = db.prepare('SELECT id, fuel_liters, vehicle_id, trip_date FROM trips WHERE trip_date = ?').all(dateStr);
-  const tripsWithFuel = matchingTrips.filter((t) => Number(t.fuel_liters || 0) > 0);
-
+  let tripsWithFuel;
   const tx = db.transaction(() => {
+    const matchingTrips = fuelTripsForUpdate(dateStr);
+    tripsWithFuel = matchingTrips.filter((t) => Number(t.fuel_liters || 0) > 0);
     if (existing) {
       db.prepare(`
         UPDATE fuel_prices
@@ -137,19 +145,16 @@ export function deleteFuelPrice({ apply_date, actor = 'system', reason = '' }) {
   if (!isValidCalendarDate(dateStr)) {
     throw new Error(`Ngày áp dụng giá dầu không hợp lệ trong lịch thực tế: ${dateStr}`);
   }
-  if (isPeriodLocked(dateStr)) {
-    throw new Error(`Kỳ kế toán tháng [${dateStr.slice(0, 7)}] đã bị KHÓA SỔ. Không thể xóa giá dầu.`);
-  }
   const existing = db.prepare('SELECT * FROM fuel_prices WHERE apply_date = ?').get(dateStr);
   if (!existing) {
     throw new Error(`Không tìm thấy đơn giá dầu cho ngày ${dateStr}.`);
   }
 
   const nowIso = new Date().toISOString();
-  const matchingTrips = db.prepare('SELECT id, fuel_liters, vehicle_id, trip_date FROM trips WHERE trip_date = ?').all(dateStr);
-  const tripsWithFuel = matchingTrips.filter((t) => Number(t.fuel_liters || 0) > 0);
-
+  let tripsWithFuel;
   const tx = db.transaction(() => {
+    const matchingTrips = fuelTripsForUpdate(dateStr);
+    tripsWithFuel = matchingTrips.filter((t) => Number(t.fuel_liters || 0) > 0);
     db.prepare('DELETE FROM fuel_prices WHERE apply_date = ?').run(dateStr);
     db.prepare('UPDATE trips SET fuel_unit_price = NULL, fuel_cost = 0, updated_at = ? WHERE trip_date = ?').run(nowIso, dateStr);
     for (const t of matchingTrips) syncTripFuelExpense(t, 0, 0, nowIso);

@@ -1,3 +1,4 @@
+import { assertTripDocumentsOpen } from './periodLock.service.js';
 /**
  * ============================================================
  * EXCEL IMPORT SERVICE - WED_HOACHTOAN
@@ -26,6 +27,20 @@ import { getFuelPriceMap } from './fuelPrice.service.js';
 import { excelSheetDateWarning } from '../utils/excelSheetDateWarning.js';
 
 if(!db.prepare('PRAGMA table_info(import_batches)').all().some(c=>c.name==='file_hash'))db.exec('ALTER TABLE import_batches ADD COLUMN file_hash TEXT');
+
+// Chỉ bỏ dấu phân nhóm của tiền, dấu phẩy trong cột dầu là dấu thập phân.
+function excelNumber(value, liters = false) {
+  if (typeof value === 'number') return value;
+  const text = String(value ?? '').trim();
+  if (!text) return 0;
+  if (liters) {
+    const n = text.replace(/\s*(?:l|lít)$/i, '');
+    return /^\d+(?:[.,]\d+)?$/.test(n) ? Number(n.replace(',', '.')) : NaN;
+  }
+  const n = text.replace(/\s*(?:đ|₫|vnd|vnđ)$/i, '');
+  if (/^\d{1,3}([.,\s])\d{3}(?:\1\d{3})*$/.test(n)) return Number(n.replace(/[.,\s]/g, ''));
+  return /^\d+(?:\.\d+)?$/.test(n) ? Number(n) : NaN;
+}
 
 function cleanHeader(text) {
   return String(text || '')
@@ -316,6 +331,8 @@ export class ExcelImportService {
     } catch (_) { baselineHash = null; }
     const isThang1Structure = baselineHash !== null && fileHash === baselineHash;
     const fuelMap = getFuelPriceMap();
+    const sheetMonth = excelMonthService.getAccountingMonth({ source_sheet: selectedSheetName });
+    const sheetYear = Number(sheetMonth.slice(0, 4)) || 2026;
 
     const sourceCellsByRow = new Map();
     for (const [address, cell] of Object.entries(sheet)) {
@@ -385,7 +402,7 @@ export class ExcelImportService {
 
       // 1. Ngày tháng
       let rawDate = dateCell?.v ?? dateCell?.w ?? '';
-      let normalizedDate;
+      let normalizedDate, sourceDate;
       try {
         if (typeof rawDate === 'number') {
           const date1904 = workbook.Workbook?.WBProps?.date1904;
@@ -393,8 +410,10 @@ export class ExcelImportService {
           if (!d) throw new Error('Giá trị ngày Excel không hợp lệ');
           rawDate = `${d.d}/${d.m}/${d.y}`;
         }
+        sourceDate = this.normalizeDateString(rawDate, false, sheetYear);
+        // Chỉ sửa 01/2025 gõ nhầm của bảng tháng 1/2026; ngày lệch khác giữ nguyên và cảnh báo.
         const isJanuary2026Sheet = /^T0?1[-_ ](?:20)?26$/i.test(selectedSheetName.trim());
-        normalizedDate = this.normalizeDateString(rawDate, isThang1Structure || isJanuary2026Sheet || String(filename || '').toLowerCase().includes('tháng 1'));
+        normalizedDate = this.normalizeDateString(rawDate, isThang1Structure || isJanuary2026Sheet || String(filename || '').toLowerCase().includes('tháng 1'), sheetYear);
       } catch (error) {
         throw new Error(`Sheet "${selectedSheetName}", dòng ${r}, ô ${colMap.trip_date}${r}: ${error.message}. Kiểm tra ngày chạy của dòng này; ngày gộp phải nằm trong ô gộp thực tế.`);
       }
@@ -429,15 +448,15 @@ export class ExcelImportService {
         let fee = 0;
         const placeVal = getCell(placeKey, r)?.v;
         if (placeVal !== undefined && placeVal !== null && placeVal !== '') {
-          if (typeof placeVal === 'number' || /^\d+(\.\d+)?$/.test(String(placeVal).replace(/[,\s]/g, ''))) {
-            fee = toIntVnd(String(placeVal).replace(/[,\s]/g, ''));
+          if (Number.isFinite(excelNumber(placeVal))) {
+            fee = toIntVnd(excelNumber(placeVal));
           } else {
             location = String(placeVal).trim();
           }
         }
         const feeVal = getCell(feeKey, r)?.v;
         if (feeVal !== undefined && feeVal !== null && String(feeVal).trim() !== '') {
-          fee = Math.max(0, toIntVnd(String(feeVal).replace(/[,\s]/g, '')));
+          fee = Math.max(0, toIntVnd(excelNumber(feeVal)));
         }
         return { location, fee };
       };
@@ -451,10 +470,8 @@ export class ExcelImportService {
       const phoiVal = getCell('phoi_nang_ha', r)?.v;
       if (phoiVal !== undefined && phoiVal !== null && String(phoiVal).trim() !== '') {
         const phoiStr = String(phoiVal).trim();
-        const numericClean = phoiStr.replace(/[,\s.]/g, '');
-        if (typeof phoiVal === 'number') {
-          phoiAdvanceAmount = Math.max(0, toIntVnd(phoiVal));
-        } else if (/^\d+$/.test(numericClean)) {
+        const numericClean = excelNumber(phoiVal);
+        if (Number.isFinite(numericClean)) {
           phoiAdvanceAmount = Math.max(0, toIntVnd(numericClean));
         } else {
           phoiRawSource = phoiStr;
@@ -463,19 +480,25 @@ export class ExcelImportService {
       }
 
       // 6. DẦU (Lít) & Tiền dầu theo ngày chạy
-      const dauRaw = getCell('fuel_liters', r)?.v || getCell('fuel_liters', r)?.w || '';
-      let fuelLiters = 0;
-      if (dauRaw) {
-        const parsed = parseFloat(dauRaw.toString().replace(/[^0-9.]/g, ''));
-        if (!isNaN(parsed)) fuelLiters = parsed;
-      }
+      const numberErrors = [];
+      const readNumber = (key, label, liters = false) => {
+        const cell = getCell(key, r);
+        const value = cell?.v ?? cell?.w;
+        const parsed = excelNumber(value, liters);
+        if (!Number.isFinite(parsed)) {
+          numberErrors.push(`Dòng ${r}, ô ${colMap[key]}${r}: không đọc được ${label} “${value}”. Sửa ô trước khi nhập.`);
+          return 0;
+        }
+        return liters ? parsed : Math.max(0, toIntVnd(parsed));
+      };
+      const fuelLiters = readNumber('fuel_liters', 'lượng dầu', true);
       const dailyFuelPrice = fuelMap.get(normalizedDate) ?? null;
       const fuelCalc = calculateFuelCost(fuelLiters, dailyFuelPrice);
 
       // 7. TIỀN ĐƯỜNG (BOT)
       const tienDuongVal = getCell('toll_fee', r)?.v;
       const tollFee = tienDuongVal !== undefined && tienDuongVal !== null && tienDuongVal !== ''
-        ? Math.max(0, toIntVnd(tienDuongVal))
+        ? Math.max(0, toIntVnd(excelNumber(tienDuongVal)))
         : 0;
 
       // 8. LẠCH HUYỆN & NX NGOÀI & PHÁT SINH & CƯỚC RA
@@ -485,22 +508,16 @@ export class ExcelImportService {
       const phatSinhVal = getCell('other_costs', r)?.v;
       let phatSinhTien = 0;
       let nxPaidNote = '';
-      if (typeof phatSinhVal === 'number') {
-        phatSinhTien = Math.max(0, toIntVnd(phatSinhVal));
+      if (Number.isFinite(excelNumber(phatSinhVal))) {
+        phatSinhTien = Math.max(0, toIntVnd(excelNumber(phatSinhVal)));
       } else if (phatSinhVal && String(phatSinhVal).toUpperCase().includes('ĐÃ TT')) {
         nxPaidNote = 'ĐÃ TT';
       }
 
-      const cuocRaVal = getCell('subcontractor_cost', r)?.v;
-      const cuocRa = cuocRaVal !== undefined && cuocRaVal !== null && cuocRaVal !== ''
-        ? Math.max(0, toIntVnd(cuocRaVal))
-        : 0;
+      const cuocRa = readNumber('subcontractor_cost', 'cước ra');
 
       // 9. CƯỚC VÀO GỐC (Chưa VAT -> +8% VAT -> -17% nội bộ)
-      const cuocVaoVal = getCell('base_revenue', r)?.v;
-      const cuocGoc = cuocVaoVal !== undefined && cuocVaoVal !== null && cuocVaoVal !== ''
-        ? Math.max(0, toIntVnd(cuocVaoVal))
-        : 0;
+      const cuocGoc = readNumber('base_revenue', 'cước vào');
       const fareCalc = calculateFareBreakdown(cuocGoc);
 
       // 10. ĐÃ TT & CỘT CUỐI (TƯƠI / X / CN 30 NGÀY)
@@ -568,9 +585,8 @@ export class ExcelImportService {
         stt_source: sttSource || stt,
         raw_date: rawDate,
         trip_date: normalizedDate,
-        // Compare the source calendar date before the existing January-2025
-        // normalization; warning detection must not rewrite any dates.
-        date_warning: excelSheetDateWarning(this.normalizeDateString(rawDate), selectedSheetName),
+        date_warning: excelSheetDateWarning(sourceDate, selectedSheetName),
+        ...(numberErrors.length ? { number_errors: numberErrors } : {}),
         customer_name: customer,
         route_name: route,
         container_number: cont,
@@ -633,7 +649,7 @@ export class ExcelImportService {
       }
     }
     // Chỉ đánh dấu trùng lặp nếu thực sự có chuyến tương ứng đã tồn tại trong database
-    const warnings = [];
+    const warnings = rows.flatMap(row => row.number_errors || []);
     const dateWarningRows = rows.filter(row => row.date_warning).map(row => row.source_row);
     if (dateWarningRows.length) warnings.push(`${dateWarningRows.length} dòng có ngày lệch năm/tháng so với tên sheet: dòng ${dateWarningRows.join(', ')} — kiểm tra lại file trước khi nhập.`);
     if (skippedEmptyRows.length) warnings.push(`Bỏ qua ${skippedEmptyRows.length} dòng mẫu chỉ có STT, không có dữ liệu chuyến xe.`);
@@ -765,11 +781,11 @@ export class ExcelImportService {
   /**
    * Chuẩn hóa chuỗi ngày Excel sang YYYY-MM-DD
    */
-  static normalizeDateString(rawVal, isThang1 = false) {
+  static normalizeDateString(rawVal, isThang1 = false, defaultYear = 2026) {
     if (!rawVal) throw Error('Thiếu ngày chạy trong Excel');
     const str = rawVal.toString().trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-      if (isThang1 && str.startsWith('2025-')) return '2026-' + str.slice(5);
+      if (isThang1 && str.startsWith('2025-01-')) return '2026-' + str.slice(5);
       return str;
     }
 
@@ -777,10 +793,10 @@ export class ExcelImportService {
     if (parts.length >= 2) {
       const d = parseInt(parts[0], 10);
       const m = parseInt(parts[1], 10);
-      let y = parts[2] ? parseInt(parts[2], 10) : 2026;
+      let y = parts[2] ? parseInt(parts[2], 10) : defaultYear;
 
       if (y < 100) y += 2000;
-      if (isThang1 && y === 2025) y = 2026;
+      if (isThang1 && m === 1 && y === 2025) y = 2026;
 
       const date = new Date(Date.UTC(y, m - 1, d));
       if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
@@ -801,6 +817,9 @@ export class ExcelImportService {
     if (!Array.isArray(rows) || rows.length === 0) {
       throw new Error('Không có dòng dữ liệu nào để nhập');
     }
+
+    const invalid = rows.find(row => row.number_errors?.length);
+    if (invalid) throw Error(invalid.number_errors[0]);
 
     const signature = fileHash || createHash('sha256').update(JSON.stringify(rows)).digest('hex');
     const previous = db.prepare("SELECT id,total_rows FROM import_batches WHERE file_hash=? AND status='ACTIVE'").get(signature);
@@ -976,6 +995,7 @@ export class ExcelImportService {
             return false;
           }
         });
+      for (const trip of trips) assertTripDocumentsOpen(trip);
       for (const trip of trips) {
         // Chặn hoàn tác nếu đã phát sinh giao dịch hoàn tiền phơi thực tế (Task T30)
         const hasActiveManualRefund = db.prepare(`
@@ -991,8 +1011,7 @@ export class ExcelImportService {
         const isModifiedManually = trip.updated_at !== trip.created_at;
         if (
           !force &&
-          (trip.is_locked ||
-            isModifiedManually ||
+          (isModifiedManually ||
             db.prepare('SELECT 1 FROM trip_advances WHERE trip_id=? LIMIT 1').get(trip.id) ||
             db.prepare('SELECT 1 FROM expenses WHERE trip_id=? AND (source_component IS NULL OR updated_at<>created_at) LIMIT 1').get(trip.id) ||
             db.prepare('SELECT 1 FROM director_history WHERE record_id=? LIMIT 1').get(trip.id))

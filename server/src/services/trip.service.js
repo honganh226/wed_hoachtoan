@@ -14,7 +14,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database.js';
 import { recordAuditLog, AUDIT_ACTIONS } from '../services/audit.service.js';
-import { isPeriodLocked } from '../services/periodLock.service.js';
+import { assertPeriodOpen, assertTripOpen, isPeriodLocked } from '../services/periodLock.service.js';
 import { TRIP_STATUSES, VAT_TYPES, EIR_STATUSES, EIR_PAID_STATUSES } from '../db/schema.js';
 import { validateIso6346 } from '../utils/iso6346.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
@@ -22,6 +22,7 @@ import { calculateFareBreakdown, calculateFuelCost, calculateTripFinancials, nor
 import { getFuelPriceForDate } from './fuelPrice.service.js';
 import { createEirAdvance } from './eirAdvance.service.js';
 import { invalidateExcelMonthCache } from './excelMonthService.js';
+import { activeTrips } from './tripLedger.js';
 import { listEntity, saveEntity } from './directorData.service.js';
 if(!db.prepare('PRAGMA table_info(expenses)').all().some(c=>c.name==='source_component'))db.exec('ALTER TABLE expenses ADD COLUMN source_component TEXT');
 
@@ -69,7 +70,10 @@ export function getRouteDefaultPrice(routeIdOrName) {
 /**
  * Tạo mới một cuốc xe
  */
-export function createTrip({ tripData, user, ipAddress = null }) {
+export function createTrip(options) {
+  return db.transaction(() => createTripInTransaction(options))();
+}
+function createTripInTransaction({ tripData, user, ipAddress = null }) {
   const {
     trip_date,
     vehicle_id,
@@ -108,9 +112,7 @@ export function createTrip({ tripData, user, ipAddress = null }) {
   for(const field of ['trip_revenue','subcontractor_cost','toll_fee','port_fee','parking_fee','handling_fee','meal_allowance','other_costs','fuel_liters']) {
     const value=tripData[field];if(value!=null&&value!==''&&(!Number.isFinite(Number(value))||Number(value)<0))throw Error('Số tiền/lượng không hợp lệ: '+field);
   }
-  if (isPeriodLocked(trip_date)) {
-    throw new Error(`Kỳ kế toán tháng [${trip_date.slice(0, 7)}] đã bị KHÓA SỔ. Không thể tạo chuyến xe mới trong tháng này.`);
-  }
+  assertPeriodOpen(trip_date);
 
   // Tra cứu thông tin xe & tài xế
   let vehiclePlate = tripData.vehicle_plate || '';
@@ -268,6 +270,24 @@ export function createTrip({ tripData, user, ipAddress = null }) {
     )
   `);
 
+  // Tạo khoản Tiền phơi trả hộ chủ hàng (nếu có nhập phoi_advance / eir_advances)
+  const savedPhoiAdvances = [];
+  const rawPhoiList = Array.isArray(tripData.eir_advances)
+    ? tripData.eir_advances
+    : (Number(tripData.phoi_advance_amount || tripData.tien_phoi || 0) > 0 || tripData.phoi_raw_source_value)
+    ? [{
+        advance_amount: tripData.phoi_advance_amount ?? tripData.tien_phoi ?? 0,
+        advance_date: tripData.phoi_advance_date || trip_date,
+        reference_code: tripData.phoi_reference_code || '',
+        raw_source_value: tripData.phoi_raw_source_value || '',
+        is_non_financial_note: Boolean(tripData.phoi_is_non_financial_note),
+        payment_term_type: tripData.phoi_payment_term_type || (tripData.phoi_is_tuoi ? 'TUOI' : (tripData.phoi_due_date ? 'HEN_NGAY' : 'CHUA_DAT')),
+        due_date: tripData.phoi_due_date || null,
+        notes: tripData.phoi_notes || '',
+      }]
+    : [];
+
+  for (const item of rawPhoiList) assertPeriodOpen(String(item.advance_date || trip_date).trim());
   stmt.run(
     tripId, tripCode, trip_date, vehicle_id || null, vehiclePlate, driver_id || null, driverName,
     route_id && db.prepare('SELECT id FROM routes WHERE id=?').get(route_id) ? route_id : null, routeName, customer_id || null, finalCustomerName, resolvedAreaId || null,
@@ -371,23 +391,6 @@ export function createTrip({ tripData, user, ipAddress = null }) {
     );
     savedContainers.push({ id: cId, ...c });
   }
-
-  // Tạo khoản Tiền phơi trả hộ chủ hàng (nếu có nhập phoi_advance / eir_advances)
-  const savedPhoiAdvances = [];
-  const rawPhoiList = Array.isArray(tripData.eir_advances)
-    ? tripData.eir_advances
-    : (Number(tripData.phoi_advance_amount || tripData.tien_phoi || 0) > 0 || tripData.phoi_raw_source_value)
-    ? [{
-        advance_amount: tripData.phoi_advance_amount ?? tripData.tien_phoi ?? 0,
-        advance_date: tripData.phoi_advance_date || trip_date,
-        reference_code: tripData.phoi_reference_code || '',
-        raw_source_value: tripData.phoi_raw_source_value || '',
-        is_non_financial_note: Boolean(tripData.phoi_is_non_financial_note),
-        payment_term_type: tripData.phoi_payment_term_type || (tripData.phoi_is_tuoi ? 'TUOI' : (tripData.phoi_due_date ? 'HEN_NGAY' : 'CHUA_DAT')),
-        due_date: tripData.phoi_due_date || null,
-        notes: tripData.phoi_notes || '',
-      }]
-    : [];
 
   for (const phoiItem of rawPhoiList) {
     const amt = toIntVnd(phoiItem.advance_amount);
@@ -573,15 +576,41 @@ export function duplicateTrip({ sourceTripId, targetDate, user, ipAddress = null
   return createTrip({ tripData: newTripData, user, ipAddress });
 }
 
+// Đồng bộ đúng các cột đã ghi, kể cả tên tương ứng trong bảng kê.
+const overlayAliases = {
+  base_revenue: ['cuoc_goc', 'cuoc_vao'], toll_fee: ['tien_duong'],
+  subcontractor_cost: ['cuoc_ra'], fuel_liters: ['dau_liters'], notes: ['notes_r'],
+  lift_on_fee: ['phi_nang'], lift_off_fee: ['phi_ha'], container_type_raw: ['container_size'],
+  total_revenue: ['cuoc_co_vat', 'total_revenue_with_vat'], vat_amount: ['vat_8'],
+  deduction_amount: ['khoan_tru_17'], revenue_after_deduction: ['cuoc_sau_tru_17'], fuel_cost: ['tien_dau']
+};
+
+export function syncTripOverlay(trip, keys, resetPayment, resetSub = false) {
+  const row = db.prepare("SELECT value FROM director_records WHERE entity='trips' AND record_id=?").get(trip.id);
+  if (!row) return;
+  const patch = JSON.parse(row.value);
+  for (const key of keys) {
+    for (const name of [key, ...(overlayAliases[key] || [])]) {
+      if (Object.hasOwn(patch, name)) patch[name] = trip[key];
+    }
+  }
+  if (resetPayment) {
+    patch.customer_payment_status = trip.customer_payment_status;
+    patch.received_amount = ['DA_TT','TUOI'].includes(trip.customer_payment_status) ? trip.trip_revenue : 0;
+    patch.offset_amount = trip.customer_payment_status === 'DOI_TRU' ? trip.trip_revenue : 0;
+  }
+  if (resetSub) patch.sub_paid_amount = trip.subcontractor_payment_status === 'DA_TT' ? trip.subcontractor_cost : 0;
+  db.prepare("UPDATE director_records SET value=? WHERE entity='trips' AND record_id=?").run(JSON.stringify(patch), trip.id);
+}
+
 /**
  * Cập nhật chuyến xe (có check Period Lock và Audit Log)
  */
 export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = null }) {
   const oldTrip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
   if (!oldTrip) throw new Error('Không tìm thấy chuyến xe cần cập nhật');
-
-  if (oldTrip.is_locked === 1 || isPeriodLocked(oldTrip.trip_date)) {
-    throw new Error(`Kỳ kế toán tháng [${oldTrip.trip_date.slice(0, 7)}] đã bị KHÓA SỔ. Không thể chỉnh sửa cuốc xe này.`);
+  if (user?.role === 'AREA_MANAGER' && (!user.areaId || oldTrip.area_id !== user.areaId)) {
+    throw Object.assign(Error('Chuyến xe ngoài khu vực được phép.'), { status: 403 });
   }
 
   // Nếu người dùng đổi ngày chuyến, kiểm tra tính hợp lệ và khóa sổ
@@ -589,13 +618,15 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
     if (!isValidCalendarDate(updateData.trip_date)) {
       throw new Error(`Ngày chạy mới không hợp lệ trong lịch thực tế: ${updateData.trip_date}`);
     }
-    if (isPeriodLocked(updateData.trip_date)) {
-      throw new Error(`Kỳ kế toán tháng mới [${updateData.trip_date.slice(0, 7)}] đã bị KHÓA SỔ.`);
-    }
   }
 
   const now = new Date().toISOString();
   const patched = { ...updateData };
+  const computed = {};
+  if (patched.customer_payment_status !== undefined && !['DA_TT','TUOI'].includes(patched.customer_payment_status)
+      && (patched.status ?? oldTrip.status) === TRIP_STATUSES.PAID) {
+    patched.status = TRIP_STATUSES.COMPLETED;
+  }
 
   // Nếu có cập nhật cước gốc (base_revenue / cuoc_goc / trip_revenue), tự động tính lại VAT 8%, tổng có VAT và trừ 17%
   if (patched.base_revenue !== undefined || patched.cuoc_goc !== undefined || patched.trip_revenue !== undefined) {
@@ -603,10 +634,10 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
     const fareCalc = calculateFareBreakdown(rawBase);
     patched.base_revenue = fareCalc.cuoc_goc;
     patched.trip_revenue = fareCalc.cuoc_goc;
-    patched.vat_amount = fareCalc.vat_amount;
-    patched.total_revenue = fareCalc.cuoc_co_vat;
-    patched.deduction_amount = fareCalc.khoan_tru_17;
-    patched.revenue_after_deduction = fareCalc.cuoc_sau_tru_17;
+    computed.vat_amount = fareCalc.vat_amount;
+    computed.total_revenue = fareCalc.cuoc_co_vat;
+    computed.deduction_amount = fareCalc.khoan_tru_17;
+    computed.revenue_after_deduction = fareCalc.cuoc_sau_tru_17;
   }
 
   // Nếu đổi ngày chạy hoặc lượng dầu, tính lại tiền dầu theo giá dầu ngày chạy
@@ -615,10 +646,12 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
     const targetLiters = patched.fuel_liters !== undefined ? Number(patched.fuel_liters) : Number(oldTrip.fuel_liters || 0);
     const price = getFuelPriceForDate(targetDate);
     const fuelCalc = calculateFuelCost(targetLiters, price);
-    patched.fuel_unit_price = fuelCalc.fuel_unit_price;
-    patched.fuel_cost = fuelCalc.fuel_cost;
+    computed.fuel_unit_price = fuelCalc.fuel_unit_price;
+    computed.fuel_cost = fuelCalc.fuel_cost;
   }
 
+  if (patched.pickup_location !== undefined && patched.lift_on_location === undefined) patched.lift_on_location = patched.pickup_location;
+  if (patched.dropoff_location !== undefined && patched.lift_off_location === undefined) patched.lift_off_location = patched.dropoff_location;
   if (patched.lift_on_location !== undefined && patched.pickup_location === undefined) {
     patched.pickup_location = patched.lift_on_location;
   }
@@ -629,7 +662,7 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
     const nextLiftOn = patched.lift_on_fee !== undefined ? toIntVnd(patched.lift_on_fee) : toIntVnd(oldTrip.lift_on_fee);
     const nextLiftOff = patched.lift_off_fee !== undefined ? toIntVnd(patched.lift_off_fee) : toIntVnd(oldTrip.lift_off_fee);
     if (nextLiftOn > 0 || nextLiftOff > 0) {
-      patched.port_fee_classification_status = 'CLASSIFIED';
+      computed.port_fee_classification_status = 'CLASSIFIED';
     }
   }
 
@@ -640,9 +673,9 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
     'trip_date', 'vehicle_id', 'vehicle_plate', 'driver_id', 'driver_name',
     'route_id', 'route_name', 'customer_id', 'customer_name', 'area_id',
     'pickup_location', 'dropoff_location', 'vat_type', 'trip_revenue',
-    'vat_amount', 'total_revenue', 'base_revenue', 'deduction_amount', 'revenue_after_deduction',
-    'lift_on_location', 'lift_on_fee', 'lift_off_location', 'lift_off_fee', 'port_fee_classification_status',
-    'fuel_unit_price', 'fuel_cost', 'container_type_raw', 'payment_terms', 'stt_source',
+    'base_revenue',
+    'lift_on_location', 'lift_on_fee', 'lift_off_location', 'lift_off_fee',
+    'container_type_raw', 'payment_terms', 'stt_source',
     'driver_salary', 'status',
     'is_subcontractor', 'subcontractor_id', 'subcontractor_name', 'subcontractor_cost',
     'toll_fee', 'port_fee', 'parking_fee', 'handling_fee', 'meal_allowance',
@@ -650,8 +683,11 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
     'group_id', 'eir_status', 'eir_paid_status', 'notes'
   ];
 
-  for (const key of allowedFields) {
+  const written = [];
+  for (const key of [...allowedFields, ...Object.keys(computed)]) {
+    if (Object.hasOwn(computed, key)) patched[key] = computed[key];
     if (patched[key] !== undefined) {
+      written.push(key);
       fields.push(`${key} = ?`);
       let val = patched[key];
       if (['trip_revenue', 'vat_amount', 'total_revenue', 'base_revenue', 'deduction_amount', 'revenue_after_deduction', 'lift_on_fee', 'lift_off_fee', 'fuel_cost', 'driver_salary', 'subcontractor_cost'].includes(key)) {
@@ -673,7 +709,29 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
   let phoiCustomerSyncSummary = null;
 
   const tx = db.transaction(() => {
-    db.prepare(`UPDATE trips SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+    assertTripOpen(db.prepare('SELECT trip_date, is_locked FROM trips WHERE id=?').get(tripId));
+    assertPeriodOpen(patched.trip_date);
+    const replacements = [];
+    const componentTypes = {
+      toll_fee: 'TOLL_BOT',
+      port_fee: 'LIFT_ON',
+      lift_on_fee: 'LIFT_ON',
+      lift_off_fee: 'LIFT_OFF',
+      parking_fee: 'PARKING',
+      handling_fee: 'HANDLING',
+      meal_allowance: 'MEAL_ALLOWANCE',
+      subcontractor_cost: 'SUBCONTRACTOR',
+      other_costs: 'OTHER',
+      fuel_cost: 'FUEL',
+    };
+    for (const [component, type] of Object.entries(componentTypes)) {
+      if (!written.includes(component)) continue;
+      const entries = db.prepare('SELECT * FROM expenses WHERE trip_id=? AND source_component=?').all(tripId, component);
+      const amount = Math.round(Number(patched[component]) || 0);
+      if (entries.reduce((sum, e) => sum + e.amount, 0) === amount) continue;
+      for (const entry of entries) assertPeriodOpen(entry.expense_date);
+      replacements.push({ component, type, amount });
+    }
 
     // Xử lý khoản phơi trả hộ khi đổi tên chủ hàng của chuyến (Task B05)
     // - Khoản đã hoàn (DA_HOAN / TƯƠI / balance_due === 0) hoặc ghi chú không tài chính: LUÔN giữ nguyên chủ hàng cũ.
@@ -699,6 +757,7 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
         updateData.transfer_open_advances === true;
 
       if (shouldSyncOpen) {
+        for (const adv of openAdvances) assertPeriodOpen(adv.advance_date);
         for (const adv of openAdvances) {
           db.prepare(`
             UPDATE eir_advances
@@ -773,23 +832,8 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
       }
     }
 
-    const componentTypes = {
-      toll_fee: 'TOLL_BOT',
-      port_fee: 'LIFT_ON',
-      lift_on_fee: 'LIFT_ON',
-      lift_off_fee: 'LIFT_OFF',
-      parking_fee: 'PARKING',
-      handling_fee: 'HANDLING',
-      meal_allowance: 'MEAL_ALLOWANCE',
-      subcontractor_cost: 'SUBCONTRACTOR',
-      other_costs: 'OTHER',
-      fuel_cost: 'FUEL',
-    };
-    for (const [component, type] of Object.entries(componentTypes)) {
-      if (patched[component] === undefined) continue;
-      const entries = db.prepare('SELECT * FROM expenses WHERE trip_id=? AND source_component=?').all(tripId, component);
-      const amount = Math.round(Number(patched[component]) || 0);
-      if (entries.reduce((sum, e) => sum + e.amount, 0) === amount) continue;
+    db.prepare(`UPDATE trips SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+    for (const { component, type, amount } of replacements) {
       db.prepare('DELETE FROM expenses WHERE trip_id=? AND source_component=?').run(tripId, component);
       if (amount) {
         db.prepare(
@@ -810,6 +854,9 @@ export function updateTrip({ tripId, updateData, user, reason = '', ipAddress = 
     }
 
     updatedTrip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
+    syncTripOverlay(updatedTrip, written,
+      updatedTrip.customer_payment_status !== oldTrip.customer_payment_status,
+      updatedTrip.subcontractor_payment_status !== oldTrip.subcontractor_payment_status);
 
     // Ghi Audit Log
     recordAuditLog({
@@ -975,10 +1022,9 @@ export function getUnpaidTripsByCustomer({ customerName = null, user = null } = 
            GROUP_CONCAT(c.container_number, ', ') as container_numbers,
            MIN(c.pickup_yard) as pickup_yard,
            MIN(c.dropoff_yard) as dropoff_yard
-    FROM trips t
+    FROM ${activeTrips} t
     LEFT JOIN containers c ON t.id = c.trip_id
-    WHERE t.status != '${TRIP_STATUSES.PAID}'
-      AND COALESCE(t.customer_payment_status, 'CHUA_TT') NOT IN ('DA_TT', 'TUOI', 'DOI_TRU')
+    WHERE t.fare_due > 0
   `;
   const params = [];
 
@@ -1014,7 +1060,7 @@ export function getUnpaidTripsByCustomer({ customerName = null, user = null } = 
 
     const group = customerMap.get(cName);
     group.total_trips += 1;
-    group.total_receivable += Math.round(Number(trip.trip_revenue) || 0);
+    group.total_receivable += trip.fare_due;
     group.trips.push({
       id: trip.id,
       trip_code: trip.trip_code,
@@ -1023,6 +1069,7 @@ export function getUnpaidTripsByCustomer({ customerName = null, user = null } = 
       driver_name: trip.driver_name,
       route_name: trip.route_name,
       vat_type: trip.vat_type,
+      balance: trip.fare_due,
       total_revenue: Math.round(Number(trip.trip_revenue) || 0),
       total_revenue_with_vat: Math.round(Number(trip.total_revenue) || 0),
       eir_status: trip.eir_status,
@@ -1246,6 +1293,7 @@ export function createBatchTrips({ trips, tripsData, user, ipAddress = null }) {
         results.inserted++;
         results.trips.push(created);
       } catch (rowErr) {
+        if (rowErr.status === 423) throw rowErr;
         results.failed++;
         results.errors.push({ index: i, row, reason: rowErr.message });
       }

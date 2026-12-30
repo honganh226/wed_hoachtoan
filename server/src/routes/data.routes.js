@@ -8,7 +8,6 @@ import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
 import { db } from '../db/database.js';
 import { successResponse, errorResponse, serverErrorResponse } from '../utils/response.js';
-import { importExcelData } from '../scripts/importExcel.js';
 import { authenticateToken } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/rbac.middleware.js';
 import { USER_ROLES } from '../db/schema.js';
@@ -105,6 +104,7 @@ router.get('/summary', (req, res) => {
 router.post('/seed', authenticateToken, requireRole(USER_ROLES.DIRECTOR), async (req, res) => {
   try {
     console.log(`[RBAC] Giám đốc [${req.user.username}] thực hiện nạp lại dữ liệu 7.xlsx`);
+    const { importExcelData } = await import('../scripts/importExcel.js');
     await importExcelData();
     return successResponse(res, null, 'Nạp lại dữ liệu từ 7.xlsx vào cơ sở dữ liệu thành công');
   } catch (err) {

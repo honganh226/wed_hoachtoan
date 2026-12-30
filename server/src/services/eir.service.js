@@ -32,6 +32,21 @@ if (!fs.existsSync(UPLOADS_EIR_DIR)) {
   fs.mkdirSync(UPLOADS_EIR_DIR, { recursive: true });
 }
 
+// Chỉ dọn ảnh sau khi SQLite và (nếu có) Supabase đã xác nhận thay đổi URL.
+function retirePhoto(url, afterSave) {
+  if (!url?.startsWith('/uploads/eir/')) return;
+  const filename = url.slice('/uploads/eir/'.length);
+  if (path.basename(filename) !== filename || !/\.(jpg|jpeg|png|webp)$/i.test(filename)) return;
+  afterSave(() => {
+    try {
+      if (db.prepare('SELECT 1 FROM trips WHERE eir_photo_url=?').get(url)) return;
+      fs.unlinkSync(path.join(UPLOADS_EIR_DIR, filename));
+    } catch (e) {
+      if (e.code !== 'ENOENT') console.warn('[EIR] Lỗi khi xóa file ảnh vật lý:', e.message);
+    }
+  });
+}
+
 /**
  * Lấy danh sách các chuyến xe đọng phơi (> 3 ngày chưa nộp/trả phơi)
  */
@@ -112,7 +127,7 @@ export function getPendingEirTrips({ minDaysOverdue = 3, user = null } = {}) {
 /**
  * Lưu ảnh phơi dạng Base64 hoặc từ File Upload và cập nhật cuốc xe
  */
-export function saveTripEirPhoto({ tripId, filename, base64Data = null, user = null, ipAddress = null }) {
+export function saveTripEirPhoto({ tripId, filename, base64Data = null, user = null, afterSave = fn => fn(), ipAddress = null }) {
   const trip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
   if (!trip) {
     const error = new Error('Không tìm thấy cuốc xe.'); error.status = 404; throw error;
@@ -203,6 +218,7 @@ export function saveTripEirPhoto({ tripId, filename, base64Data = null, user = n
     ipAddress
   });
 
+  retirePhoto(trip.eir_photo_url, afterSave);
   return {
     trip: updatedTrip,
     photoUrl: finalRelativeUrl
@@ -299,7 +315,7 @@ export function updateTripEirStatus({ tripId, eirStatus, eirPaidStatus, notes, u
 /**
  * Xóa ảnh phiếu phơi của cuốc xe
  */
-export function removeTripEirPhoto({ tripId, user = null, ipAddress = null }) {
+export function removeTripEirPhoto({ tripId, user = null, afterSave = fn => fn(), ipAddress = null }) {
   const trip = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId);
   if (!trip) {
     const error = new Error('Không tìm thấy cuốc xe.'); error.status = 404; throw error;
@@ -309,19 +325,6 @@ export function removeTripEirPhoto({ tripId, user = null, ipAddress = null }) {
     const err = new Error(`Kỳ kế toán tháng ${trip.trip_date.slice(0, 7)} đã bị khóa sổ.`);
     err.status = 423;
     throw err;
-  }
-
-  // Xóa file vật lý nếu có
-  if (trip.eir_photo_url && trip.eir_photo_url.startsWith('/uploads/eir/')) {
-    const filename = trip.eir_photo_url.replace('/uploads/eir/', '');
-    const fullPath = path.join(UPLOADS_EIR_DIR, filename);
-    if (fs.existsSync(fullPath)) {
-      try {
-        fs.unlinkSync(fullPath);
-      } catch (e) {
-        console.warn('[EIR] Lỗi khi xóa file ảnh vật lý:', e.message);
-      }
-    }
   }
 
   const nowIso = new Date().toISOString();
@@ -353,5 +356,6 @@ export function removeTripEirPhoto({ tripId, user = null, ipAddress = null }) {
     ipAddress
   });
 
+  retirePhoto(trip.eir_photo_url, afterSave);
   return updated;
 }

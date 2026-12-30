@@ -17,6 +17,7 @@ Object.assign(process.env, {
 });
 new DatabaseSync(process.env.DB_PATH).close();
 const { db } = await import('../db/database.js');
+const { calculatePL } = await import('../services/plEngine.service.js');
 const { excelMonthService } = await import('../services/excelMonthService.js');
 const { saveEntity, listEntity } = await import('../services/directorData.service.js');
 const { createTrip, batchPayTrips, getUnpaidTripsByCustomer } = await import('../services/trip.service.js');
@@ -56,6 +57,9 @@ test('partial collection, offset and input limit use base fare with no partial w
   assert.equal(debt.total_paid, 400000);
   assert.equal(debt.total_offset, 100000);
   assert.equal(debt.total_due, 500000);
+  const pl = calculatePL({ month: '2099-05' });
+  assert.equal(pl.cash_flow.actual_revenue, 400000, 'P&L giữ số thu một phần');
+  assert.equal(pl.cash_flow.pending_receivables, 500000);
   row = listEntity('trips').find(t => t.id === created.id);
   assert.throws(() => saveEntity('trips', row.id, { received_amount: 900001 }, row._version, user), /vượt cước gốc/);
   const unchanged = listEntity('trips').find(t => t.id === created.id);

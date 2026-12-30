@@ -10,6 +10,7 @@
  * - Task 4.3: Hỗ trợ bộ lọc đa chu kỳ: MTD, Quý 1-4, Năm, Tùy chọn khoảng ngày
  * ============================================================
  */
+import { activeTrips, cancelledIds } from './tripLedger.js';
 import { db } from '../db/database.js';
 import { durableWriteContext } from './durableWriteContext.js';
 import { EXPENSE_CATEGORIES, TRIP_STATUSES, USER_ROLES } from '../db/schema.js';
@@ -85,21 +86,21 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
   }
   // Nếu không có bất kỳ tham số thời gian nào -> tính toàn bộ dữ liệu (không lọc)
 
-  // Lọc theo areaId hoặc RBAC
-  if (areaId) {
-    tripWhereClauses.push('t.area_id = ?');
-    tripParams.push(areaId);
+  // Chỉ giới hạn khoản chưa gắn chuyến khi có bộ lọc khu hoặc tài xế.
+  function restrictTrips(condition, value) {
+    tripWhereClauses.push(condition);
+    tripParams.push(value);
+    const ids = `SELECT t.id FROM trips t WHERE ${condition}`;
+    expenseWhereClauses.push(`e.trip_id IN (${ids})`);
+    expenseParams.push(value);
+    advanceWhereClauses.push(`ta.trip_id IN (${ids})`);
+    advanceParams.push(value);
   }
-
-  if (user) {
-    if (user.role === USER_ROLES.DRIVER) {
-      tripWhereClauses.push('t.driver_id = ?');
-      tripParams.push(user.userId);
-    } else if (user.role === USER_ROLES.AREA_MANAGER && user.areaId) {
-      tripWhereClauses.push('t.area_id = ?');
-      tripParams.push(user.areaId);
-    }
-  }
+  if (areaId) restrictTrips('t.area_id = ?', areaId);
+  if (user?.role === USER_ROLES.DRIVER) restrictTrips('t.driver_id = ?', user.userId);
+  if (user?.role === USER_ROLES.AREA_MANAGER && user.areaId) restrictTrips('t.area_id = ?', user.areaId);
+  expenseWhereClauses.push(`(e.trip_id IS NULL OR e.trip_id NOT IN (${cancelledIds}))`);
+  advanceWhereClauses.push(`(ta.trip_id IS NULL OR ta.trip_id NOT IN (${cancelledIds}))`);
 
   const tripWhereSql = tripWhereClauses.length > 0 ? `WHERE ${tripWhereClauses.join(' AND ')}` : '';
   const expenseWhereSql = expenseWhereClauses.length > 0 ? `WHERE ${expenseWhereClauses.join(' AND ')}` : '';
@@ -114,22 +115,24 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
       COALESCE(SUM(t.trip_revenue), 0) AS total_expected_revenue,
       COALESCE(SUM(t.deduction_amount), 0) AS total_deduction_17,
       COALESCE(SUM(t.revenue_after_deduction), 0) AS total_revenue_after_deduction,
-      COALESCE(SUM(CASE WHEN t.status = 'PAID' OR t.customer_payment_status IN ('DA_TT','TUOI') THEN t.trip_revenue ELSE 0 END), 0) AS total_actual_revenue,
+      COALESCE(SUM(t.fare_offset), 0) AS offset_total,
+      COALESCE(SUM(t.fare_due), 0) AS receivable,
+      COALESCE(SUM(t.cash_received), 0) AS total_actual_revenue,
       COALESCE(SUM(t.driver_salary), 0) AS total_driver_salary,
       COALESCE(SUM(t.subcontractor_cost), 0) AS total_subcontractor_cost,
       COALESCE(SUM(CASE WHEN t.is_subcontractor = 1 THEN 1 ELSE 0 END), 0) AS subcontractor_trips_count,
-      COALESCE(SUM(CASE WHEN t.status = 'PAID' THEN 1 ELSE 0 END), 0) AS paid_trips_count,
+      COALESCE(SUM(CASE WHEN t.customer_payment_status IN ('DA_TT','TUOI') THEN 1 ELSE 0 END), 0) AS paid_trips_count,
       COALESCE(SUM(CASE WHEN t.status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS completed_trips_count,
       COALESCE(SUM(CASE WHEN t.status = 'RUNNING' THEN 1 ELSE 0 END), 0) AS running_trips_count,
       COALESCE(SUM(CASE WHEN t.status = 'NEW' OR t.status = 'DISPATCHED' THEN 1 ELSE 0 END), 0) AS new_trips_count
-    FROM trips t
+    FROM ${activeTrips} t
     ${tripWhereSql}
   `).get(...tripParams);
 
   // Từ 25/11/2026: doanh thu/đã thu/công nợ tính theo CƯỚC GỐC (khách không trả VAT; VAT chỉ để hiển thị)
   const totalExpectedRevenue = Math.round(Number(tripSummary?.total_expected_revenue || 0));
   const totalActualRevenue = Math.round(Number(tripSummary?.total_actual_revenue || 0));
-  const totalReceivables = totalExpectedRevenue - totalActualRevenue; // Tiền nợ chưa thu
+  const totalReceivables = tripSummary.receivable; // Tiền nợ chưa thu
   const collectionRate = totalExpectedRevenue > 0 ? Math.round((totalActualRevenue / totalExpectedRevenue) * 100) : 0;
 
   const totalDriverSalary = Math.round(Number(tripSummary?.total_driver_salary || 0));
@@ -248,7 +251,7 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
       COALESCE(SUM(t.trip_revenue), 0) as revenue,
       COALESCE(SUM(t.driver_salary), 0) as salary,
       COALESCE(SUM(t.subcontractor_cost), 0) as sub_cost
-    FROM trips t
+    FROM ${activeTrips} t
     ${tripWhereSql}
     GROUP BY t.vehicle_plate
     ORDER BY revenue DESC
@@ -269,8 +272,10 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
       t.customer_name,
       COUNT(t.id) as trip_count,
       COALESCE(SUM(t.trip_revenue), 0) as total_revenue,
-      COALESCE(SUM(CASE WHEN t.status = 'PAID' OR t.customer_payment_status IN ('DA_TT','TUOI') THEN t.trip_revenue ELSE 0 END), 0) as collected_revenue
-    FROM trips t
+      COALESCE(SUM(t.fare_offset), 0) as offset_total,
+      COALESCE(SUM(t.fare_due), 0) as receivable,
+      COALESCE(SUM(t.cash_received), 0) as collected_revenue
+    FROM ${activeTrips} t
     ${tripWhereSql}
     GROUP BY t.customer_name
     ORDER BY total_revenue DESC
@@ -283,7 +288,8 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
       trip_count: c.trip_count,
       total_revenue: totalRev,
       collected_revenue: collectedRev,
-      receivable: totalRev - collectedRev
+      offsetTotal: c.offset_total,
+      receivable: c.receivable
     };
   });
 
@@ -294,7 +300,7 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
       COUNT(t.id) as trip_count,
       COALESCE(SUM(t.trip_revenue), 0) as total_revenue,
       COALESCE(AVG(t.trip_revenue), 0) as avg_revenue
-    FROM trips t
+    FROM ${activeTrips} t
     ${tripWhereSql}
     GROUP BY t.route_name
     ORDER BY total_revenue DESC
@@ -318,11 +324,13 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
       COALESCE(d.kpi_target, 0) as kpi_target,
       COUNT(t.id) as trip_count,
       COALESCE(SUM(t.trip_revenue), 0) as total_revenue,
-      COALESCE(SUM(CASE WHEN t.status = 'PAID' OR t.customer_payment_status IN ('DA_TT','TUOI') THEN t.trip_revenue ELSE 0 END), 0) as collected_revenue,
+      COALESCE(SUM(t.fare_offset), 0) as offset_total,
+      COALESCE(SUM(t.fare_due), 0) as receivable,
+      COALESCE(SUM(t.cash_received), 0) as collected_revenue,
       COALESCE(SUM(t.driver_salary), 0) as salary
     FROM drivers d
     LEFT JOIN vehicles v ON d.default_vehicle_id = v.id
-    LEFT JOIN trips t ON t.driver_id = d.id ${joinClause}
+    LEFT JOIN ${activeTrips} t ON t.driver_id = d.id ${joinClause}
     WHERE d.is_active = 1
     GROUP BY d.id
     ORDER BY total_revenue DESC
@@ -342,9 +350,11 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
       0 as kpi_target,
       COUNT(t.id) as trip_count,
       COALESCE(SUM(t.trip_revenue), 0) as total_revenue,
-      COALESCE(SUM(CASE WHEN t.status = 'PAID' OR t.customer_payment_status IN ('DA_TT','TUOI') THEN t.trip_revenue ELSE 0 END), 0) as collected_revenue,
+      COALESCE(SUM(t.fare_offset), 0) as offset_total,
+      COALESCE(SUM(t.fare_due), 0) as receivable,
+      COALESCE(SUM(t.cash_received), 0) as collected_revenue,
       COALESCE(SUM(t.subcontractor_cost), 0) as salary
-    FROM trips t
+    FROM ${activeTrips} t
     ${subWhere}
   `).get(...tripParams);
 
@@ -366,7 +376,8 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
       trip_count: d.trip_count || 0,
       total_revenue: totalRev,
       collected_revenue: collectedRev,
-      receivable: totalRev - collectedRev,
+      offsetTotal: d.offset_total,
+      receivable: d.receivable,
       salary: Math.round(Number(d.salary || 0)),
       revenue_share_percent: totalExpectedRevenue > 0 ? Math.round((totalRev / totalExpectedRevenue) * 100) : 0
     };
@@ -378,6 +389,9 @@ export function calculatePL({ month = null, year = null, startDate = null, endDa
     cash_flow: {
       expected_revenue: totalExpectedRevenue,     // Dòng tiền kỳ vọng
       actual_revenue: totalActualRevenue,         // Dòng tiền thực thu
+      cashCollected: totalActualRevenue,
+      offsetTotal: tripSummary.offset_total,
+      offset_total: tripSummary.offset_total,
       pending_receivables: totalReceivables,      // Công nợ phải thu
       collection_rate_percent: collectionRate     // Tỷ lệ đã thu hồi (%)
     },

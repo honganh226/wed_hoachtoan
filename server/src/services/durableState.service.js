@@ -1,3 +1,4 @@
+import { apiPath } from '../utils/apiPath.js';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { db } from '../db/database.js';
@@ -13,6 +14,7 @@ let revision = null;
 let ready = false;
 let queue = Promise.resolve();
 let initializationInFlight = null;
+let pendingDelta = null;
 
 const getSupabaseKey = () => (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim();
 const configured = () => Boolean(process.env.SUPABASE_URL && getSupabaseKey());
@@ -288,6 +290,11 @@ async function postDelta(next, payload, payloadHash) {
   const writeId = randomUUID();
   const id = DELTA_PREFIX + next;
   const body = { id, revision: next, payload, write_id: writeId, payload_hash: payloadHash, updated_at: new Date().toISOString() };
+  const uncertain = () => {
+    ready = false;
+    pendingDelta = { id, writeId, next, saved };
+    return Object.assign(Error('Chưa xác minh được kết quả ghi trên Supabase. Máy chủ đang đối chiếu lại.'), { uncertain: true });
+  };
   const ours = async () => {
     const rows = await remote('GET', `?id=eq.${encodeURIComponent(id)}&select=write_id`);
     if (!rows?.length) return null;
@@ -301,20 +308,37 @@ async function postDelta(next, payload, payloadHash) {
       saved = true;
     } catch (err) {
       if (err.conflict) throw err;
-      let check = null;
+      let check;
       try { check = await ours(); } catch (checkErr) { if (checkErr.conflict) throw checkErr; }
       if (check) { saved = true; break; }
+      if (check === undefined && (attempt === 3 || err.status === 409)) throw uncertain();
       if (err.status === 409) throw conflict(`revision ${next} đã tồn tại trên Supabase.`);
       if (attempt === 3) throw Error('Lưu lên Supabase không thành công (timeout hoặc mất kết nối).');
       console.warn(`[DURABLE STATE] Lần ghi delta ${attempt}/3 gặp lỗi mạng (${sanitizeError(err.message)}). Thử lại sau ${attempt * 2}s...`);
       await new Promise(r => setTimeout(r, attempt * 2000));
     }
   }
-  // Một phiên khác đã gộp tới revision này hoặc xa hơn -> dữ liệu ở đây đã cũ.
-  const main = await remote('GET', '?id=eq.main&select=revision');
-  if (main?.length && Number(main[0].revision) >= next) {
-    throw conflict(`bản gốc trên Supabase đã ở revision ${main[0].revision}.`);
+  // Không POST lại khi chỉ mất phản hồi GET. Delta cũ có thể đã bị gộp và xóa,
+  // nên ngoài write_id còn phải biết main chưa vượt qua revision đang ghi.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let main;
+    try {
+      main = await remote('GET', '?id=eq.main&select=revision');
+    } catch { continue; }
+    const current = Number(main?.[0]?.revision);
+    if (current >= next) throw conflict(`bản gốc trên Supabase đã ở revision ${current}.`);
+    if (Number.isSafeInteger(current) && current >= baseRevision) return;
   }
+  try {
+    if (await ours()) {
+      const [main] = await remote('GET', '?id=eq.main&select=revision,write_id');
+      if (Number(main?.revision) >= next) throw conflict(`bản gốc trên Supabase đã ở revision ${main.revision}.`);
+      if (Number(main?.revision) >= baseRevision) return;
+    }
+  } catch (err) {
+    if (err.conflict) throw err;
+  }
+  throw uncertain();
 }
 
 async function compactState() {
@@ -381,10 +405,17 @@ async function initializeState() {
     const rows = await remote('GET', '?id=eq.main&select=id,revision,payload');
     if (rows && rows.length > 0) {
       const decrypted = decrypt(rows[0].payload);
+      const base = Number(rows[0].revision);
+      const deltas = await remote('GET', `?id=like.${encodeURIComponent(DELTA_PREFIX)}*&revision=gt.${base}&order=revision.asc&select=id,revision,payload`);
+      if (pendingDelta && base < pendingDelta.next) {
+        const { id, writeId, saved } = pendingDelta;
+        const [row] = await remote('GET', `?id=eq.${encodeURIComponent(id)}&select=write_id`);
+        if ((!row && saved) || Boolean(row) !== deltas.some(d => d.id === id)) throw Error('Chưa đối chiếu được delta.');
+        if (row && row.write_id !== writeId) console.warn('[DURABLE STATE] Khôi phục phiên ghi khác:', id);
+      }
       restoreState(decrypted);
-      baseRevision = Number(rows[0].revision);
+      baseRevision = base;
       revision = baseRevision;
-      const deltas = await remote('GET', `?id=like.${encodeURIComponent(DELTA_PREFIX)}*&revision=gt.${baseRevision}&order=revision.asc&select=id,revision,payload`);
       deltaCount = 0;
       deltaBytes = 0;
       for (const row of (deltas || []).filter(r => String(r.id || '').startsWith(DELTA_PREFIX))) {
@@ -400,10 +431,12 @@ async function initializeState() {
       if (deltaCount) initDatabase();
       rowIndex = buildRowIndex(captureState());
       compactionPending = deltaCount > 0 && (deltaCount >= deltaMaxCount() || deltaBytes >= deltaMaxBytes());
+      pendingDelta = null;
       ready = true;
       console.log(`[DURABLE STATE] Khôi phục thành công từ Supabase snapshot (revision: ${revision}; gốc r${baseRevision} + ${deltaCount} delta).`);
       return true;
     } else {
+      if (revision !== null || pendingDelta) throw Error('Không tìm thấy snapshot gốc đã sử dụng.');
       console.log('[DURABLE STATE] Chưa có snapshot trên Supabase. Đang nạp snapshot mốc ban đầu...');
       const rawState = captureState();
       const writeId = randomUUID();
@@ -434,6 +467,7 @@ async function initializeState() {
 }
 
 async function flushState() {
+  if (!ready) throw Error('Database bền vững chưa sẵn sàng');
   const startedAt = Date.now();
   const state = captureState();
   if (!rowIndex) rowIndex = buildRowIndex(state); // an toàn: không nên xảy ra sau khi khôi phục
@@ -465,20 +499,17 @@ export function durabilityStatus() {
 }
 
 export function durableWrites(req, res, next) {
-  if (req.method === 'POST' && req.path === '/ai/chat') {
+  const route = apiPath(req);
+  if (req.method === 'POST' && route === '/ai/chat') {
     if (!req.user) return authenticateToken(req, res, () => durableWrites(req, res, next));
     if (req.user.role === 'DIRECTOR') return next();
   }
-  if (!configured() || ['GET', 'HEAD', 'OPTIONS'].includes(req.method) || ['/auth/login', '/auth/logout', '/excel/preview'].includes(req.path)) {
+  if (!configured() || ['GET', 'HEAD', 'OPTIONS'].includes(req.method) || ['/auth/login', '/auth/logout', '/excel/preview'].includes(route)) {
     return next();
   }
   const run = async () => {
     if (!ready) {
-      if (configured()) {
-        try {
-          await initializeDurableState();
-        } catch (_) {}
-      }
+      try { await initializeDurableState(); } catch (_) {}
     }
     if (!ready) {
       res.status(503).json({
@@ -518,13 +549,13 @@ export function durableWrites(req, res, next) {
             }
             end(...args);
           } catch (e) {
-            rollback();
+            if (!e.uncertain) rollback();
             res.statusCode = 503;
             res.removeHeader('Content-Length');
             res.setHeader('Content-Type', 'application/json');
             end(JSON.stringify({
               success: false,
-              error: sanitizeError(e.message) + ' Thay đổi chưa được lưu; nội dung cũ được giữ lại.'
+              error: e.uncertain || e.conflict ? sanitizeError(e.message) : sanitizeError(e.message) + ' Thay đổi chưa được lưu; nội dung cũ được giữ lại.'
             }));
           } finally {
             resolve();

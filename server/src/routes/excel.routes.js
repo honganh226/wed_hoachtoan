@@ -84,7 +84,7 @@ router.post('/commit', (req, res) => {
     return successResponse(res, result, `Đã nhập thành công ${result.inserted_count} cuốc xe vào hệ thống`, 201);
   } catch (err) {
     if (err.message && !err.message.includes('SqliteError')) {
-      return errorResponse(res, err.message, err.status === 429 ? 429 : 400);
+      return errorResponse(res, err.message, [423, 429].includes(err.status) ? err.status : 400);
     }
     return serverErrorResponse(res, err);
   }
@@ -100,7 +100,7 @@ router.get('/batches', (req, res) => {
     return successResponse(res, batches, 'Lấy lịch sử đợt nhập thành công');
   } catch (err) {
     if (err.message && !err.message.includes('SqliteError')) {
-      return errorResponse(res, err.message, err.status === 429 ? 429 : 400);
+      return errorResponse(res, err.message, [423, 429].includes(err.status) ? err.status : 400);
     }
     return serverErrorResponse(res, err);
   }
@@ -120,7 +120,7 @@ router.post('/batches/:id/rollback', requireRole(USER_ROLES.DIRECTOR), (req, res
     return successResponse(res, result, 'Đã hoàn tác đúng đợt nhập');
   } catch (err) {
     if (err.message && !err.message.includes('SqliteError')) {
-      return errorResponse(res, err.message, err.status === 429 ? 429 : 400);
+      return errorResponse(res, err.message, [423, 429].includes(err.status) ? err.status : 400);
     }
     return serverErrorResponse(res, err);
   }

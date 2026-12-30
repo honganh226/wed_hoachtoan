@@ -16,7 +16,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database.js';
 import { recordAuditLog, AUDIT_ACTIONS } from '../services/audit.service.js';
-import { isPeriodLocked } from '../services/periodLock.service.js';
+import { assertPeriodOpen, assertTripOpen, isPeriodLocked } from '../services/periodLock.service.js';
 import { ADVANCE_STATUSES, USER_ROLES } from '../db/schema.js';
 import { broadcastPLUpdate } from './plEngine.service.js';
 
@@ -366,13 +366,22 @@ export function updateAdvance({ advanceId, updateData, user, ipAddress = null })
 /**
  * Xóa phiếu tạm ứng
  */
-export function deleteAdvance({ advanceId, user, ipAddress = null }) {
+export function assertAdvanceDeletable(advance) {
+  if (Number(advance.settled_amount || 0) > 0 || advance.status === 'SETTLED') {
+    throw Object.assign(Error('Phiếu tạm ứng đã quyết toán chi phí thực tế. Không thể xóa.'), { status: 400 });
+  }
+}
+
+export function deleteAdvance(options) {
+  return db.transaction(() => deleteAdvanceInTransaction(options))();
+}
+function deleteAdvanceInTransaction({ advanceId, user, ipAddress = null }) {
   const advance = db.prepare('SELECT * FROM trip_advances WHERE id = ?').get(advanceId);
   if (!advance) throw new Error('Không tìm thấy phiếu tạm ứng cần xóa');
 
-  if (isPeriodLocked(advance.advance_date)) {
-    throw new Error(`Kỳ kế toán tháng [${advance.advance_date.slice(0, 7)}] đã bị KHÓA SỔ. Không thể xóa.`);
-  }
+  assertPeriodOpen(advance.advance_date);
+  assertTripOpen(db.prepare('SELECT trip_date, is_locked FROM trips WHERE id=?').get(advance.trip_id));
+  assertAdvanceDeletable(advance);
 
   db.prepare('DELETE FROM trip_advances WHERE id = ?').run(advanceId);
 

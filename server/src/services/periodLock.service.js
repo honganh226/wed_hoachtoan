@@ -26,6 +26,31 @@ export function isPeriodLocked(dateOrMonth) {
   return !!(row && row.is_locked === 1);
 }
 
+export function assertPeriodOpen(date) {
+  if (isPeriodLocked(date)) {
+    throw Object.assign(Error(`Kỳ kế toán tháng ${date.slice(0, 7)} đã bị KHÓA SỔ.`), { status: 423 });
+  }
+}
+
+export function assertTripOpen(trip) {
+  if (trip?.is_locked) throw Object.assign(Error('Chuyến xe đã bị KHÓA SỔ.'), { status: 423 });
+  assertPeriodOpen(trip?.trip_date);
+}
+
+// Kiểm cả chứng từ bị xóa dây chuyền qua khóa ngoại, kể cả lần hoàn đã hủy.
+export function assertTripDocumentsOpen(trip) {
+  assertTripOpen(trip);
+  const dates = db.prepare(`
+    SELECT expense_date AS date FROM expenses WHERE trip_id=?
+    UNION SELECT advance_date FROM trip_advances WHERE trip_id=?
+    UNION SELECT settled_at FROM trip_advances WHERE trip_id=?
+    UNION SELECT advance_date FROM eir_advances WHERE trip_id=?
+    UNION SELECT refund_date FROM eir_refunds WHERE trip_id=? OR advance_id IN
+      (SELECT id FROM eir_advances WHERE trip_id=?)
+  `).all(trip.id, trip.id, trip.id, trip.id, trip.id, trip.id);
+  for (const { date } of dates) assertPeriodOpen(date);
+}
+
 /**
  * Lấy danh sách trạng thái khóa của tất cả các kỳ trong DB kèm các tháng có dữ liệu
  */

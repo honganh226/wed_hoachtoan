@@ -115,7 +115,7 @@ router.use(requireRole(USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT));
 router.get('/overview', (req, res) => {
   try {
     const period = req.query.period || 'month';
-    const result = excelMonthService.getExecutiveOverview({ period, start_date:req.query.start_date, end_date:req.query.end_date });
+    const result = excelMonthService.getExecutiveOverview({ period, year:req.query.year, start_date:req.query.start_date, end_date:req.query.end_date });
     return successResponse(res, result, 'Lấy tổng quan kinh doanh thành công');
   } catch (err) {
     return errorResponse(res, err.message, 500);
@@ -128,7 +128,7 @@ router.get('/overview', (req, res) => {
  */
 router.get('/financial-report', (req, res) => {
   try {
-    const fiscalYear = parseInt(req.query.year || '2026', 10) || 2026;
+    const fiscalYear = parseInt(req.query.year, 10) || Number(getVietnamTodayIso().slice(0, 4));
     const data = excelMonthService.getData();
     const rows = data.rows || [];
 
@@ -150,6 +150,7 @@ router.get('/financial-report', (req, res) => {
       let portAndHandlingCost = 0;
       let maintenanceAndMisc = 0;
       let cashCollected = 0;
+      let offsetTotal = 0;
       let arOutstanding = 0;
       let apOutstanding = 0;
 
@@ -187,13 +188,12 @@ router.get('/financial-report', (req, res) => {
         portAndHandlingCost += lift;
         maintenanceAndMisc += misc;
 
-        const rec = Number(r.received_amount ?? 0) + Number(r.offset_amount ?? 0);
-        const bal = Number(r.fare_balance_base ?? Math.max(0, rev - rec));
+        const rec = Number(r.received_amount ?? 0);
+        const offset = Number(r.offset_amount ?? 0);
         cashCollected += rec;
-        arOutstanding += bal;
-        if (r.is_subcontractor && !r.is_subcontractor_paid) {
-          apOutstanding += sub;
-        }
+        offsetTotal += offset;
+        arOutstanding += Math.max(0, rev - rec - offset);
+        if (r.is_subcontractor) apOutstanding += Math.max(0, sub - Number(r.sub_paid_amount ?? 0));
       });
 
       const totalCOGS = subcontractCost + fuelCost + tollAndRoadCost + portAndHandlingCost;
@@ -229,6 +229,7 @@ router.get('/financial-report', (req, res) => {
         netProfitAfter17,
         netMarginPct: totalRevenue > 0 ? Math.round((netProfit / totalRevenue) * 10000) / 100 : 0,
         cashCollected,
+        offsetTotal,
         arOutstanding,
         apOutstanding
       };
@@ -278,6 +279,7 @@ router.get('/financial-report', (req, res) => {
         netProfitAfter17: ms.netProfitAfter17,
         workingCapital: {
           cashCollected: ms.cashCollected,
+          offsetTotal: ms.offsetTotal,
           arOutstanding: ms.arOutstanding,
           apOutstanding: ms.apOutstanding
         }
@@ -427,7 +429,7 @@ router.post('/fuel-prices', (req, res) => {
     });
     return successResponse(res, result, 'Đã lưu đơn giá dầu theo ngày thành công');
   } catch (err) {
-    return errorResponse(res, err.message, 400);
+    return errorResponse(res, err.message, err.status === 423 ? 423 : 400);
   }
 });
 
@@ -444,7 +446,7 @@ router.delete('/fuel-prices/:applyDate', (req, res) => {
     });
     return successResponse(res, result, 'Đã xóa đơn giá dầu');
   } catch (err) {
-    return errorResponse(res, err.message, 400);
+    return errorResponse(res, err.message, err.status === 423 ? 423 : 400);
   }
 });
 
@@ -460,7 +462,7 @@ router.post('/eir-advances', (req, res) => {
     });
     return successResponse(res, created, 'Tạo khoản tiền phơi trả hộ thành công', 201);
   } catch (err) {
-    return errorResponse(res, err.message, 400);
+    return errorResponse(res, err.message, err.status === 423 ? 423 : 400);
   }
 });
 
@@ -473,7 +475,7 @@ router.put('/eir-advances/:id', (req, res) => {
     const updated = updateEirAdvance(req.params.id, req.body || {}, req.user?.username || 'system');
     return successResponse(res, updated, 'Cập nhật khoản tiền phơi / ngày hẹn thành công');
   } catch (err) {
-    return errorResponse(res, err.message, 400);
+    return errorResponse(res, err.message, err.status === 423 ? 423 : 400);
   }
 });
 
@@ -486,7 +488,7 @@ router.post(['/eir-advances/:id/refund', '/eir-advances/:id/refunds'], (req, res
     const updated = recordEirRefund(req.params.id, req.body || {}, req.user?.username || 'system');
     return successResponse(res, updated, 'Ghi nhận hoàn tiền phơi thành công');
   } catch (err) {
-    return errorResponse(res, err.message, 400);
+    return errorResponse(res, err.message, err.status === 423 ? 423 : 400);
   }
 });
 
@@ -499,7 +501,7 @@ router.post('/eir-refunds/:refundId/cancel', (req, res) => {
     const updated = cancelEirRefund(req.params.refundId, req.body || {}, req.user?.username || 'system');
     return successResponse(res, updated, 'Đã hủy giao dịch hoàn tiền phơi và khôi phục số dư');
   } catch (err) {
-    return errorResponse(res, err.message, 400);
+    return errorResponse(res, err.message, err.status === 423 ? 423 : 400);
   }
 });
 
@@ -512,7 +514,7 @@ router.post('/eir-advances/:id/correct-customer', (req, res) => {
     const updated = correctEirAdvanceCustomer(req.params.id, req.body || {}, req.user?.username || 'system');
     return successResponse(res, updated, 'Đã đính chính lịch sử chủ hàng của khoản tiền phơi');
   } catch (err) {
-    return errorResponse(res, err.message, 400);
+    return errorResponse(res, err.message, err.status === 423 ? 423 : 400);
   }
 });
 

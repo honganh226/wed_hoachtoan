@@ -86,7 +86,7 @@ router.get('/driver/:driverId', authenticateToken, async (req, res) => {
       }
     }
 
-    const drilldown = getDriverDrilldown({ driverId, startDate, endDate, month, year });
+    const drilldown = getDriverDrilldown({ driverId, user, startDate, endDate, month, year });
 
     return res.json({
       success: true,

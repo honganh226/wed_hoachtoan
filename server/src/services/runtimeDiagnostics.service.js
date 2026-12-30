@@ -1,3 +1,4 @@
+import { decodePathPart } from '../utils/apiPath.js';
 import { randomUUID } from 'node:crypto';
 
 // Infrastructure diagnosis only: never record URLs, tokens, bodies or business data.
@@ -7,7 +8,7 @@ export function startRuntimeDiagnostics({ app, getStatus, log = console.log, int
   let expected = Date.now() + intervalMs;
   let lastHealth = 0;
   app.use((req, res, next) => {
-    if (!['GET', 'HEAD'].includes(req.method) || !['/', '/api/v1/health', '/api/v1/health/live'].includes(req.path)) return next();
+    if (!['GET', 'HEAD'].includes(req.method) || !['/', '/api/v1/health', '/api/v1/health/live'].includes(decodePathPart(req.path).replace(/\/+$/, '').toLowerCase() || '/')) return next();
     res.setHeader('X-App-Instance', instance);
     const now = Date.now();
     const route = req.path === '/' ? 'shell' : 'health';

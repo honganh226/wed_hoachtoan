@@ -19,6 +19,7 @@ import { USER_ROLES, TRIP_STATUSES } from '../db/schema.js';
 import { db } from '../db/database.js';
 import { recordAuditLog, AUDIT_ACTIONS } from '../services/audit.service.js';
 import { isPeriodLocked } from '../services/periodLock.service.js';
+import { syncTripOverlay } from '../services/trip.service.js';
 import { invalidateExcelMonthCache } from '../services/excelMonthService.js';
 
 const router = Router();
@@ -149,19 +150,16 @@ router.post('/mark-paid', authenticateToken, requireRole(USER_ROLES.DIRECTOR, US
     const newCustomerPaid = isPaid ? 'DA_TT' : 'CHUA_TT';
     const now = new Date().toISOString();
 
-    db.prepare(`
-      UPDATE trips
-      SET status = ?, customer_payment_status = ?, updated_at = ?
-      WHERE id = ?
-    `).run(newStatus, newCustomerPaid, now, tripId);
-
-    // Đồng bộ lớp phủ dữ liệu giám đốc nếu chuyến đã có bản ghi ở đó
     const overlay = db.prepare("SELECT value FROM director_records WHERE entity = 'trips' AND record_id = ?").get(tripId);
-    if (overlay) {
-      const patch = JSON.parse(overlay.value);
-      patch.customer_payment_status = newCustomerPaid;
-      db.prepare("UPDATE director_records SET value = ? WHERE entity = 'trips' AND record_id = ?").run(JSON.stringify(patch), tripId);
+    const patch = overlay ? JSON.parse(overlay.value) : {};
+    if (trip.customer_payment_status === 'DOI_TRU' || patch.customer_payment_status === 'DOI_TRU' || patch.offset_amount > 0) {
+      return res.status(409).json({ success: false, error: 'Chuyến có đối trừ. Kiểm tra và điều chỉnh trong sổ công nợ trước.' });
     }
+    db.transaction(() => {
+      db.prepare('UPDATE trips SET status = ?, customer_payment_status = ?, updated_at = ? WHERE id = ?')
+        .run(newStatus, newCustomerPaid, now, tripId);
+      syncTripOverlay({ ...trip, status: newStatus, customer_payment_status: newCustomerPaid }, ['status'], true);
+    })();
     invalidateExcelMonthCache();
 
     // Ghi Audit Log

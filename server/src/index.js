@@ -1,3 +1,4 @@
+import { decodePathPart } from './utils/apiPath.js';
 /**
  * ============================================================
  * HỆ THỐNG QUẢN LÝ ĐIỀU VẬN CONTAINER - BACKEND API SERVER
@@ -131,10 +132,11 @@ if (process.env.NODE_ENV === 'production') {
 
 // Serve file upload (ảnh phơi container, chứng từ): Bắt buộc người dùng có phiên đăng nhập hợp lệ
 app.use('/uploads', (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); }, authenticateToken, (req, res, next) => {
-  if (!/^\/eir\/[^/]+\.(?:jpg|jpeg|png|webp)$/i.test(req.path)) return res.status(404).end();
+  const photoPath = decodePathPart(req.path).replace(/^\/eir\//i, '/eir/');
+  if (!/^\/eir\/[^/\\]+\.(?:jpg|jpeg|png|webp)$/i.test(photoPath)) return res.status(404).end();
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.user.role === 'AREA_MANAGER') {
-    const photo = db.prepare('SELECT area_id FROM trips WHERE eir_photo_url=?').get('/uploads' + req.path);
+    const photo = db.prepare('SELECT area_id FROM trips WHERE eir_photo_url=?').get('/uploads' + photoPath);
     if (!req.user.areaId || !photo || photo.area_id !== req.user.areaId) return res.status(403).end();
   }
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
@@ -179,7 +181,7 @@ const hasClientDist = fs.existsSync(CLIENT_DIST);
 
 // Never route sensitive filesystem-looking paths to the SPA.
 app.use((req, res, next) => {
-  if (/(^|\/)\.(?:git|env|npmrc)(?:[/.]|$)/i.test(req.path) || /\.(?:sqlite|db|pem|key|sql|log|map)$/i.test(req.path)) {
+  if (/(^|\/)\.(?:git|env|npmrc)(?:[/.]|$)/i.test(decodePathPart(req.path)) || /\.(?:sqlite|db|pem|key|sql|log|map)$/i.test(decodePathPart(req.path))) {
     return res.status(404).json({success:false,error:'Không tìm thấy tài nguyên.'});
   }
   next();
@@ -221,7 +223,7 @@ if (hasClientDist) {
   // SPA Fallback: Các route không phải API đều trả về index.html của React
   // Đặt no-cache cho index.html để khi cập nhật giao diện, trình duyệt từ xa luôn nhận bản mới nhất
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
+    if (/^\/(?:api|uploads)(?:\/|$)/i.test(decodePathPart(req.path))) {
       return next();
     }
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

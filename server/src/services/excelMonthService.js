@@ -26,6 +26,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { db } from '../db/database.js';
+import { summarizeTripAdvances } from './eirAdvance.service.js';
 import { overlayBusiness } from './directorData.service.js';
 import { legacyDemoIds } from './demoData.service.js';
 import { getVietnamTodayIso } from '../utils/tripFinancials.js';
@@ -169,7 +170,7 @@ export class ExcelMonthService {
         if (typeof rowObj.raw_B === 'number') {
           const dObj = xlsx.SSF.parse_date_code(rowObj.raw_B);
           let y = dObj.y;
-          if (y === 2025) {
+          if (y === 2025 && dObj.m === 1) {
             isTypo2025 = true;
             count2025++;
             y = 2026;
@@ -180,10 +181,10 @@ export class ExcelMonthService {
           const d = String(dObj.d).padStart(2, '0');
           normalizedDate = `${y}-${m}-${d}`;
         } else {
-          if (rawDateStr.includes('2025') || rawDateStr.includes('/25')) {
+          if (/^(2025-01-|\d{1,2}\/0?1\/(?:20)?25$)/.test(rawDateStr)) {
             isTypo2025 = true;
             count2025++;
-            normalizedDate = rawDateStr.replace('2025', '2026').replace('/25', '/26');
+            normalizedDate = rawDateStr.replace('2025', '2026').replace(/\/25$/, '/26');
           } else {
             count2026++;
             normalizedDate = rawDateStr;
@@ -683,7 +684,7 @@ export class ExcelMonthService {
           total_rows: adaptedDbTrips.length,
           total_revenue_vat_inc: adaptedDbTrips.reduce((s, r) => s + (r.cuoc_goc || 0), 0),
           count_2025_typos_normalized: 0,
-          count_2026_normal: adaptedDbTrips.length,
+          count_2026_normal: adaptedDbTrips.filter(r => this.getAccountingMonth(r).startsWith('2026-')).length,
           total_fuel_liters: adaptedDbTrips.reduce((s, r) => s + (r.dau_liters || 0), 0),
           total_toll_bot: adaptedDbTrips.reduce((s, r) => s + (r.tien_duong || 0), 0),
           total_subcontractor_cost: adaptedDbTrips.reduce((s, r) => s + (r.cuoc_ra || 0), 0),
@@ -814,24 +815,26 @@ export class ExcelMonthService {
    */
   getAccountingMonth(r) {
     const sheet = String(r?.source_sheet || '').trim();
-    const mMatch = sheet.match(/^T(\d{1,2})[-_]/i);
-    if (mMatch) {
-      return `2026-${String(parseInt(mMatch[1], 10)).padStart(2, '0')}`;
+    const match = sheet.match(/^T(0?[1-9]|1[0-2])[-_]\s*(?:(\d{4}|\d{2})(?!\d))?/i);
+    if (match) {
+      const year = match[2] || '2026';
+      return (year.length === 2 ? '20' + year : year) + '-' + match[1].padStart(2, '0');
     }
     const d = String(r?.trip_date || '').trim();
-    if (/^2025-01/.test(d)) return '2026-01';
-    if (/^\d{4}-\d{2}/.test(d)) return d.slice(0, 7);
-    return '';
+    if (r?.source_type === 'EXCEL' || String(r?.id || '').startsWith('T1-2026-')) {
+      if (/^2025-01/.test(d)) return '2026-01';
+      if (/^2027-07/.test(d)) return '2026-07';
+    }
+    return /^\d{4}-\d{2}/.test(d) ? d.slice(0, 7) : '';
   }
 
   matchesDateRange(r, start_date, end_date) {
     if (!start_date && !end_date) return true;
-    const fullMonthMatch = start_date && end_date && String(start_date).match(/^2026-(\d{2})-01$/);
-    if (fullMonthMatch) {
-      const m = fullMonthMatch[1];
-      const expectedLastDay = new Date(2026, parseInt(m, 10), 0).getDate();
-      if (end_date === `2026-${m}-${expectedLastDay}`) {
-        return this.getAccountingMonth(r) === `2026-${m}`;
+    if (start_date?.endsWith('-01') && end_date) {
+      const [year, month, day] = end_date.split('-').map(Number);
+      if (day === new Date(year, month, 0).getDate()) {
+        const ym = this.getAccountingMonth(r);
+        return ym >= start_date.slice(0, 7) && ym <= end_date.slice(0, 7);
       }
     }
     return (!start_date || r.trip_date >= start_date) && (!end_date || r.trip_date <= end_date);
@@ -844,8 +847,7 @@ export class ExcelMonthService {
     // 1. Phải thu theo khách hàng (Tách rõ: Công nợ cước, Công nợ tiền phơi trả hộ, Tổng phải thu)
     const customerMap = new Map();
 
-    rows.forEach(r => {
-      const cName = r.customer_name || 'Khách hàng chưa rõ';
+    function customer(cName) {
       if (!customerMap.has(cName)) {
         customerMap.set(cName, {
           customer_name: cName,
@@ -867,7 +869,12 @@ export class ExcelMonthService {
           trips: []
         });
       }
-      const c = customerMap.get(cName);
+      return customerMap.get(cName);
+    }
+
+    rows.forEach(r => {
+      const cName = r.customer_name || 'Khách hàng chưa rõ';
+      const c = customer(cName);
       c.trip_count += 1;
       c.total_revenue += r.cuoc_goc;
       c.total_revenue_pre_vat += r.cuoc_goc;
@@ -884,20 +891,20 @@ export class ExcelMonthService {
       const vatReconcile = 0; // Tương thích API cũ, không tạo nợ VAT
       const effectiveDue = balancePreVat;
 
-      const phoiAdvance = Number(r.phoi_total_advance || 0);
-      const phoiRefunded = Number(r.phoi_total_refunded || 0);
-      const phoiDue = Number(r.phoi_balance_due || 0);
-
       c.total_paid += received;
       c.total_offset += offset;
       c.balance_due += effectiveDue;
       c.vat_reconciliation_diff += vatReconcile;
-      c.phoi_total_advance += phoiAdvance;
-      c.phoi_total_refunded += phoiRefunded;
-      c.phoi_balance_due += phoiDue;
-      c.total_combined_due += (effectiveDue + phoiDue);
+      c.total_combined_due += effectiveDue;
 
-      c.trips.push({
+      const byOwner = new Map([[cName, []]]);
+      for (const advance of r.phoi_advances || []) {
+        const name = advance.customer_name?.trim();
+        const owner = !name || name === 'CHƯA RÕ CHỦ HÀNG' ? cName : name;
+        if (!byOwner.has(owner)) byOwner.set(owner, []);
+        byOwner.get(owner).push(advance);
+      }
+      const detail = {
         id: r.id,
         row_index: r.row_index,
         trip_date: r.trip_date,
@@ -922,19 +929,23 @@ export class ExcelMonthService {
         balance_pre_vat: balancePreVat,
         balance_with_vat: balanceWithVat,
         vat_reconciliation_diff: vatReconcile,
-        phoi_advances: r.phoi_advances || [],
-        phoi_total_advance: phoiAdvance,
-        phoi_total_refunded: phoiRefunded,
-        phoi_balance_due: phoiDue,
-        phoi_status: r.phoi_status || 'KHONG_PHAT_SINH',
-        phoi_status_label: r.phoi_status_label || 'Không phát sinh',
-        phoi_due_date: r.phoi_due_date || null,
-        phoi_reminder_status: r.phoi_reminder_status || 'NONE',
-        phoi_reminder_label: r.phoi_reminder_label || '',
-        phoi_is_completed: Boolean(r.phoi_is_completed),
-        total_combined_due: effectiveDue + phoiDue,
         notes: r.notes_r || r.payment_status_p
-      });
+      };
+      for (const [owner, advances] of byOwner) {
+        const account = customer(owner);
+        const phoi = summarizeTripAdvances(r.id, advances);
+        account.phoi_total_advance += phoi.phoi_total_advance;
+        account.phoi_total_refunded += phoi.phoi_total_refunded;
+        account.phoi_balance_due += phoi.phoi_balance_due;
+        account.total_combined_due += phoi.phoi_balance_due;
+        // Chủ phơi khác khách chịu cước chỉ nhận chi tiết phơi, không cộng thêm cuốc.
+        const line = owner === cName ? detail : {
+          id: r.id, row_index: r.row_index, trip_date: r.trip_date, route_name: r.route_name,
+          container_number: r.container_number, cuoc_goc: 0, cuoc_vao: 0, balance: 0,
+          received_amount: 0, offset_amount: 0, balance_pre_vat: 0, balance_with_vat: 0
+        };
+        account.trips.push({ ...line, ...phoi, total_combined_due: line.balance + phoi.phoi_balance_due });
+      }
     });
 
     const customerDebts = Array.from(customerMap.values()).sort((a, b) => (b.total_combined_due - a.total_combined_due) || (b.total_revenue_with_vat - a.total_revenue_with_vat));
@@ -1007,7 +1018,7 @@ export class ExcelMonthService {
     }
     data.rows.forEach(r => {
       const ym = this.getAccountingMonth(r);
-      if (ym && ym.startsWith('2026-')) {
+      if (ym && (!filter.start_date || ym.slice(0, 4) === filter.start_date.slice(0, 4))) {
         const mKey = ym.slice(5, 7);
         if (monthTripCounts[mKey] !== undefined) monthTripCounts[mKey] += 1;
       }
@@ -1114,22 +1125,24 @@ export class ExcelMonthService {
    */
   getExecutiveOverview(filter = { period: 'month' }) {
     const data = this.getData();
-    const debts = this.getDebtsData();
+    const debts = this.getDebtsData(filter);
     const { rows, groups } = data;
 
     // 1. Lọc tập cuốc theo phạm vi thời gian
     let filteredTrips = rows;
-    if (filter.period === 'today') {
+    const january = (filter.year || getVietnamTodayIso().slice(0, 4)) + '-01';
+    const hasRange = filter.start_date && filter.end_date;
+    if (hasRange) {
+      filteredTrips = rows.filter(r => this.matchesDateRange(r, filter.start_date, filter.end_date));
+    } else if (filter.period === 'today') {
       const today = getVietnamTodayIso();
       filteredTrips = rows.filter(r => r.trip_date === today);
     } else if (filter.period === 'day_09') {
-      filteredTrips = rows.filter(r => r.trip_date === '2026-01-09');
+      filteredTrips = rows.filter(r => r.trip_date === january + '-09');
     } else if (filter.period === 'day_08') {
-      filteredTrips = rows.filter(r => r.trip_date === '2026-01-08');
+      filteredTrips = rows.filter(r => r.trip_date === january + '-08');
     } else if (filter.period === 'january' || filter.period === 'month') {
-      filteredTrips = rows.filter(r => r.trip_date.startsWith('2026-01'));
-    } else if (filter.start_date && filter.end_date) {
-      filteredTrips = rows.filter(r => this.matchesDateRange(r, filter.start_date, filter.end_date));
+      filteredTrips = rows.filter(r => this.getAccountingMonth(r) === january);
     }
 
     if (filter.area && filter.area !== 'ALL') {
@@ -1348,7 +1361,7 @@ export class ExcelMonthService {
       : 'Chưa trừ lương (Đã tính đủ chi phí công ty và tiền dầu theo ngày chạy)';
 
     return {
-      period_label: filter.period === 'january' || filter.period === 'month' ? 'Tháng 01/2026 (Chuẩn bảng kê)' : (filter.period || 'Phạm vi lọc'),
+      period_label: hasRange ? filter.start_date + ' – ' + filter.end_date : filter.period === 'january' || filter.period === 'month' ? 'Tháng 01/' + january.slice(0, 4) + ' (Chuẩn bảng kê)' : (filter.period || 'Phạm vi lọc'),
       kpis: {
         trips_count: filteredTrips.length,
         journeys_count: journeysCount,

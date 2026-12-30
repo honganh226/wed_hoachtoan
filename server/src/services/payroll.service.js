@@ -20,6 +20,7 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
+import { activeTrips, cancelledIds } from './tripLedger.js';
 import { db } from '../db/database.js';
 function configuredSalary(driverId, month) {
   try { return db.prepare('SELECT amount FROM salary_settings WHERE driver_id=? AND effective_month<=? ORDER BY effective_month DESC LIMIT 1').get(driverId,month); } catch { return null; }
@@ -37,9 +38,10 @@ import { getVietnamTodayIso } from '../utils/tripFinancials.js';
  */
 export function getPayrollSummary({ periodMonth = null, user = null } = {}) {
   // Xác định tháng mặc định nếu không truyền
+  const area = user?.role === USER_ROLES.AREA_MANAGER ? [user.areaId || null] : [];
   let targetMonth = periodMonth;
   if (!targetMonth) {
-    const latestTrip = db.prepare(`SELECT SUBSTR(trip_date, 1, 7) as month FROM trips ORDER BY trip_date DESC LIMIT 1`).get();
+    const latestTrip = db.prepare(`SELECT SUBSTR(trip_date, 1, 7) as month FROM ${activeTrips} ${area.length ? 'WHERE area_id = ?' : ''} ORDER BY trip_date DESC LIMIT 1`).get(...area);
     targetMonth = latestTrip?.month || getVietnamTodayIso().slice(0, 7);
   }
 
@@ -55,9 +57,9 @@ export function getPayrollSummary({ periodMonth = null, user = null } = {}) {
   if (user && user.role === USER_ROLES.DRIVER) {
     driverQuery += ` AND (d.user_id = ? OR d.full_name = ?)`;
     driverParams.push(user.userId || user.id, user.fullName || user.username);
-  } else if (user && user.role === USER_ROLES.AREA_MANAGER && user.areaId) {
+  } else if (area.length) {
     driverQuery += ` AND d.area_id = ?`;
-    driverParams.push(user.areaId);
+    driverParams.push(...area);
   }
 
   driverQuery += ` ORDER BY d.full_name ASC`;
@@ -77,16 +79,16 @@ export function getPayrollSummary({ periodMonth = null, user = null } = {}) {
     // 1. Tính tổng lương chuyến và lấy danh sách cuốc xe trong tháng
     const trips = db.prepare(`
       SELECT id, trip_code, trip_date, vehicle_plate, route_name, customer_name,
-             driver_salary, total_revenue AS total_revenue_with_vat, trip_revenue AS total_revenue, status, customer_payment_status, eir_status, eir_paid_status, eir_photo_url
-      FROM trips
-      WHERE driver_id = ? AND trip_date LIKE ?
+             driver_salary, total_revenue AS total_revenue_with_vat, trip_revenue AS total_revenue, status, customer_payment_status, eir_status, eir_paid_status, eir_photo_url, cash_received
+      FROM ${activeTrips}
+      WHERE driver_id = ? AND trip_date LIKE ? ${area.length ? 'AND area_id = ?' : ''}
       ORDER BY trip_date ASC, trip_code ASC
-    `).all(drv.id, `${targetMonth}%`);
+    `).all(drv.id, `${targetMonth}%`, ...area);
 
     const tripSalarySum = trips.reduce((sum, t) => sum + toVndInteger(t.driver_salary), 0);
     const tripsCount = trips.length;
     const driverRevenueSum = trips.reduce((sum, t) => sum + toVndInteger(t.total_revenue), 0);
-    const driverCollectedSum = trips.reduce((sum, t) => sum + (t.status === 'PAID' || ['DA_TT', 'TUOI'].includes(t.customer_payment_status) ? toVndInteger(t.total_revenue) : 0), 0);
+    const driverCollectedSum = trips.reduce((sum, t) => sum + toVndInteger(t.cash_received), 0);
 
     // 2. Lấy cấu hình Khoản Động Viên & Lương Cứng Override trong tháng
     const incentiveRec = db.prepare(`
@@ -109,8 +111,10 @@ export function getPayrollSummary({ periodMonth = null, user = null } = {}) {
       SELECT id, trip_id, advance_date, advance_amount, settled_amount, balance_amount, status, notes
       FROM trip_advances
       WHERE driver_id = ? AND advance_date LIKE ?
+        AND (trip_id IS NULL OR trip_id NOT IN (${cancelledIds}))
+        ${area.length ? 'AND trip_id IN (SELECT id FROM trips WHERE area_id = ?)' : ''}
       ORDER BY advance_date ASC
-    `).all(drv.id, `${targetMonth}%`);
+    `).all(drv.id, `${targetMonth}%`, ...area);
 
     // Khấu trừ tạm ứng: tổng số tiền quỹ đã xuất tạm ứng chưa hoàn trả
     const totalAdvanceGiven = advances.reduce((sum, a) => sum + toVndInteger(a.advance_amount), 0);

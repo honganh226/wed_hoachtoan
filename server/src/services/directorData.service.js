@@ -1,3 +1,4 @@
+import { assertAdvanceDeletable } from './advance.service.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { db } from '../db/database.js';
 import { excelMonthService, invalidateExcelMonthCache } from './excelMonthService.js';
@@ -7,7 +8,7 @@ import { legacyDemoIds } from './demoData.service.js';
 import { calculateFareBreakdown, calculateFuelCost, calculateTripFinancials, normalizeContainerType, toIntVnd } from '../utils/tripFinancials.js';
 import { getFuelPriceMap } from './fuelPrice.service.js';
 import { getAdvancesForTripMap, summarizeTripAdvances } from './eirAdvance.service.js';
-import { isPeriodLocked } from './periodLock.service.js';
+import { assertPeriodOpen, assertTripOpen, assertTripDocumentsOpen, isPeriodLocked } from './periodLock.service.js';
 import { COMPACT_HISTORY_FORMAT, compactDirectorHistory } from '../utils/directorHistory.js';
 import { expenseSourceComponent, preserveTripExpenseBase, syncTripExpenseComponent } from './expenseComponents.service.js';
 
@@ -226,7 +227,6 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason='',{hist
  if(id&&!old)throw Error('Không tìm thấy dữ liệu');
  if(old&&version(old)!==expectedVersion){const e=Error('Dữ liệu đã được sửa ở nơi khác. Tải lại trước khi sửa tiếp.');e.status=409;throw e;}
  const clean=validate(c,{...(old||{}),...values});const now=new Date().toISOString();
- assertEntityNotLocked(entity, old, clean);
  if(c.business){
    // Đồng bộ cuoc_goc và cuoc_vao (cả hai đều là cước gốc chưa VAT)
    if(values.cuoc_goc !== undefined && values.cuoc_vao === undefined) clean.cuoc_vao = clean.cuoc_goc;
@@ -249,6 +249,7 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason='',{hist
  }
  try {
  db.transaction(()=>{
+  assertEntityNotLocked(entity, old, clean);
   if (entity === 'expenses') {
     if (old?.source_component) preserveTripExpenseBase(old.trip_id, old.source_component, user, now);
     if (clean.source_component && (clean.trip_id !== old?.trip_id || clean.source_component !== old?.source_component)) {
@@ -261,7 +262,16 @@ export function saveEntity(entity,id,values,expectedVersion,user,reason='',{hist
    if(Number(clean.received_amount||0)+Number(clean.offset_amount||0)>fare.cuoc_goc)throw Error('Tiền thu và đối trừ vượt cước gốc (khách không trả VAT)');
    if(Number(clean.sub_paid_amount||0)>clean.cuoc_ra)throw Error('Tiền trả nhà xe vượt cước ra');
    const dbTrip=db.prepare('SELECT * FROM trips WHERE id=?').get(id);
-   if(dbTrip)updateTrip({tripId:id,updateData:{trip_date:clean.trip_date,customer_name:clean.customer_name,route_name:clean.route_name,vehicle_plate:clean.vehicle_plate,driver_name:clean.driver_name,base_revenue:fare.cuoc_goc,trip_revenue:fare.cuoc_goc,lift_on_location:clean.lift_on_location,lift_on_fee:clean.lift_on_fee,lift_off_location:clean.lift_off_location,lift_off_fee:clean.lift_off_fee,subcontractor_cost:clean.cuoc_ra,toll_fee:clean.tien_duong,port_fee:clean.port_fee,parking_fee:clean.parking_fee,handling_fee:clean.handling_fee,meal_allowance:clean.meal_allowance,other_costs:clean.other_costs,fuel_liters:clean.dau_liters,customer_payment_status:clean.customer_payment_status,subcontractor_payment_status:clean.subcontractor_payment_status,payment_terms:clean.payment_terms,notes:clean.notes_r,phoi_customer_sync_mode:values.phoi_customer_sync_mode,sync_open_advances_customer:values.sync_open_advances_customer},user,reason});
+   if (dbTrip && old) {
+     assertTripOpen(dbTrip);
+     const columns = { cuoc_goc:'base_revenue', cuoc_vao:'base_revenue', cuoc_ra:'subcontractor_cost',
+       tien_duong:'toll_fee', dau_liters:'fuel_liters', notes_r:'notes' };
+     const updateData = { phoi_customer_sync_mode:values.phoi_customer_sync_mode, sync_open_advances_customer:values.sync_open_advances_customer };
+     for (const key of Object.keys(clean)) {
+       if (Object.hasOwn(values, key)) updateData[columns[key] || key] = clean[key];
+     }
+     updateTrip({tripId:id,updateData,user,reason});
+   }
    db.prepare('INSERT INTO director_records(entity,record_id,value) VALUES(?,?,?) ON CONFLICT(entity,record_id) DO UPDATE SET value=excluded.value').run(entity,id,JSON.stringify(clean));
   }else{
    if(entity==='legacy_trips'){clean.total_revenue=clean.trip_revenue;clean.source_type='LEGACY_TEST';if(clean.driver_id)clean.driver_name=db.prepare('SELECT full_name FROM drivers WHERE id=?').get(clean.driver_id).full_name;if(clean.vehicle_id)clean.vehicle_plate=db.prepare('SELECT plate_number FROM vehicles WHERE id=?').get(clean.vehicle_id).plate_number;}
@@ -440,6 +450,10 @@ export function deleteEntity(entity, id, user, reason = '', expectedVersion = nu
   let fullSnapshot = null;
 
   db.transaction(() => {
+    assertEntityNotLocked(entity, old);
+    if (entity === 'trips' || entity === 'legacy_trips') {
+      assertTripDocumentsOpen(db.prepare('SELECT id, trip_date, is_locked FROM trips WHERE id=?').get(id) || old);
+    }
     if (c.business && entity === 'trips') {
       // 1. Kiểm tra khóa sổ kỳ kế toán
       const tripMonth = (old.trip_date || '').slice(0, 7);
@@ -597,6 +611,9 @@ export function deleteEntity(entity, id, user, reason = '', expectedVersion = nu
         }
       } else {
         if (entity === 'eir_advances') {
+          for (const row of db.prepare('SELECT refund_date FROM eir_refunds WHERE advance_id=?').all(id)) {
+            assertPeriodOpen(row.refund_date);
+          }
           const hasRefund = db.prepare("SELECT 1 FROM eir_refunds WHERE advance_id = ? AND status = 'ACTIVE' LIMIT 1").get(id);
           if (hasRefund) {
             const err = new Error('Khoản phơi đã có giao dịch hoàn tiền thực tế. Cần hủy giao dịch hoàn tiền trước.');
@@ -608,11 +625,7 @@ export function deleteEntity(entity, id, user, reason = '', expectedVersion = nu
           actionResult = 'DELETED';
           impactMessage = 'Đã xóa khoản tạm ứng phơi thành công.';
         } else if (entity === 'advances') {
-          if (Number(old.settled_amount || 0) > 0 || old.status === 'SETTLED') {
-            const err = new Error('Phiếu tạm ứng đã quyết toán chi phí thực tế. Không thể xóa.');
-            err.status = 400;
-            throw err;
-          }
+          assertAdvanceDeletable(old);
           db.prepare('DELETE FROM trip_advances WHERE id = ?').run(id);
           actionResult = 'DELETED';
           impactMessage = 'Đã xóa phiếu tạm ứng thành công.';
@@ -720,7 +733,6 @@ export function undoChange(historyId, user) {
   }
   const now = new Date().toISOString();
   // Hoàn tác cũng là sửa dữ liệu: tôn trọng khóa sổ (25/11/2026)
-  assertEntityNotLocked(h.entity, before, after);
   if (h.entity === 'trips') {
     for (const row of [before, after]) {
       if (row?.trip_date && isPeriodLocked(String(row.trip_date))) {
@@ -734,6 +746,10 @@ export function undoChange(historyId, user) {
   let message = 'Đã hoàn tác thay đổi thành công';
 
   db.transaction(() => {
+    assertEntityNotLocked(h.entity, before, after);
+    if (h.entity === 'trips' && after?.is_deleted && after.action !== 'CANCELLED') {
+      for (const row of before?._raw_expenses || []) assertPeriodOpen(row.expense_date);
+    }
     // 1. Hoàn tác một thao tác XÓA / HỦY (after.is_deleted === true)
     if (after?.is_deleted) {
       if (!before) {

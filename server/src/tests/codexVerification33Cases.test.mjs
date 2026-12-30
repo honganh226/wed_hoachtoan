@@ -1079,10 +1079,11 @@ try {
       let failPatch = true;
       let patches = 0;
       let routeRuns = 0;
+      let mainSaved = false; // 30/12/2026: Supabase thật trả dòng main sau khi đã ghi
 
       globalThis.fetch = async (url, opts = {}) => {
         if (String(url).startsWith('https://mock-durable.invalid')) {
-          if (opts.method === 'GET') return Response.json([]);
+          if (opts.method === 'GET') return Response.json(mainSaved && String(url).includes('id=eq.main&select=revision') ? [{ revision: 1 }] : []);
           // Từ 28/11/2026 mỗi lần ghi gửi một dòng delta:<revision> (POST) thay vì PATCH cả bản main
           if (opts.method === 'POST' && String(JSON.parse(opts.body).id).startsWith('delta:')) {
             patches++;
@@ -1090,7 +1091,7 @@ try {
               ? new Response('mock failed', { status: 500 })
               : Response.json([{ id: JSON.parse(opts.body).id }]);
           }
-          if (opts.method === 'POST') return Response.json([{ revision: 1 }]);
+          if (opts.method === 'POST') { mainSaved = true; return Response.json([{ revision: 1 }]); }
           if (opts.method === 'PATCH') {
             patches++;
             return failPatch

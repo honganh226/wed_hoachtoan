@@ -1,3 +1,4 @@
+import { assertPeriodOpen, assertTripOpen } from './periodLock.service.js';
 /**
  * Service quản lý Tiền phơi trả hộ chủ hàng, Hoàn tiền phơi & Nhắc việc đến hạn (EIR Advance Service)
  * Quy tắc (Codex Plan 28/10/2026):
@@ -13,6 +14,12 @@ import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { toIntVnd, getVietnamTodayIso, evaluateEirAdvanceState, isValidCalendarDate } from '../utils/tripFinancials.js';
 import { invalidateExcelMonthCache } from './excelMonthService.js';
+
+function assertAdvanceOpen(tripId, date) {
+  assertPeriodOpen(date);
+  // Chuyến từ Excel có thể chưa có dòng trong trips.
+  assertTripOpen(db.prepare('SELECT trip_date, is_locked FROM trips WHERE id=?').get(String(tripId)));
+}
 
 function recalculateAdvanceTotals(advanceId, actor = 'system') {
   const advance = db.prepare('SELECT * FROM eir_advances WHERE id = ?').get(advanceId);
@@ -68,11 +75,7 @@ export function syncTripEirStatus(tripId, nowIso = new Date().toISOString()) {
   const anyRefunded = financialAdvances.some((a) => toIntVnd(a.refunded_amount) > 0);
   const eirPaidStatus = allCompleted ? 'DA_TT' : anyRefunded ? 'HOAN_MOT_PHAN' : 'CHUA_TT';
 
-  try {
-    db.prepare('UPDATE trips SET eir_paid_status = ?, updated_at = ? WHERE id = ?').run(eirPaidStatus, nowIso, String(tripId));
-  } catch (_e) {
-    // tripId might be an Excel row ID like T1-26-R10, which is not in trips table
-  }
+  db.prepare('UPDATE trips SET eir_paid_status = ?, updated_at = ? WHERE id = ?').run(eirPaidStatus, nowIso, String(tripId));
 }
 
 export function getAdvanceById(advanceId) {
@@ -267,6 +270,7 @@ export function createEirAdvance({
   const finalNotes = String(notes || reference_note || phoi_reference_note || '').trim() || null;
 
   const tx = db.transaction(() => {
+    assertAdvanceOpen(trip_id, advDate);
     db.prepare(`
       INSERT INTO eir_advances (
         id, trip_id, customer_name, advance_amount, advance_date,
@@ -336,48 +340,50 @@ export function createEirAdvance({
 }
 
 export function updateEirAdvance(advanceId, payload = {}, actor = 'system') {
-  const existing = db.prepare('SELECT * FROM eir_advances WHERE id = ?').get(advanceId);
-  if (!existing) throw new Error('Không tìm thấy khoản tiền phơi trả hộ.');
-
-  const nowIso = new Date().toISOString();
-  const nextAmount = payload.advance_amount !== undefined ? Math.max(0, toIntVnd(payload.advance_amount)) : toIntVnd(existing.advance_amount);
-  if (nextAmount < toIntVnd(existing.refunded_amount)) {
-    throw new Error(`Số tiền trả hộ (${nextAmount.toLocaleString('vi-VN')}đ) không được nhỏ hơn số tiền đã hoàn (${toIntVnd(existing.refunded_amount).toLocaleString('vi-VN')}đ).`);
-  }
-
-  let nextDueDate = existing.due_date;
-  if (payload.due_date !== undefined) {
-    const rawDue = payload.due_date ? String(payload.due_date).trim() : null;
-    if (rawDue) {
-      if (!isValidCalendarDate(rawDue)) {
-        throw new Error(`Ngày hẹn hoàn tiền không hợp lệ trong lịch thực tế: ${rawDue}`);
-      }
-      nextDueDate = rawDue;
-    } else {
-      nextDueDate = null;
-    }
-  }
-
-  let nextAdvDate = existing.advance_date;
-  if (payload.advance_date) {
-    const rawAdv = String(payload.advance_date).trim().slice(0, 10);
-    if (!isValidCalendarDate(rawAdv)) {
-      throw new Error(`Ngày trả hộ không hợp lệ trong lịch thực tế: ${rawAdv}`);
-    }
-    nextAdvDate = rawAdv;
-  }
-
-  const inputRef = payload.reference_code ?? payload.reference_note ?? payload.phoi_reference_note;
-  const inputNotes = payload.notes ?? payload.reference_note ?? payload.phoi_reference_note;
-
-  const nextRef = inputRef !== undefined ? (String(inputRef || '').trim() || null) : existing.reference_code;
-  const nextNotes = inputNotes !== undefined ? (String(inputNotes || '').trim() || null) : existing.notes;
-
-  const nextTermType = payload.payment_term_type !== undefined
-    ? String(payload.payment_term_type).toUpperCase()
-    : (nextDueDate ? 'HEN_NGAY' : existing.payment_term_type);
-
   const tx = db.transaction(() => {
+    const existing = db.prepare('SELECT * FROM eir_advances WHERE id = ?').get(advanceId);
+    if (!existing) throw new Error('Không tìm thấy khoản tiền phơi trả hộ.');
+
+    const nowIso = new Date().toISOString();
+    const nextAmount = payload.advance_amount !== undefined ? Math.max(0, toIntVnd(payload.advance_amount)) : toIntVnd(existing.advance_amount);
+    if (nextAmount < toIntVnd(existing.refunded_amount)) {
+      throw new Error(`Số tiền trả hộ (${nextAmount.toLocaleString('vi-VN')}đ) không được nhỏ hơn số tiền đã hoàn (${toIntVnd(existing.refunded_amount).toLocaleString('vi-VN')}đ).`);
+    }
+
+    let nextDueDate = existing.due_date;
+    if (payload.due_date !== undefined) {
+      const rawDue = payload.due_date ? String(payload.due_date).trim() : null;
+      if (rawDue) {
+        if (!isValidCalendarDate(rawDue)) {
+          throw new Error(`Ngày hẹn hoàn tiền không hợp lệ trong lịch thực tế: ${rawDue}`);
+        }
+        nextDueDate = rawDue;
+      } else {
+        nextDueDate = null;
+      }
+    }
+
+    let nextAdvDate = existing.advance_date;
+    if (payload.advance_date) {
+      const rawAdv = String(payload.advance_date).trim().slice(0, 10);
+      if (!isValidCalendarDate(rawAdv)) {
+        throw new Error(`Ngày trả hộ không hợp lệ trong lịch thực tế: ${rawAdv}`);
+      }
+      nextAdvDate = rawAdv;
+    }
+
+    const inputRef = payload.reference_code ?? payload.reference_note ?? payload.phoi_reference_note;
+    const inputNotes = payload.notes ?? payload.reference_note ?? payload.phoi_reference_note;
+
+    const nextRef = inputRef !== undefined ? (String(inputRef || '').trim() || null) : existing.reference_code;
+    const nextNotes = inputNotes !== undefined ? (String(inputNotes || '').trim() || null) : existing.notes;
+
+    const nextTermType = payload.payment_term_type !== undefined
+      ? String(payload.payment_term_type).toUpperCase()
+      : (nextDueDate ? 'HEN_NGAY' : existing.payment_term_type);
+
+    assertAdvanceOpen(existing.trip_id, existing.advance_date);
+    assertPeriodOpen(nextAdvDate);
     db.prepare(`
       UPDATE eir_advances
       SET advance_amount = ?,
@@ -426,6 +432,8 @@ export function recordEirRefund(advanceId, { refund_amount, refund_date, is_tuoi
     const existing = db.prepare('SELECT * FROM eir_advances WHERE id = ?').get(advanceId);
     if (!existing) throw new Error('Không tìm thấy khoản tiền phơi trả hộ cần hoàn.');
 
+    // Cho phép hoàn muộn cho chuyến đã khóa, chỉ xét kỳ của lần hoàn.
+    assertPeriodOpen(refDate);
     const balanceDue = Math.max(0, toIntVnd(existing.advance_amount) - toIntVnd(existing.refunded_amount));
     if (balanceDue <= 0) {
       throw new Error('Khoản tiền phơi này đã được hoàn đủ, không còn số dư cần thu.');
@@ -488,18 +496,19 @@ export function recordEirRefund(advanceId, { refund_amount, refund_date, is_tuoi
 }
 
 export function cancelEirRefund(refundId, { reason = '' } = {}, actor = 'system') {
-  const refund = db.prepare('SELECT * FROM eir_refunds WHERE id = ?').get(refundId);
-  if (!refund) throw new Error('Không tìm thấy giao dịch hoàn tiền phơi.');
-  if (refund.status === 'CANCELLED') {
-    throw new Error('Giao dịch hoàn tiền phơi này đã bị hủy trước đó.');
-  }
-  const cleanReason = String(reason || '').trim();
-  if (!cleanReason) {
-    throw new Error('Bắt buộc nhập lý do khi hủy giao dịch hoàn tiền phơi.');
-  }
-
-  const nowIso = new Date().toISOString();
   const tx = db.transaction(() => {
+    const refund = db.prepare('SELECT * FROM eir_refunds WHERE id = ?').get(refundId);
+    if (!refund) throw new Error('Không tìm thấy giao dịch hoàn tiền phơi.');
+    if (refund.status === 'CANCELLED') {
+      throw new Error('Giao dịch hoàn tiền phơi này đã bị hủy trước đó.');
+    }
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) {
+      throw new Error('Bắt buộc nhập lý do khi hủy giao dịch hoàn tiền phơi.');
+    }
+
+    const nowIso = new Date().toISOString();
+    assertPeriodOpen(refund.refund_date);
     db.prepare(`
       UPDATE eir_refunds
       SET status = 'CANCELLED',
@@ -525,11 +534,12 @@ export function cancelEirRefund(refundId, { reason = '' } = {}, actor = 'system'
     );
 
     recalculateAdvanceTotals(refund.advance_id, actor);
+    return refund.advance_id;
   });
 
-  tx();
+  const advanceId = tx();
   invalidateExcelMonthCache();
-  return getAdvanceById(refund.advance_id);
+  return getAdvanceById(advanceId);
 }
 
 /**
@@ -537,19 +547,20 @@ export function cancelEirRefund(refundId, { reason = '' } = {}, actor = 'system'
  * Bắt buộc có lý do rõ ràng, không tự đổi theo thao tác sửa chuyến thông thường.
  */
 export function correctEirAdvanceCustomer(advanceId, { customer_name, reason = '' } = {}, actor = 'system') {
-  const existing = db.prepare('SELECT * FROM eir_advances WHERE id = ?').get(advanceId);
-  if (!existing) throw new Error('Không tìm thấy khoản tiền phơi trả hộ.');
-  const cleanCustomer = String(customer_name || '').trim();
-  if (!cleanCustomer) {
-    throw new Error('Bắt buộc nhập tên chủ hàng mới cần đính chính.');
-  }
-  const cleanReason = String(reason || '').trim();
-  if (!cleanReason) {
-    throw new Error('Bắt buộc nhập lý do khi đính chính lịch sử chủ hàng của khoản tiền phơi.');
-  }
-
-  const nowIso = new Date().toISOString();
   const tx = db.transaction(() => {
+    const existing = db.prepare('SELECT * FROM eir_advances WHERE id = ?').get(advanceId);
+    if (!existing) throw new Error('Không tìm thấy khoản tiền phơi trả hộ.');
+    const cleanCustomer = String(customer_name || '').trim();
+    if (!cleanCustomer) {
+      throw new Error('Bắt buộc nhập tên chủ hàng mới cần đính chính.');
+    }
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) {
+      throw new Error('Bắt buộc nhập lý do khi đính chính lịch sử chủ hàng của khoản tiền phơi.');
+    }
+
+    const nowIso = new Date().toISOString();
+    assertAdvanceOpen(existing.trip_id, existing.advance_date);
     db.prepare(`
       UPDATE eir_advances
       SET customer_name = ?, updated_at = ?

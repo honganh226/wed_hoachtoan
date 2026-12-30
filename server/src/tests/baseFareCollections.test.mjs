@@ -21,6 +21,8 @@ const { getPayrollSummary } = await import('../services/payroll.service.js');
 const { answerDirector } = await import('../services/directorAssistant.core.js');
 const { computeAggregateMetrics, calculateFareBreakdown } = await import('../../../client/src/utils/tripFinancials.js');
 
+// 30/12/2026: báo cáo đọc thêm lớp phủ giám đốc; bảng này luôn có khi máy chủ chạy thật.
+db.exec('CREATE TABLE IF NOT EXISTS director_records(entity TEXT NOT NULL, record_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(entity, record_id))');
 const now = '2099-01-01T00:00:00.000Z';
 db.prepare('INSERT INTO drivers(id,full_name,kpi_target,created_at,updated_at) VALUES(?,?,?,?,?)')
   .run('base-fare-driver', 'TEST BASE FARE', 4000000, now, now);
@@ -31,6 +33,8 @@ for (const [id, status, paid] of [['unpaid', 'COMPLETED', 'CHUA_TT'], ['paid', '
   insert.run(id, id, '2099-01-10', 'TEST CUSTOMER', 'base-fare-driver', 'TEST-PLATE', 'TEST ROUTE',
     1000000, 80000, 1080000, 100000, status, paid, now, now);
 }
+// Đã thu cước chỉ tính theo customer_payment_status, không theo status PAID.
+db.prepare("UPDATE trips SET customer_payment_status='DA_TT' WHERE id='paid'").run();
 after(() => { db.close(); fs.rmSync(temp, { recursive: true, force: true }); });
 
 // Chuyến 'eir-paid' chỉ đã thanh toán PHƠI (eir_paid_status), chưa thu CƯỚC (customer_payment_status CHUA_TT).

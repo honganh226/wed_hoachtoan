@@ -1,3 +1,4 @@
+import { decodePathPart } from '../utils/apiPath.js';
 import jwt from 'jsonwebtoken';
 import { errorResponse } from '../utils/response.js';
 import { db } from '../db/database.js';
@@ -13,7 +14,7 @@ export function authenticateToken(req, res, next) {
   let token = typeof authHeader === 'string' && /^Bearer\s+\S+$/i.test(authHeader) ? authHeader.split(/\s+/)[1] : null;
 
   // Hỗ trợ token qua query string (cho các tác vụ tải file trực tiếp từ trình duyệt)
-  const requestPath = (req.originalUrl || req.url || '').split('?')[0];
+  const requestPath = decodePathPart((req.originalUrl || req.url || '').split('?')[0]).replace(/\/+$/, '').toLowerCase();
   const allowsQueryToken = req.method === 'GET' && (
     requestPath === '/api/v1/pl/events' ||
     /^\/api\/v1\/backup\/download\/[^/]+$/.test(requestPath) ||

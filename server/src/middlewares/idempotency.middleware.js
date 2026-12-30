@@ -1,3 +1,4 @@
+import { apiPath } from '../utils/apiPath.js';
 import { createHash } from 'node:crypto';
 import { db } from '../db/database.js';
 import { authenticateToken } from './auth.middleware.js';
@@ -26,14 +27,14 @@ try {
 } catch (_) {}
 
 function getRequiredRolesForMutation(pathStr) {
-  if (/\/business\/group\/[^/]+\/allocate(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR];
-  if (/\/excel\/batches\/[^/]+\/rollback(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR];
-  if (/\/period-lock\/unlock(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR];
-  if (/\/manage(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR];
-  if (/\/business(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT];
-  if (/\/period-lock(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT];
-  if (/\/excel(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USER_ROLES.AREA_MANAGER];
-  if (/\/trips(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USER_ROLES.AREA_MANAGER];
+  if (/^\/business\/group\/[^/]+\/allocate(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR];
+  if (/^\/excel\/batches\/[^/]+\/rollback(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR];
+  if (/^\/period-lock\/unlock(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR];
+  if (/^\/manage(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR];
+  if (/^\/business(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT];
+  if (/^\/period-lock(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT];
+  if (/^\/excel(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USER_ROLES.AREA_MANAGER];
+  if (/^\/trips(\/|$)/.test(pathStr)) return [USER_ROLES.DIRECTOR, USER_ROLES.ACCOUNTANT, USER_ROLES.AREA_MANAGER];
   return null;
 }
 
@@ -43,13 +44,13 @@ export function idempotentWrites(req, res, next) {
     return next();
   }
 
-  const fullPath = (req.originalUrl || req.path || '').split('?')[0];
+  const fullPath = apiPath(req);
   // Không áp dụng cache phản hồi cho các endpoint xác thực công khai hoặc xem trước file
   if (
-    /\/auth(\/|$)/.test(fullPath) ||
-    /\/health(\/|$)/.test(fullPath) ||
-    /\/info(\/|$)/.test(fullPath) ||
-    /\/excel\/preview(\/|$)/.test(fullPath)
+    /^\/auth(\/|$)/.test(fullPath) ||
+    /^\/health(\/|$)/.test(fullPath) ||
+    /^\/info(\/|$)/.test(fullPath) ||
+    /^\/excel\/preview(\/|$)/.test(fullPath)
   ) {
     return next();
   }
@@ -91,7 +92,7 @@ export function idempotentWrites(req, res, next) {
       return errorResponse(res, 'Danh tính người dùng không hợp lệ.', 401);
     }
 
-    const normalizedPath = fullPath.replace(/\/eir-advances\/([^/]+)\/refunds$/, '/eir-advances/$1/refund');
+    const normalizedPath = '/api/v1' + fullPath.replace(/\/eir-advances\/([^/]+)\/refunds$/, '/eir-advances/$1/refund');
     const requestIdKey = createHash('sha256')
       .update(`${verifiedIdentity}|${req.method}|${normalizedPath}|${requestId}`)
       .digest('hex');
