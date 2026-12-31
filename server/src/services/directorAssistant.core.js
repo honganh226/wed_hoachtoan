@@ -198,6 +198,16 @@ function metricsFor(rows,groups,allRows){
   missing_financial_data:missing
  };
 }
+// Tên chuyến cho người đọc: ngày, khách, tuyến, xe. Không in mã nội bộ của chuyến ra màn hình.
+const viDate=d=>/^\d{4}-\d{2}-\d{2}/.test(d||'')?`${d.slice(8,10)}/${d.slice(5,7)}/${d.slice(0,4)}`:'Chưa có ngày';
+const tripVehicle=r=>r.is_subcontractor?`xe ngoài${r.subcontractor_name?' '+r.subcontractor_name:''}`:r.vehicle_plate?`xe ${r.vehicle_plate}`:'chưa ghi xe';
+const tripShort=r=>`${viDate(r.trip_date)} · ${r.customer_name||'Chưa ghi khách'} · ${tripVehicle(r)}`;
+const tripFull=r=>[viDate(r.trip_date),r.customer_name||'Chưa ghi khách',r.route_name,tripVehicle(r),r.container_number&&`cont ${r.container_number}`].filter(Boolean).join(' · ');
+function groupTitle(g,rows){
+ const own=rows.filter(r=>g.trips.includes(r.id)),dates=unique(own.map(r=>r.trip_date)).sort(),names=unique(own.map(r=>r.customer_name));
+ const when=dates.length?viDate(dates[0])+(dates.length>1?` đến ${viDate(dates.at(-1))}`:''):'Chưa có ngày';
+ return `Nhóm ${g.trips.length} cuốc chung chi phí · ${when} · ${names.slice(0,2).join(', ')||'Chưa ghi khách'}${names.length>2?` và ${names.length-2} khách khác`:''}`;
+}
 function link(label,kind,value,period,entity=null){return {label,target:{kind,...(kind==='trip'?{id:value}:value?{query:value}:{}),period,entity}};}
 const note='Chênh lệch tạm tính chưa trừ lương; cước vào gốc là chưa VAT (+8% VAT, khoản trừ 17% là quy tắc tính nội bộ, không phải lãi ròng).';
 export function answerDirector({message,viewContext={},previous={},choice=null,data,now=new Date()}){
@@ -216,11 +226,12 @@ export function answerDirector({message,viewContext={},previous={},choice=null,d
  }
  if(intent==='write_refusal'){response.reply='Trợ lý chỉ tra cứu và phân tích. Bạn có thể dùng mục Dữ liệu & chỉnh sửa để thay đổi thông tin và kiểm tra trước khi lưu.';response.sources=[link('Mở dữ liệu & chỉnh sửa','trips',null,period)];return {response,state};}
  if(resolved.clarification){response.type='clarification';response.clarification=resolved.clarification;response.reply=resolved.clarification.question;return {response,state};}
- if(intent==='trip'&&!state.entity){response.type='clarification';response.reply='Bạn muốn xem cuốc nào? Chọn một cuốc hoặc nhập mã/số thứ tự cuốc.';response.clarification={question:'Một số cuốc trong dữ liệu:',options:data.rows.filter(r=>inPeriod(r,period)).slice(0,5).map(r=>({label:`${r.id} · ${r.customer_name}`,message:`Chi tiết cuốc ${r.id}`,choice:{kind:'trip',value:r.id}}))};return {response,state};}
+ if(intent==='trip'&&!state.entity){response.type='clarification';response.reply='Bạn muốn xem cuốc nào? Chọn một cuốc hoặc nhập mã/số thứ tự cuốc.';response.clarification={question:'Một số cuốc trong dữ liệu:',options:data.rows.filter(r=>inPeriod(r,period)).slice(0,5).map(r=>({label:tripFull(r),message:r.trip_date?`Chi tiết cuốc ngày ${viDate(r.trip_date)}`:'Chi tiết cuốc này',choice:{kind:'trip',value:r.id}}))};return {response,state};}
  if(intent==='clarify'){response.type='clarification';response.reply='Tôi chưa xác định được chỉ tiêu bạn muốn xem. Bạn có thể hỏi về doanh thu, chi phí, lãi tạm tính, xe, tài xế hoặc công nợ.';response.clarification={question:'Bạn muốn xem nội dung nào?',options:[{label:'Tổng kết kỳ',message:'Tổng kết kỳ'},{label:'Cuốc đang lỗ',message:'Cuốc nào đang lỗ?'},{label:'Công nợ',message:'Công nợ khách hàng'}]};return {response,state};}
  const rows=data.rows.filter(r=>inPeriod(r,period)&&filterEntity(r,state.entity));
  const metrics=metricsFor(rows,data.groups,data.rows);response.metrics=metrics;
- const prefix=`Phạm vi: ${period.label}${state.entity?' · '+state.entity.value:''}.`;
+ const pickedTrip=state.entity?.kind==='trip'?data.rows.find(r=>r.id===state.entity.value):null;
+ const prefix=`Phạm vi: ${period.label}${state.entity&&!pickedTrip?' · '+state.entity.value:''}.`;
  if(!rows.length){response.type='no_data';response.reply=prefix+'\nChưa có dữ liệu ghi nhận trong phạm vi này; chưa đủ cơ sở kết luận doanh thu, chi phí hoặc lãi bằng 0.';const months=unique(data.rows.map(r=>r.trip_date?.slice(0,7))).sort();response.clarification={question:'Dữ liệu hiện có ở các kỳ sau:',options:months.slice(-6).map(m=>({label:m,message:`Tổng kết tháng ${Number(m.slice(5))}/${m.slice(0,4)}`}))};return {response,state};}
  if(/tien dau|chi phi dau|gia dau/.test(text)){
   if(metrics.missing_fuel_price_trips > 0 && metrics.fuel_cost === 0){
@@ -255,9 +266,13 @@ export function answerDirector({message,viewContext={},previous={},choice=null,d
  }else if(intent==='losses'){
   const losses=rows.filter(r=>{const m17=rowMarginAfter17(r);return typeof m17==='number'&&m17<0;}).sort((a,b)=>rowMarginAfter17(a)-rowMarginAfter17(b));
   const ids=new Set(rows.map(r=>r.id));const lossGroups=data.groups.filter(g=>g.trips.every(id=>ids.has(id))&&(typeof g.group_margin_after_deduction==='number'?g.group_margin_after_deduction<0:(typeof g.group_margin==='number'&&g.group_margin<0)));
-  response.items=losses.slice(0,10).map(r=>({id:r.id,date:r.trip_date,customer:r.customer_name,profit:rowMarginAfter17(r),margin_after_deduction_17:rowMarginAfter17(r),profit_before_deduction:rowProfitBeforeDeduction(r),incomplete_fuel:isRowFuelMissing(r)}));response.metrics.loss_trips=losses.length;response.metrics.loss_groups=lossGroups.length;
-  response.reply=prefix+`\nCó ${losses.length} cuốc đủ cơ sở đang có chênh lệch tạm tính sau trừ 17% (chưa trừ lương) âm và ${lossGroups.length} nhóm có chênh lệch âm.`+(losses.length?'\n'+response.items.map(r=>`${r.id} · ${r.customer}: chênh lệch sau trừ 17% ${money(r.profit)}${r.incomplete_fuel?' (chưa đủ giá dầu)':''} (Đối chiếu trước trừ 17%: ${show(r.profit_before_deduction)}).`).join('\n'):'\nKhông tự coi cuốc chưa phân bổ chi phí hoặc thiếu cơ sở là có lãi hoặc không lỗ.');
-  response.sources=[...losses.slice(0,8).map(r=>link(r.id,'trip',r.id,period)),...lossGroups.slice(0,3).map(g=>link(g.group_key,'group',g.group_key,period))];
+  const groupLoss=g=>typeof g.group_margin_after_deduction==='number'?g.group_margin_after_deduction:g.group_margin;
+  const byId=new Map(losses.map(r=>[r.id,r]));
+  response.items=losses.slice(0,10).map(r=>({id:r.id,date:r.trip_date,customer:r.customer_name,route:r.route_name,vehicle:tripVehicle(r),profit:rowMarginAfter17(r),margin_after_deduction_17:rowMarginAfter17(r),profit_before_deduction:rowProfitBeforeDeduction(r),incomplete_fuel:isRowFuelMissing(r)}));response.metrics.loss_trips=losses.length;response.metrics.loss_groups=lossGroups.length;
+  const intro=`\nCó ${losses.length} cuốc đủ cơ sở đang lỗ và ${lossGroups.length} nhóm cuốc chung chi phí đang lỗ. Số lỗ là chênh lệch tạm tính sau trừ 17% bị âm, chưa trừ lương.`;
+  const loss=v=>`lỗ ${money(Math.abs(v))}`;
+  response.reply=prefix+intro+(losses.length?(losses.length>response.items.length?`\n${response.items.length} cuốc lỗ nhiều nhất:`:'')+'\n'+response.items.map((item,i)=>{const r=byId.get(item.id);return `${i+1}. ${tripFull(r)}: ${loss(item.profit)}${item.incomplete_fuel?' (chưa đủ giá dầu)':''}. Cước sau trừ 17% ${show(rowCuocSauTru17(r))}, chi phí ${show(rowCompanyCost(r))}.`;}).join('\n'):'\nKhông tự coi cuốc chưa phân bổ chi phí hoặc thiếu cơ sở là có lãi hoặc không lỗ.')+(lossGroups.length?'\nNhóm cuốc chung chi phí:\n'+lossGroups.slice(0,3).map(g=>`- ${groupTitle(g,data.rows)}: ${loss(groupLoss(g))}.`).join('\n')+(lossGroups.length>3?`\n(còn ${lossGroups.length-3} nhóm khác)`:''):'');
+  response.sources=[...response.items.map(item=>link(`${tripShort(byId.get(item.id))} · ${loss(item.profit)}`,'trip',item.id,period)),...lossGroups.slice(0,3).map(g=>{const title=groupTitle(g,data.rows),source=link(`${title} · ${loss(groupLoss(g))}`,'group',g.group_key,period);source.target.title=title;return source;})];
  }else if(['vehicles','drivers'].includes(intent)){
   const driver=intent==='drivers',key=driver?'driver_name':'vehicle_plate';
   const validRows=rows.filter(r=>!r.is_subcontractor&&(!driver||knownDriver(r.driver_name)));
@@ -273,9 +288,9 @@ export function answerDirector({message,viewContext={},previous={},choice=null,d
   response.reply=prefix+'\n'+brief;
   const lossCount=rows.filter(r=>{const m17=rowMarginAfter17(r);return typeof m17==='number'&&m17<0;}).length;
   if(intent==='briefing')response.reply+=`\nĐã thu ${show(metrics.received)}, đối trừ ${show(metrics.offset)}, còn phải thu cước (cước gốc, khách không trả VAT) ${show(metrics.receivable_due)} (tiền phơi chưa hoàn ${show(metrics.phoi_due)}); còn phải trả nhà xe ${show(metrics.payable_due)}.\nDầu cấp ${new Intl.NumberFormat('vi-VN').format(metrics.fuel_liters)} lít (tiền dầu đã quy đổi ${show(metrics.fuel_cost)}${metrics.missing_fuel_price_trips>0?`, còn ${metrics.missing_fuel_price_trips} cuốc chưa nhập giá dầu`:''}).\nCần chú ý: ${metrics.unallocated_groups} nhóm chưa phân bổ chi phí; ${lossCount} cuốc đủ cơ sở có chênh lệch sau trừ 17% âm.`;
-  if(intent==='trip'&&rows.length===1){const r=rows[0];const m17=rowMarginAfter17(r);const fuelWarn=isRowFuelMissing(r)?` [chưa đủ giá dầu ngày ${r.trip_date} cho ${number(r.dau_liters??r.fuel_liters)}L — chưa hoàn chỉnh]`:r.allocation_status==='UNALLOCATED'?' [nhóm chi phí gộp chưa phân bổ — chưa hoàn chỉnh]':'';response.reply=`${prefix}\n${r.id} · ${r.customer_name} · ${r.route_name}.\nCước vào gốc (chưa VAT) ${show(rowCuocGoc(r))}, VAT 8% ${show(rowVat8(r))}, cước có VAT ${show(rowCuocCoVat(r))}, khoản trừ 17% nội bộ ${show(rowKhoanTru17(r))}, cước sau trừ 17% ${show(rowCuocSauTru17(r))}, chi phí công ty ${show(rowCompanyCost(r))}, chênh lệch tạm tính sau trừ 17% (chưa trừ lương) ${show(m17)}${fuelWarn} (Đối chiếu chênh lệch trước khoản trừ 17%: ${show(rowProfitBeforeDeduction(r))}).`;}
+  if(intent==='trip'&&rows.length===1){const r=rows[0];const m17=rowMarginAfter17(r);const fuelWarn=isRowFuelMissing(r)?` [chưa đủ giá dầu ngày ${r.trip_date} cho ${number(r.dau_liters??r.fuel_liters)}L — chưa hoàn chỉnh]`:r.allocation_status==='UNALLOCATED'?' [nhóm chi phí gộp chưa phân bổ — chưa hoàn chỉnh]':'';response.reply=`${prefix}\n${tripFull(r)}.\nCước vào gốc (chưa VAT) ${show(rowCuocGoc(r))}, VAT 8% ${show(rowVat8(r))}, cước có VAT ${show(rowCuocCoVat(r))}, khoản trừ 17% nội bộ ${show(rowKhoanTru17(r))}, cước sau trừ 17% ${show(rowCuocSauTru17(r))}, chi phí công ty ${show(rowCompanyCost(r))}, chênh lệch tạm tính sau trừ 17% (chưa trừ lương) ${show(m17)}${fuelWarn} (Đối chiếu chênh lệch trước khoản trừ 17%: ${show(rowProfitBeforeDeduction(r))}).`;}
   if(intent==='customer_trips'||intent==='vehicle')response.items=rows.slice(0,10).map(r=>({id:r.id,date:r.trip_date,customer:r.customer_name,revenue:rowCuocGoc(r),revenue_after_deduction:rowCuocSauTru17(r),profit:rowMarginAfter17(r),margin_after_deduction_17:rowMarginAfter17(r),profit_before_deduction:rowProfitBeforeDeduction(r),incomplete_fuel:isRowFuelMissing(r)}));
-  response.sources=intent==='trip'&&rows.length===1?[link('Xem chi tiết cuốc','trip',rows[0].id,period)]:response.items.length?response.items.slice(0,8).map(r=>link(`${r.date} · ${r.id}`,'trip',r.id,period)):[link('Đối chiếu các cuốc','trips',state.entity?.value,period),link('Xem công nợ khách','customer',null,period)];
+  response.sources=intent==='trip'&&rows.length===1?[link('Xem chi tiết cuốc','trip',rows[0].id,period)]:response.items.length?rows.slice(0,8).map(r=>link(`${viDate(r.trip_date)} · ${[r.customer_name,r.route_name].filter(Boolean).join(' · ')||'Chưa ghi khách'} · ${tripVehicle(r)}`,'trip',r.id,period)):[link('Đối chiếu các cuốc','trips',state.entity?.value,period),link('Xem công nợ khách','customer',null,period)];
  }
  for(const source of response.sources)if(!source.target.entity&&state.entity)source.target.entity=state.entity;
  response.reply+='\n'+response.notes.join('\n');

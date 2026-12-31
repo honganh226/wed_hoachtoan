@@ -32,6 +32,8 @@ async function request(path, method = 'GET', body, requestId = null) {
 export default function DataManagementView({ assistantFocus, onAssistantFocusConsumed, onAssistantContext }) {
   const opKeyRef = useRef({ sig: null, key: null });
   const [assistantPeriod, setAssistantPeriod] = useState(null), [assistantEntity, setAssistantEntity] = useState(null);
+  // Nhóm cuốc chung chi phí mở từ trợ lý: lọc theo mã nhóm nhưng chỉ hiện tên đọc được.
+  const [assistantGroup, setAssistantGroup] = useState(null);
   const [meta, setMeta] = useState(null), [entity, setEntity] = useState('trips'), [rows, setRows] = useState([]), [query, setQuery] = useState(''), [editing, setEditing] = useState(null), [draft, setDraft] = useState({}), [reason, setReason] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false), [history, setHistory] = useState(null);
   const [deleting, setDeleting] = useState(null), [deleteReason, setDeleteReason] = useState('');
   const [showResetConfirm, setShowResetConfirm] = useState(false), [resetReason, setResetReason] = useState('');
@@ -60,7 +62,9 @@ export default function DataManagementView({ assistantFocus, onAssistantFocusCon
   useEffect(() => {
     if (!assistantFocus) return;
     setEntity('trips');
-    setQuery(assistantFocus.query || assistantFocus.id || '');
+    const isGroup = assistantFocus.kind === 'group' && assistantFocus.query;
+    setAssistantGroup(isGroup ? { key: assistantFocus.query, title: assistantFocus.title || 'Nhóm cuốc chung chi phí' } : null);
+    setQuery(isGroup ? '' : assistantFocus.query || assistantFocus.id || '');
     setAssistantPeriod(assistantFocus.period || null);
     setAssistantEntity(assistantFocus.entity || null);
     onAssistantFocusConsumed?.();
@@ -79,7 +83,7 @@ export default function DataManagementView({ assistantFocus, onAssistantFocusCon
   }, [entity, assistantPeriod, assistantEntity, query, rows, onAssistantContext]);
 
   const config = meta?.entities.find(e => e.key === entity);
-  const shown = rows.filter(r => entity !== 'trips' || !assistantPeriod || assistantPeriod.all || (r.trip_date >= assistantPeriod.startDate && r.trip_date <= assistantPeriod.endDate)).filter(r => JSON.stringify(r).toLocaleLowerCase('vi').includes(query.toLocaleLowerCase('vi')));
+  const shown = rows.filter(r => entity !== 'trips' || !assistantPeriod || assistantPeriod.all || (r.trip_date >= assistantPeriod.startDate && r.trip_date <= assistantPeriod.endDate)).filter(r => entity !== 'trips' || !assistantGroup || r.group_id === assistantGroup.key).filter(r => JSON.stringify(r).toLocaleLowerCase('vi').includes(query.toLocaleLowerCase('vi')));
 
   function open(row) {
     if (!config) return;
@@ -342,12 +346,19 @@ export default function DataManagementView({ assistantFocus, onAssistantFocusCon
       {assistantPeriod && !assistantPeriod.all && (
         <div className="text-xs bg-blue-50 p-2 rounded-lg">
           Phạm vi từ trợ lý: {assistantPeriod.startDate} đến {assistantPeriod.endDate}.{' '}
-          <button className="underline" onClick={() => { setAssistantPeriod(null); setAssistantEntity(null); setQuery(''); }}>Xem toàn bộ</button>
+          <button className="underline" onClick={() => { setAssistantPeriod(null); setAssistantEntity(null); setAssistantGroup(null); setQuery(''); }}>Xem toàn bộ</button>
+        </div>
+      )}
+
+      {assistantGroup && entity === 'trips' && (
+        <div data-testid="assistant-group-filter" className="text-xs bg-blue-50 p-2 rounded-lg">
+          Đang xem: {assistantGroup.title}.{' '}
+          <button type="button" className="underline" onClick={() => setAssistantGroup(null)}>Bỏ lọc nhóm</button>
         </div>
       )}
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <select aria-label="Loại dữ liệu" className="border rounded-lg p-2 min-w-0 bg-white" value={entity} onChange={e => { setEntity(e.target.value); setQuery(''); setHistory(null); setDeleting(null); }}>
+        <select aria-label="Loại dữ liệu" className="border rounded-lg p-2 min-w-0 bg-white" value={entity} onChange={e => { setEntity(e.target.value); setAssistantGroup(null); setQuery(''); setHistory(null); setDeleting(null); }}>
           {(meta?.entities || []).map(e => <option key={e.key} value={e.key}>{e.label}</option>)}
         </select>
         <input aria-label="Tìm dữ liệu" placeholder="Tìm tên khách, tuyến, biển số…" value={query} onChange={e => { setQuery(e.target.value); setAssistantEntity(null); }} className="border rounded-lg p-2 min-w-0" />

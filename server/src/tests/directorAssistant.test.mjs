@@ -90,6 +90,23 @@ assert.equal(lossCheck.items.length,1);
 assert.equal(lossCheck.items[0].id,'T-LOSS-AFTER-17');
 assert.equal(lossCheck.items[0].profit,-536000);
 assert.equal(lossCheck.items[0].profit_before_deduction,500000);
+// Người dùng không được thấy mã nội bộ (UUID, GROUP-...): phải thấy ngày, khách, tuyến, xe, tiền lỗ.
+{
+ const uuid=n=>`7fd55d95-eebd-4f2b-8c93-${String(n).padStart(12,'0')}`,key='GROUP-bfea50ba6212-T2-2026-14-15';
+ const base={...b06Data.rows[0],route_name:'HẢI PHÒNG - LẠCH HUYỆN'};
+ const rows=[...Array.from({length:12},(_,i)=>({...base,id:uuid(i+1),stt:i+1,direct_cost:9500000+i*100000,is_subcontractor:i===11,subcontractor_name:i===11?'NHÀ XE THỬ':'',vehicle_plate:i===11?'':base.vehicle_plate})),
+  ...[98,99].map((n,i)=>({...base,id:uuid(n),stt:n,trip_date:`2026-01-1${4+i}`,customer_name:'KHÁCH NHÓM',group_id:key,is_grouped:true,allocation_status:'UNALLOCATED',chenh_lech_sau_tru_17:null,trip_profit:null}))];
+ const groups=[{group_key:key,trips:[uuid(98),uuid(99)],allocation_mode:'UNALLOCATED',shared_costs:[],group_margin:-500000,group_margin_after_deduction:-700000}];
+ const ask=(message,extra={})=>answerDirector({message,viewContext:january,data:{rows,groups},now,...extra}).response;
+ const raw=/[0-9a-f]{8}-[0-9a-f]{4}-|GROUP-/i;
+ const visible=r=>[r.reply,...r.sources.map(x=>x.label),...(r.clarification?.options||[]).flatMap(o=>[o.label,o.message]),...r.sources.map(x=>x.target.title||'')].join('\n');
+ const losses=ask('Cuốc nào đang lỗ?');
+ for(const r of [losses,ask('Chi tiết khách KHÁCH A'),ask('Chi tiết cuốc'),ask('Chi tiết cuốc này',{choice:{kind:'trip',value:uuid(1)}}),ask('Xe 15H-111.11 mang lại bao nhiêu tiền?')])assert.doesNotMatch(visible(r),raw);
+ assert.equal(losses.metrics.loss_trips,12);assert.equal(losses.items.length,10);assert.equal(losses.sources.length,11);
+ assert.equal(losses.sources[0].target.id,uuid(12));assert.equal(losses.sources[0].label,'10/01/2026 · KHÁCH A · xe ngoài NHÀ XE THỬ · lỗ 1.636.000 đ');
+ assert.match(losses.reply,/1\. 10\/01\/2026 · KHÁCH A · HẢI PHÒNG - LẠCH HUYỆN · xe ngoài NHÀ XE THỬ.*: lỗ 1\.636\.000 đ\. Cước sau trừ 17% 8\.964\.000 đ, chi phí 10\.600\.000 đ\./);
+ const g=losses.sources.at(-1);assert.equal(g.target.query,key);assert.equal(g.target.title,'Nhóm 2 cuốc chung chi phí · 14/01/2026 đến 15/01/2026 · KHÁCH NHÓM');assert.equal(g.label,g.target.title+' · lỗ 700.000 đ');
+}
 // 2. Vehicle ranking by margin after 17% & fuel cost
 const rankCheck=answerDirector({message:'Xếp hạng xe theo lãi',viewContext:january,data:{groups:[],rows:b06Data.rows.slice(1,3)},now}).response;
 assert.equal(rankCheck.items.length,2);
