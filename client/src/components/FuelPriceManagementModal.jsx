@@ -19,6 +19,16 @@ import { todayInVietnam } from '../utils/businessDate.js';
 import { formatVnd } from '../data/unifiedBusinessData.js';
 
 import { useModalEscape } from '../hooks/useModalEscape.js';
+
+function yesterdayInVietnam() {
+  const [year, month, day] = todayInVietnam().split('-').map(Number);
+  const utcDate = new Date(Date.UTC(year, month - 1, day - 1));
+  const y = utcDate.getUTCFullYear();
+  const m = String(utcDate.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(utcDate.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
   const [prices, setPrices] = useState([]);
   const [history, setHistory] = useState([]);
@@ -265,17 +275,17 @@ export default function FuelPriceManagementModal({ isOpen, onClose, onSaved }) {
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setApplyDate('2026-01-08')}
+                  onClick={() => setApplyDate(todayInVietnam())}
                   className="px-2 py-1 bg-white border border-sky-200 rounded text-[10px] font-semibold text-sky-800 hover:bg-sky-100"
                 >
-                  Chọn nhanh 08/01/2026
+                  Hôm nay
                 </button>
                 <button
                   type="button"
-                  onClick={() => setApplyDate('2026-01-09')}
+                  onClick={() => setApplyDate(yesterdayInVietnam())}
                   className="px-2 py-1 bg-white border border-sky-200 rounded text-[10px] font-semibold text-sky-800 hover:bg-sky-100"
                 >
-                  Chọn nhanh 09/01/2026
+                  Hôm qua
                 </button>
               </div>
 

@@ -15,6 +15,8 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { formatVnd } from '../data/unifiedBusinessData';
+import { useReportPeriod } from '../utils/useReportPeriod.js';
+import { getYearPeriodRange } from '../utils/reportYear.js';
 import { todayInVietnam } from '../utils/businessDate.js';
 import { fetchBusinessDebtsApi, fetchEirRemindersApi } from '../services/api.js';
 import PhoiRefundModal from './PhoiRefundModal.jsx';
@@ -27,52 +29,32 @@ import CustomerTermsForm from './CustomerTermsForm.jsx';
 import TripDueDateCell from './TripDueDateCell.jsx';
 
 const MONTHS_LIST = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
-const QUARTERS_LIST = [
-  { key: 'q_1', label: 'Quý 1', start: '2026-01-01', end: '2026-03-31' },
-  { key: 'q_2', label: 'Quý 2', start: '2026-04-01', end: '2026-06-30' },
-  { key: 'q_3', label: 'Quý 3', start: '2026-07-01', end: '2026-09-30' },
-  { key: 'q_4', label: 'Quý 4', start: '2026-10-01', end: '2026-12-31' }
-];
+const QUARTERS_LIST = [1, 2, 3, 4].map(q => ({ key: `q_${q}`, label: `Quý ${q}` }));
 
 // Ánh xạ kỳ thời gian sang khoảng ngày YYYY-MM-DD
-function getPeriodRange(filterKey, customStart, customEnd, exactDate) {
-  if (filterKey === 'month') return { start_date: '2026-01-01', end_date: '2026-01-31' };
-  if (filterKey && filterKey.startsWith('month_')) {
-    const m = filterKey.slice(6);
-    const lastDay = new Date(2026, parseInt(m, 10), 0).getDate();
-    return { start_date: `2026-${m}-01`, end_date: `2026-${m}-${String(lastDay).padStart(2, '0')}` };
-  }
-  if (filterKey && filterKey.startsWith('q_')) {
-    const qObj = QUARTERS_LIST.find((q) => q.key === filterKey);
-    if (qObj) return { start_date: qObj.start, end_date: qObj.end };
-  }
+function getPeriodRange(filterKey, customStart, customEnd, exactDate, year) {
   if (filterKey === 'single_day') {
-    const d = exactDate || customStart || '2026-01-09';
+    const d = exactDate || customStart || todayInVietnam();
     return { start_date: d, end_date: d };
   }
-  if (filterKey === 'day_09') return { start_date: '2026-01-09', end_date: '2026-01-09' };
-  if (filterKey === 'day_08') return { start_date: '2026-01-08', end_date: '2026-01-08' };
   if (filterKey === 'range') {
-    const s = customStart || '2026-01-01';
+    const s = customStart || todayInVietnam().slice(0, 4) + '-01-01';
     const e = customEnd || s;
     return s <= e ? { start_date: s, end_date: e } : { start_date: e, end_date: s };
   }
-  return {}; // 'all'
+  return getYearPeriodRange(filterKey, year);
 }
 
-function getPeriodDisplayLabel(filterKey, customStart, customEnd, exactDate) {
-  if (filterKey === 'all') return 'Toàn bộ năm 2026 (T1–T12)';
-  if (filterKey === 'month') return 'Tháng 01/2026';
+function getPeriodDisplayLabel(filterKey, customStart, customEnd, exactDate, year) {
+  if (filterKey === 'all') return 'Tất cả các năm';
   if (filterKey && filterKey.startsWith('month_')) {
-    return `Tháng ${filterKey.slice(6)}/2026`;
+    return `Tháng ${filterKey.slice(6)}/${year}`;
   }
   if (filterKey && filterKey.startsWith('q_')) {
     const qObj = QUARTERS_LIST.find((q) => q.key === filterKey);
-    return qObj ? `${qObj.label}/2026` : 'Theo quý';
+    return qObj ? `${qObj.label}/${year}` : 'Theo quý';
   }
   if (filterKey === 'single_day') return `Ngày ${exactDate || customStart}`;
-  if (filterKey === 'day_09') return 'Ngày 09/01/2026';
-  if (filterKey === 'day_08') return 'Ngày 08/01/2026';
   if (filterKey === 'range') return `Từ ${customStart} đến ${customEnd}`;
   return 'Toàn bộ kỳ';
 }
@@ -174,11 +156,14 @@ export default function DirectorDebtsView({
   const activeTab = isSecretary ? 'phoi_advances' : selectedTab;
 
   // 2. Bộ lọc kỳ thời gian (Toàn bộ, T1..T12, Quý 1..4, Ngày cụ thể, Khoảng ngày)
-  const [dateFilter, setDateFilter] = useState('all'); // 'all' | 'month_01'..'month_12' | 'q_1'..'q_4' | 'single_day' | 'range'
-  const [exactDate, setExactDate] = useState('2026-01-09');
-  const [rangeStart, setRangeStart] = useState('2026-01-01');
+  const [exactDate, setExactDate] = useState(todayInVietnam);
+  const [rangeStart, setRangeStart] = useState(() => todayInVietnam().slice(0, 4) + '-01-01');
   const [rangeEnd, setRangeEnd] = useState(todayInVietnam);
   const [periodStatsCache, setPeriodStatsCache] = useState(null);
+  const monthCounts = periodStatsCache?.year_month_trip_counts;
+  const { year, years, setYear, dateFilter, setDateFilter } = useReportPeriod(monthCounts);
+  // Năm chỉ đổi kỳ khi đang chọn tháng/quý; kỳ khác thì đổi năm không phải tải lại
+  const periodYear = /^(month|q)_/.test(dateFilter) ? year : '';
 
   // 3. Tìm kiếm và lọc trạng thái
   const [searchQuery, setSearchQuery] = useState('');
@@ -210,9 +195,9 @@ export default function DirectorDebtsView({
   const requestSeqRef = useRef(0);
 
   const currentPeriodKey = useMemo(() => {
-    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate);
-    return `${dateFilter}:${range.start_date || 'ALL'}:${range.end_date || 'ALL'}`;
-  }, [dateFilter, rangeStart, rangeEnd, exactDate]);
+    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate, periodYear);
+    return `${periodYear}:${dateFilter}:${range.start_date || 'ALL'}:${range.end_date || 'ALL'}`;
+  }, [dateFilter, rangeStart, rangeEnd, exactDate, periodYear]);
 
   // Tải dữ liệu công nợ và tiền phơi từ backend (tách biệt lỗi để không gộp chung)
   const loadDebts = useCallback(async () => {
@@ -222,7 +207,7 @@ export default function DirectorDebtsView({
     setEirLoading(true);
     setEirError(null);
 
-    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate);
+    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate, periodYear);
 
     try {
       if (isSecretary) {
@@ -280,7 +265,7 @@ export default function DirectorDebtsView({
         setEirLoading(false);
       }
     }
-  }, [dateFilter, rangeStart, rangeEnd, exactDate, currentPeriodKey, isSecretary]);
+  }, [dateFilter, rangeStart, rangeEnd, exactDate, periodYear, currentPeriodKey, isSecretary]);
 
   // Hàm thử lại tải riêng tiền phơi khi API phơi gặp sự cố
   const retryLoadEir = useCallback(async () => {
@@ -331,11 +316,11 @@ export default function DirectorDebtsView({
 
   // Cập nhật ngữ cảnh cho Trợ lý theo chuẩn startDate/endDate/all
   useEffect(() => {
-    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate);
-    const label = getPeriodDisplayLabel(dateFilter, rangeStart, rangeEnd, exactDate);
+    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate, periodYear);
+    const label = getPeriodDisplayLabel(dateFilter, rangeStart, rangeEnd, exactDate, periodYear);
     const period =
       dateFilter === 'all'
-        ? { startDate: null, endDate: null, all: true, kind: 'all', label: 'Toàn bộ' }
+        ? { startDate: null, endDate: null, all: true, kind: 'all', label }
         : { startDate: range.start_date || null, endDate: range.end_date || null, kind: dateFilter, label };
 
     const q = searchQuery.trim().toLowerCase();
@@ -347,7 +332,7 @@ export default function DirectorDebtsView({
       period,
       entity
     });
-  }, [activeTab, dateFilter, rangeStart, rangeEnd, exactDate, searchQuery, onAssistantContext]);
+  }, [activeTab, dateFilter, rangeStart, rangeEnd, exactDate, periodYear, searchQuery, onAssistantContext]);
 
   // Kiểm tra tính hợp lệ của dữ liệu theo kỳ
   const isDataCurrent = Boolean(debts && debtsPeriodKey === currentPeriodKey);
@@ -559,14 +544,16 @@ export default function DirectorDebtsView({
     let list = allReminderItems;
 
     if (dateFilter !== 'all') {
-      const r = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate);
+      const r = getPeriodRange(dateFilter, rangeStart, rangeEnd, exactDate, periodYear);
       if (r.start_date && r.end_date) {
-        const fullMonthMatch = String(r.start_date).match(/^2026-(\d{2})-01$/);
-        const mPrefix = fullMonthMatch ? `T${parseInt(fullMonthMatch[1], 10)}-` : null;
+        const prefixes = periodYear
+          ? MONTHS_LIST.filter((m) => `${year}-${m}` >= r.start_date.slice(0, 7) && `${year}-${m}` <= r.end_date.slice(0, 7))
+              .map((m) => `T${Number(m)}-${year}-`)
+          : [];
         list = list.filter((it) => {
           const advDate = String(it.advance_date || '').slice(0, 10);
           const tripId = String(it.trip_id || '');
-          if (mPrefix && tripId.toUpperCase().startsWith(mPrefix)) return true;
+          if (prefixes.some((p) => tripId.toUpperCase().startsWith(p))) return true;
           return advDate >= r.start_date && advDate <= r.end_date;
         });
       }
@@ -594,7 +581,7 @@ export default function DirectorDebtsView({
     }
 
     return list;
-  }, [allReminderItems, dateFilter, rangeStart, rangeEnd, exactDate, filterStatus, searchQuery]);
+  }, [allReminderItems, dateFilter, rangeStart, rangeEnd, exactDate, periodYear, filterStatus, searchQuery]);
 
   // Công nợ khách hàng theo cước gốc; VAT chỉ dùng đối chiếu.
   const recSummary = {
@@ -677,6 +664,10 @@ export default function DirectorDebtsView({
               <Calendar className="w-3.5 h-3.5 text-blue-600" />
               <span>Kỳ công nợ theo tháng:</span>
             </span>
+            <select aria-label="Năm" value={year} onChange={e => setYear(e.target.value)}
+              className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white">
+              {years.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
 
             <button
               type="button"
@@ -688,13 +679,15 @@ export default function DirectorDebtsView({
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              Toàn bộ kỳ{periodStatsCache?.total_all_trips ? ` (${periodStatsCache.total_all_trips})` : ''}
+              Tất cả các năm{periodStatsCache?.total_all_trips ? ` (${periodStatsCache.total_all_trips})` : ''}
             </button>
 
             {MONTHS_LIST.map((mKey) => {
-              const mCount = periodStatsCache?.month_trip_counts?.[mKey];
+              const mCount = monthCounts
+                ? monthCounts[`${year}-${mKey}`] ?? 0
+                : periodStatsCache?.month_trip_counts?.[mKey];
               const isSelected =
-                dateFilter === `month_${mKey}` || (mKey === '01' && dateFilter === 'month');
+                dateFilter === `month_${mKey}`;
               return (
                 <button
                   key={mKey}
@@ -708,7 +701,7 @@ export default function DirectorDebtsView({
                       ? 'bg-slate-50 text-slate-400 hover:bg-slate-100 border border-slate-200/60'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                   }`}
-                  title={`Xem công nợ Tháng ${mKey}/2026`}
+                  title={`Xem công nợ Tháng ${mKey}/${year}`}
                 >
                   <span>Tháng {parseInt(mKey, 10)}</span>
                   {mCount !== undefined && (
@@ -838,7 +831,7 @@ export default function DirectorDebtsView({
                 data-testid="debts-active-period-badge"
                 className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-800 border border-blue-200 font-semibold text-[11px]"
               >
-                Đang xem: {getPeriodDisplayLabel(dateFilter, rangeStart, rangeEnd, exactDate)}
+                Đang xem: {getPeriodDisplayLabel(dateFilter, rangeStart, rangeEnd, exactDate, periodYear)}
                 {isDataCurrent && debts?.period_stats?.scoped_trips !== undefined
                   ? ` • ${debts.period_stats.scoped_trips} chuyến`
                   : ''}

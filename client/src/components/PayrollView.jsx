@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   fetchPayrollSummaryApi,
   updateDriverIncentiveApi
 } from '../services/api';
+import { todayInVietnam } from '../utils/businessDate.js';
 import {
   Wallet,
   ShieldCheck,
@@ -18,46 +19,134 @@ import {
   FileText
 } from 'lucide-react';
 
+function buildPeriodOptions(currentMonth) {
+  const [yearStr, monthStr] = String(currentMonth || '').split('-');
+  let year = Number(yearStr);
+  let month = Number(monthStr);
+  const minYear = 2026;
+  const minMonth = 1;
+
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return [{ value: '2026-01', label: 'Tháng 01/2026' }];
+  }
+
+  if (year < minYear || (year === minYear && month < minMonth)) {
+    const mm = String(month).padStart(2, '0');
+    return [{ value: `${year}-${mm}`, label: `Tháng ${mm}/${year}` }];
+  }
+
+  const options = [];
+  while (year > minYear || (year === minYear && month >= minMonth)) {
+    const mm = String(month).padStart(2, '0');
+    options.push({
+      value: `${year}-${mm}`,
+      label: `Tháng ${mm}/${year}`
+    });
+    month -= 1;
+    if (month === 0) {
+      month = 12;
+      year -= 1;
+    }
+  }
+  return options;
+}
+
 export default function PayrollView({ currentUser }) {
+  const currentVietnamMonth = useMemo(() => todayInVietnam().slice(0, 7), []);
+  const periodOptions = useMemo(
+    () => buildPeriodOptions(currentVietnamMonth),
+    [currentVietnamMonth]
+  );
+
   const [loading, setLoading] = useState(false);
-  const [periodMonth, setPeriodMonth] = useState('2026-09');
+  const [periodMonth, setPeriodMonth] = useState(currentVietnamMonth);
   const [payrollData, setPayrollData] = useState(null);
   const [error, setError] = useState(null);
   const [expandedDriverId, setExpandedDriverId] = useState(null);
 
   // State cho Modal Sửa Khoản Động Viên (DIRECTOR)
   const [editingDriver, setEditingDriver] = useState(null);
+  const [editingPeriodMonth, setEditingPeriodMonth] = useState(null);
   const [incentiveAmount, setIncentiveAmount] = useState('');
   const [incentiveNote, setIncentiveNote] = useState('');
   const [baseSalaryOverride, setBaseSalaryOverride] = useState('');
   const [savingIncentive, setSavingIncentive] = useState(false);
   const [modalSuccessMsg, setModalSuccessMsg] = useState('');
 
+  const requestSeqRef = useRef(0);
+  const activePeriodRef = useRef(periodMonth);
+  const saveTimeoutRef = useRef(null);
+
   const isDirector = currentUser?.role === 'DIRECTOR';
 
-  const loadPayroll = async (month = periodMonth) => {
+  useEffect(() => {
+    activePeriodRef.current = periodMonth;
+  }, [periodMonth]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadPayroll = async (month = activePeriodRef.current) => {
+    const requestSeq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
+    setPayrollData(null);
+    setExpandedDriverId(null);
     try {
       const res = await fetchPayrollSummaryApi(month);
-      if (res.success && res.data) {
+      if (requestSeq !== requestSeqRef.current) return;
+      if (res?.success && res.data) {
         setPayrollData(res.data);
       } else {
-        setError(res.error || 'Không thể tải bảng lương');
+        setPayrollData(null);
+        setError(res?.error || 'Không thể tải bảng lương');
       }
     } catch (err) {
+      if (requestSeq !== requestSeqRef.current) return;
+      setPayrollData(null);
       setError(err.message || 'Lỗi mạng khi tải bảng lương');
     } finally {
-      setLoading(false);
+      if (requestSeq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     loadPayroll(periodMonth);
+    return () => {
+      requestSeqRef.current += 1;
+    };
   }, [periodMonth]);
 
+  const handlePeriodChange = (nextMonth) => {
+    if (nextMonth === periodMonth) return;
+    activePeriodRef.current = nextMonth;
+    setPayrollData(null);
+    setError(null);
+    setExpandedDriverId(null);
+    setPeriodMonth(nextMonth);
+  };
+
+  const handleCloseEditModal = () => {
+    setEditingDriver(null);
+    setEditingPeriodMonth(null);
+    setModalSuccessMsg('');
+  };
+
   const handleOpenEditModal = (drv) => {
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
     setEditingDriver(drv);
+    setEditingPeriodMonth(periodMonth);
     setIncentiveAmount(drv.incentive_bonus || 0);
     setIncentiveNote(drv.incentive_note || '');
     setBaseSalaryOverride(drv.base_salary || 0);
@@ -67,12 +156,13 @@ export default function PayrollView({ currentUser }) {
   const handleSaveIncentive = async (e) => {
     e.preventDefault();
     if (!editingDriver) return;
+    const targetPeriodMonth = editingPeriodMonth || activePeriodRef.current;
     setSavingIncentive(true);
     setModalSuccessMsg('');
     try {
       const payload = {
         driver_id: editingDriver.driver_id,
-        period_month: periodMonth,
+        period_month: targetPeriodMonth,
         incentive_amount: Math.round(Number(incentiveAmount) || 0),
         incentive_note: incentiveNote,
         base_salary_override: baseSalaryOverride !== '' ? Math.round(Number(baseSalaryOverride) || 0) : null
@@ -80,9 +170,16 @@ export default function PayrollView({ currentUser }) {
       const res = await updateDriverIncentiveApi(payload);
       if (res.success) {
         setModalSuccessMsg('Đã lưu khoản động viên thành công!');
-        setTimeout(() => {
+        if (saveTimeoutRef.current) {
+          clearTimeout(saveTimeoutRef.current);
+        }
+        saveTimeoutRef.current = setTimeout(() => {
+          saveTimeoutRef.current = null;
           setEditingDriver(null);
-          loadPayroll(periodMonth);
+          setEditingPeriodMonth(null);
+          if (activePeriodRef.current === targetPeriodMonth) {
+            loadPayroll(targetPeriodMonth);
+          }
         }, 800);
       } else {
         alert(res.error || 'Cập nhật thất bại');
@@ -115,10 +212,6 @@ export default function PayrollView({ currentUser }) {
                 <p className="text-xs text-slate-500">
                   Lương cứng phải được xác nhận theo kỳ; số liệu chưa đủ cấu hình chỉ là tạm tính.
                 </p>
-                <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
-                  <span>ℹ️</span>
-                  <span>Nguồn thử nghiệm: Bộ 33 chuyến & bảng lương (kỳ 09-10/2026). Độc lập với 77 dòng Excel tháng 1.</span>
-                </div>
               </div>
             </div>
           </div>
@@ -129,13 +222,14 @@ export default function PayrollView({ currentUser }) {
               <span className="text-xs font-medium text-slate-600">Kỳ Lương:</span>
               <select
                 value={periodMonth}
-                onChange={(e) => setPeriodMonth(e.target.value)}
+                onChange={(e) => handlePeriodChange(e.target.value)}
                 className="bg-transparent text-sm font-semibold text-slate-800 focus:outline-none cursor-pointer min-w-0 w-full"
               >
-                <option value="2026-09">Tháng 09/2026 (Dữ liệu mẫu)</option>
-                <option value="2026-10">Tháng 10/2026 (Hiện tại)</option>
-                <option value="2026-11">Tháng 11/2026</option>
-                <option value="2026-12">Tháng 12/2026</option>
+                {periodOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -453,7 +547,7 @@ export default function PayrollView({ currentUser }) {
               <div>
                 <p className="text-xs text-slate-500">Lái xe nhận thưởng:</p>
                 <p className="text-base font-bold text-slate-800">{editingDriver.driver_name}</p>
-                <p className="text-xs text-slate-500">Xe: {editingDriver.vehicle_plate} • Kỳ: {periodMonth}</p>
+                <p className="text-xs text-slate-500">Xe: {editingDriver.vehicle_plate} • Kỳ: {editingPeriodMonth || periodMonth}</p>
               </div>
 
               <div>
@@ -511,7 +605,7 @@ export default function PayrollView({ currentUser }) {
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setEditingDriver(null)}
+                  onClick={handleCloseEditModal}
                   disabled={savingIncentive}
                   className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
                 >

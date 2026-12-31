@@ -45,7 +45,15 @@ import MonthlyBusinessReportSection from './MonthlyBusinessReportSection.jsx';
 import CorporateFinancialReportView from './CorporateFinancialReportView.jsx';
 
 import { useModalEscape } from '../hooks/useModalEscape.js';
+import { useReportPeriod } from '../utils/useReportPeriod.js';
+import { getYearPeriodRange } from '../utils/reportYear.js';
 import { todayInVietnam } from '../utils/businessDate.js';
+
+function periodKey(filter, start, end, year) {
+  if (filter === 'range') return `range:${start}_${end}`;
+  if (filter === 'single_day') return 'single_day:' + start;
+  return `${year}:${filter}`;
+}
 
 export default function BusinessOverviewView({
   onNavigateTab,
@@ -69,19 +77,21 @@ export default function BusinessOverviewView({
   const debtsRequestRef = useRef(0);
 
   // 1. BỘ LỌC TOÀN TRANG: THỜI GIAN & PHẠM VI (SCOPE)
-  const [dateFilter, setDateFilter] = useState('all'); // 'month' | 'day_09' | 'day_08' | 'all' | 'range'
+  const { year, years, setYear, dateFilter, setDateFilter } = useReportPeriod(tripsData);
+  // Năm chỉ đổi kỳ khi đang chọn tháng/quý; kỳ khác thì đổi năm không phải tải lại công nợ
+  const periodYear = /^(month|q)_/.test(dateFilter) ? year : '';
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
   const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'XE_NHA' | 'THUE_NGOAI'
   const scopeLabel = scopeFilter === 'ALL' ? 'Tất cả' : scopeFilter === 'XE_NHA' ? 'Xe nhà' : 'Thuê ngoài';
-  const periodLabel = dateFilter.startsWith('month_') ? `Tháng ${Number(dateFilter.slice(6))}/2026`
-    : dateFilter.startsWith('q_') ? `Quý ${dateFilter.slice(2)}/2026`
+  const periodLabel = dateFilter.startsWith('month_') ? `Tháng ${Number(dateFilter.slice(6))}/${year}`
+    : dateFilter.startsWith('q_') ? `Quý ${dateFilter.slice(2)}/${year}`
     : dateFilter === 'single_day' ? `Ngày ${rangeStart || 'chưa chọn'}`
     : dateFilter === 'range' ? `${rangeStart || 'Đầu kỳ'} – ${rangeEnd || 'Cuối kỳ'}`
-    : dateFilter === 'month' ? 'Tháng 1/2026' : 'Tất cả thời gian';
+    : 'Tất cả các năm';
 
   const periodRef = useRef(null);
-  periodRef.current = { dateFilter, rangeStart, rangeEnd };
+  periodRef.current = { dateFilter, rangeStart, rangeEnd, year: periodYear };
 
   // 2. KHUNG CHI TIẾT TẠI CHỖ (DRAWER NỘI BỘ VÀ CHUYẾN XE)
   const [activeDrawer, setActiveDrawer] = useState(null); // { type, title, subtitle, data }
@@ -100,46 +110,30 @@ export default function BusinessOverviewView({
   const isFirstMountDebts = useRef(true);
 
   // Khóa định danh kỳ hiện tại để tránh race-condition và không bao giờ hiển thị công nợ kỳ cũ
-  const currentPeriodKey = useMemo(() => {
-    if (dateFilter === 'range') return `range:${rangeStart}_${rangeEnd}`;
-    if (dateFilter === 'single_day') return 'single_day:' + rangeStart;
-    return dateFilter;
-  }, [dateFilter, rangeStart, rangeEnd]);
+  const currentPeriodKey = useMemo(
+    () => periodKey(dateFilter, rangeStart, rangeEnd, periodYear),
+    [dateFilter, rangeStart, rangeEnd, periodYear]
+  );
 
   // Chuyển đổi bộ lọc thời gian thành khoảng ngày hợp lệ cho API
-  const getPeriodRange = useCallback((filterKey, start, end) => {
+  const getPeriodRange = useCallback((filterKey, start, end, reportYear) => {
     if (filterKey === 'all') return {};
     if (filterKey === 'single_day') return { start_date: start, end_date: start };
-    if (filterKey.startsWith('q_')) {
-      const endMonth = Number(filterKey.slice(2)) * 3;
-      return {
-        start_date: `2026-${String(endMonth - 2).padStart(2, '0')}-01`,
-        end_date: `2026-${String(endMonth).padStart(2, '0')}-${new Date(2026, endMonth, 0).getDate()}`
-      };
-    }
-    if (filterKey.startsWith('month_')) {
-      const m = filterKey.slice(6);
-      const lastDay = new Date(2026, parseInt(m, 10), 0).getDate();
-      return { start_date: `2026-${m}-01`, end_date: `2026-${m}-${lastDay}` };
-    }
-    if (filterKey === 'month') return { start_date: '2026-01-01', end_date: '2026-01-31' };
-    if (filterKey === 'day_09') return { start_date: '2026-01-09', end_date: '2026-01-09' };
-    if (filterKey === 'day_08') return { start_date: '2026-01-08', end_date: '2026-01-08' };
     if (filterKey === 'range') {
       if (start && end) return { start_date: start, end_date: end };
       return {};
     }
-    return {};
+    return getYearPeriodRange(filterKey, reportYear);
   }, []);
 
   // Tải dữ liệu công nợ theo đúng kỳ đang chọn
-  const fetchDebtsForPeriod = useCallback(async (filterKey, start, end) => {
+  const fetchDebtsForPeriod = useCallback(async (filterKey, start, end, reportYear) => {
     const requestId = ++debtsRequestRef.current;
-    const targetPeriodKey = filterKey === 'range' ? `range:${start}_${end}` : filterKey === 'single_day' ? 'single_day:' + start : filterKey;
+    const targetPeriodKey = periodKey(filterKey, start, end, reportYear);
     try {
       setDebtsLoading(true);
       setDebtsError(null);
-      const range = getPeriodRange(filterKey, start, end);
+      const range = getPeriodRange(filterKey, start, end, reportYear);
       const debtsRes = await fetchBusinessDebtsApi(range);
       if (requestId !== debtsRequestRef.current) return;
       if (debtsRes && debtsRes.success) {
@@ -158,8 +152,8 @@ export default function BusinessOverviewView({
 
   // Thử lại tải công nợ theo kỳ hiện tại
   const reloadDebts = useCallback(() => {
-    return fetchDebtsForPeriod(dateFilter, rangeStart, rangeEnd);
-  }, [fetchDebtsForPeriod, dateFilter, rangeStart, rangeEnd]);
+    return fetchDebtsForPeriod(dateFilter, rangeStart, rangeEnd, periodYear);
+  }, [fetchDebtsForPeriod, dateFilter, rangeStart, rangeEnd, periodYear]);
 
   // Keep the report mounted during realtime/polling refreshes. Only the first load blocks the view.
   const loadData = useCallback(async () => {
@@ -174,7 +168,7 @@ export default function BusinessOverviewView({
         fetchBusinessTripsApi(),
         fetchBusinessGroupsApi(),
         fetchEirRemindersApi().catch(() => ({ success: false })),
-        fetchDebtsForPeriod(period.dateFilter, period.rangeStart, period.rangeEnd)
+        fetchDebtsForPeriod(period.dateFilter, period.rangeStart, period.rangeEnd, period.year)
       ]);
       if (requestId !== loadRequestRef.current) return;
       if (ovRes.success && trRes.success && grRes.success) {
@@ -209,8 +203,8 @@ export default function BusinessOverviewView({
     }
     if (dateFilter === 'range' && (!rangeStart || !rangeEnd)) return;
     if (dateFilter === 'single_day' && !rangeStart) return;
-    fetchDebtsForPeriod(dateFilter, rangeStart, rangeEnd);
-  }, [dateFilter, rangeStart, rangeEnd, fetchDebtsForPeriod]);
+    fetchDebtsForPeriod(dateFilter, rangeStart, rangeEnd, periodYear);
+  }, [dateFilter, rangeStart, rangeEnd, periodYear, fetchDebtsForPeriod]);
 
   // Kiểm tra dữ liệu công nợ có thuộc đúng kỳ đang xem hay không
   const isDebtsCurrent = useMemo(() => {
@@ -250,12 +244,12 @@ export default function BusinessOverviewView({
       setSelectedTrip(trip);
       onAssistantFocusConsumed?.();
     }
-  }, [assistantFocus?.nonce, tripsData, onAssistantFocusConsumed]);
+  }, [assistantFocus?.nonce, tripsData, onAssistantFocusConsumed, setDateFilter]);
 
   // Cập nhật ngữ cảnh cho Trợ lý AI
   useEffect(() => {
-    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd);
-    const period = dateFilter === 'all' ? { all: true } : {
+    const range = getPeriodRange(dateFilter, rangeStart, rangeEnd, year);
+    const period = dateFilter === 'all' ? { all: true, label: periodLabel } : {
       startDate: range.start_date, endDate: range.end_date, label: periodLabel,
       kind: dateFilter === 'single_day' ? 'day' : dateFilter.startsWith('q_') ? 'quarter' : dateFilter === 'range' ? 'range' : 'month'
     };
@@ -263,7 +257,7 @@ export default function BusinessOverviewView({
       ? { kind: 'trip', value: selectedTrip.id }
       : null;
     onAssistantContext?.({ period, scope: scopeFilter, entity });
-  }, [dateFilter, rangeStart, rangeEnd, scopeFilter, selectedTrip, onAssistantContext]);
+  }, [dateFilter, rangeStart, rangeEnd, year, getPeriodRange, periodLabel, scopeFilter, selectedTrip, onAssistantContext]);
 
   useModalEscape(Boolean(activeDrawer) && !selectedTrip, () => closeDrawer());
   useModalEscape(printModalOpen, () => setPrintModalOpen(false));
@@ -298,20 +292,15 @@ export default function BusinessOverviewView({
       if (dateFilter === 'single_day') return Boolean(rangeStart) && trip.trip_date === rangeStart;
       if (dateFilter.startsWith('q_')) {
         const month = getTripAccountingMonth(trip);
-        return month.startsWith('2026-') && Math.ceil(Number(month.slice(5)) / 3) === Number(dateFilter.slice(2));
+        return month.startsWith(`${year}-`) && Math.ceil(Number(month.slice(5)) / 3) === Number(dateFilter.slice(2));
       }
       if (dateFilter.startsWith('month_')) {
         const m = dateFilter.slice(6);
-        return getTripAccountingMonth(trip) === `2026-${m}`;
+        return getTripAccountingMonth(trip) === `${year}-${m}`;
       }
-      if (dateFilter === 'month') {
-        return getTripAccountingMonth(trip) === '2026-01';
-      }
-      if (dateFilter === 'day_09' && trip.trip_date !== '2026-01-09') return false;
-      if (dateFilter === 'day_08' && trip.trip_date !== '2026-01-08') return false;
       return true;
     });
-  }, [tripsData, dateFilter, rangeStart, rangeEnd]);
+  }, [tripsData, dateFilter, rangeStart, rangeEnd, year]);
 
   // 2. Tập cuốc theo Scope (Toàn công ty / Xe nhà / Xe thuê ngoài)
   const effectiveTrips = useMemo(() => {
@@ -819,6 +808,10 @@ export default function BusinessOverviewView({
         {/* Bộ lọc kỳ */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold text-slate-600">Kỳ báo cáo:</span>
+          <select aria-label="Năm" value={year} onChange={e => setYear(e.target.value)}
+            className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white">
+            {years.map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
           <select
             value={dateFilter}
             onChange={(e) => {
@@ -827,21 +820,12 @@ export default function BusinessOverviewView({
             }}
             className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-slate-800 font-medium focus:outline-hidden focus:ring-1 focus:ring-slate-400"
           >
-            <option value="all">Tất cả thời gian (Cả năm 2026)</option>
-            {[1, 2, 3, 4].map(q => <option key={q} value={`q_${q}`}>Quý {q}/2026</option>)}
-            <option value="month_12">Tháng 12/2026</option>
-            <option value="month_11">Tháng 11/2026</option>
-            <option value="month_10">Tháng 10/2026</option>
-            <option value="month_09">Tháng 09/2026</option>
-            <option value="month_08">Tháng 08/2026</option>
-            <option value="month_07">Tháng 07/2026</option>
-            <option value="month_06">Tháng 06/2026</option>
-            <option value="month_05">Tháng 05/2026</option>
-            <option value="month_04">Tháng 04/2026</option>
-            <option value="month_03">Tháng 03/2026</option>
-            <option value="month_02">Tháng 02/2026</option>
-            <option value="month_01">Tháng 01/2026</option>
-            <option value="month">Tháng 01/2026 (Mẫu cũ)</option>
+            <option value="all">Tất cả các năm</option>
+            {[1, 2, 3, 4].map(q => <option key={q} value={`q_${q}`}>Quý {q}/{year}</option>)}
+            {Array.from({ length: 12 }, (_, i) => {
+              const m = String(12 - i).padStart(2, '0');
+              return <option key={m} value={`month_${m}`}>Tháng {m}/{year}</option>;
+            })}
             <option value="single_day">Một ngày</option>
             <option value="range">Khoảng ngày tùy chọn</option>
           </select>
@@ -1097,8 +1081,8 @@ export default function BusinessOverviewView({
       {/* ============================================================ */}
       <CorporateFinancialReportView
         initialTripsData={effectiveTrips}
-        initialYear="2026"
-        initialPeriod={dateFilter === 'month' ? 'month_01' : dateFilter}
+        initialYear={year}
+        initialPeriod={dateFilter}
         embeddedPeriodLabel={`${periodLabel} • ${scopeLabel}`}
         embedded={true}
       />
@@ -1107,6 +1091,7 @@ export default function BusinessOverviewView({
       {/* KHỐI BÁO CÁO THỐNG KÊ TỪNG THÁNG (1–12) & IN BÁO CÁO TRỰC QUAN */}
       {/* ============================================================ */}
       <MonthlyBusinessReportSection
+        year={year}
         tripsData={tripsData}
         scopeFilter={scopeFilter}
         dateFilter={dateFilter}
@@ -1603,11 +1588,11 @@ export default function BusinessOverviewView({
             ) : null}
 
             {/* Mục 2: Khoản đối trừ (Chỉ hiển thị nếu có đối trừ trong kỳ) */}
-            {(debtsData?.receivables?.total_offset ?? 0) > 0 ? (
+            {(effectiveDebts?.receivables?.total_offset ?? 0) > 0 ? (
               <div className="p-3 bg-amber-50/60 border border-amber-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="font-bold text-slate-900">
-                    2. Khoản đối trừ cước ({formatVnd(debtsData?.receivables?.total_offset ?? 0)})
+                    2. Khoản đối trừ cước ({formatVnd(effectiveDebts?.receivables?.total_offset ?? 0)})
                   </div>
                   <div className="text-slate-600 text-[11px] leading-relaxed">
                     Đã hạch toán giảm trừ công nợ cho khách hàng, nhưng không làm phát sinh dòng tiền thanh toán vào tài khoản/quỹ.
@@ -1660,7 +1645,7 @@ export default function BusinessOverviewView({
 
             {/* Trạng thái nếu kỳ này không có lưu ý rủi ro nào */}
             {!group63_64Financials &&
-              (debtsData?.receivables?.total_offset ?? 0) === 0 &&
+              (effectiveDebts?.receivables?.total_offset ?? 0) === 0 &&
               fuelTripsList.length === 0 && (
                 <div className="p-4 text-center text-slate-500 text-xs">
                   Không có lưu ý nghiệp vụ đặc thù hoặc rủi ro phát sinh trong kỳ được chọn.

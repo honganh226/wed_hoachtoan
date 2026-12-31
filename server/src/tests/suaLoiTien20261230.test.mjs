@@ -240,6 +240,9 @@ try {
     const filter = {start_date:'2027-02-01',end_date:'2027-02-28'};
     const d = month.getDebtsData(filter);
     assert.deepEqual([d.period_stats.month_trip_counts['02'],d.receivables.total_due], [2,2000000]);
+    const theoNam = month.getDebtsData({}).period_stats.year_month_trip_counts;
+    assert.equal(theoNam['2027-02'], 2);
+    assert.equal(Object.values(theoNam).reduce((x,y)=>x+y,0) <= month.getDebtsData({}).period_stats.total_all_trips, true);
     assert.equal(month.getExecutiveOverview(filter).kpis.trips_count, 2);
   });
 

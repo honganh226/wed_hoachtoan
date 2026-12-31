@@ -23,6 +23,8 @@ import {
 import { fetchBusinessTripsApi, fetchBusinessGroupsApi } from '../services/api.js';
 import { calculateTripFinancials, toIntVnd, getTripAccountingMonth } from '../utils/tripFinancials.js';
 import { formatVnd } from '../data/unifiedBusinessData';
+import { useReportPeriod } from '../utils/useReportPeriod.js';
+import { getYearPeriodRange } from '../utils/reportYear.js';
 import { todayInVietnam } from '../utils/businessDate.js';
 import TripDetailDrawer from './TripDetailDrawer.jsx';
 
@@ -253,9 +255,8 @@ export default function TripsListView({
   const [error, setError] = useState(null);
 
   // 2. Bộ lọc
-  const [dateFilter, setDateFilter] = useState('all'); // 'month' | 'month_01'..'month_12' | 'single_day' | 'range' | 'all'
-  const [exactDate, setExactDate] = useState('2026-01-09');
-  const [rangeStart, setRangeStart] = useState('2026-01-01');
+  const [exactDate, setExactDate] = useState(todayInVietnam);
+  const [rangeStart, setRangeStart] = useState(() => todayInVietnam().slice(0, 4) + '-01-01');
   const [rangeEnd, setRangeEnd] = useState(todayInVietnam);
   const [vehicleFilter, setVehicleFilter] = useState('ALL'); // 'ALL' | 'INTERNAL_ALL' | 'SUBCONTRACTOR_ALL' | plate | subName
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'PAID' | 'TUOI' | 'UNPAID' | 'OFFSET'
@@ -353,6 +354,7 @@ export default function TripsListView({
   const mappedTrips = useMemo(() => {
     return (tripsData || []).map((raw) => mapTripData(raw, groupsMap));
   }, [tripsData, groupsMap]);
+  const { year, years, setYear, dateFilter, setDateFilter } = useReportPeriod(mappedTrips);
 
   // Đồng bộ selectedTrip khi dữ liệu chuyến được tải lại ngầm
   useEffect(() => {
@@ -387,6 +389,19 @@ export default function TripsListView({
   // Phản hồi điều hướng từ Trợ lý Giám đốc (assistantFocus)
   useEffect(() => {
     if (!assistantFocus) return;
+    const applyPeriod = (p) => {
+      if (p?.all) setDateFilter('all');
+      else if (p?.startDate) {
+        if (!p.endDate || p.startDate === p.endDate) {
+          setExactDate(p.startDate);
+          setDateFilter('single_day');
+        } else {
+          setRangeStart(p.startDate);
+          setRangeEnd(p.endDate);
+          setDateFilter('range');
+        }
+      }
+    };
 
     // Nếu trợ lý yêu cầu mở một chuyến cụ thể theo ID hoặc STT:
     if (assistantFocus.id) {
@@ -402,13 +417,7 @@ export default function TripsListView({
         mappedTrips.find((t) => String(t.stt) === targetIdStr);
 
       if (match) {
-        if (assistantFocus.period?.all) {
-          setDateFilter('all');
-        } else if (assistantFocus.period?.startDate) {
-          setRangeStart(assistantFocus.period.startDate);
-          setRangeEnd(assistantFocus.period.endDate || assistantFocus.period.startDate);
-          setDateFilter('range');
-        }
+        applyPeriod(assistantFocus.period);
         setSelectedTrip(match);
       }
       onAssistantFocusConsumed?.();
@@ -419,41 +428,9 @@ export default function TripsListView({
       setSearchTerm(assistantFocus.query);
     }
 
-    if (assistantFocus.period) {
-      if (assistantFocus.period.all) {
-        setDateFilter('all');
-      } else if (assistantFocus.period.startDate && assistantFocus.period.endDate) {
-        if (assistantFocus.period.startDate === '2026-01-08' && assistantFocus.period.endDate === '2026-01-08') {
-          setDateFilter('day_08');
-        } else if (assistantFocus.period.startDate === '2026-01-09' && assistantFocus.period.endDate === '2026-01-09') {
-          setDateFilter('day_09');
-        } else {
-          setDateFilter('range');
-          setRangeStart(assistantFocus.period.startDate);
-          setRangeEnd(assistantFocus.period.endDate);
-        }
-      }
-    }
+    applyPeriod(assistantFocus.period);
     onAssistantFocusConsumed?.();
-  }, [assistantFocus, mappedTrips, loading, onAssistantFocusConsumed]);
-
-  // Cập nhật ngữ cảnh cho Trợ lý Giám đốc (đúng cấu trúc chuẩn startDate/endDate/all)
-  useEffect(() => {
-    const periods = {
-      month: { startDate: '2026-01-01', endDate: '2026-01-31', kind: 'month', label: 'Tháng 01/2026' },
-      day_09: { startDate: '2026-01-09', endDate: '2026-01-09', kind: 'day_09', label: 'Ngày 09/01' },
-      day_08: { startDate: '2026-01-08', endDate: '2026-01-08', kind: 'day_08', label: 'Ngày 08/01' },
-      range: { startDate: rangeStart, endDate: rangeEnd, kind: 'range', label: `${rangeStart} → ${rangeEnd}` },
-      all: { startDate: null, endDate: null, all: true, kind: 'all', label: 'Toàn bộ' }
-    };
-    const period = periods[dateFilter] || periods.month;
-
-    onAssistantContext?.({
-      module: 'trips',
-      period,
-      totalTrips: mappedTrips.length
-    });
-  }, [dateFilter, rangeStart, rangeEnd, mappedTrips.length, onAssistantContext]);
+  }, [assistantFocus, mappedTrips, loading, onAssistantFocusConsumed, setDateFilter]);
 
   // 1. Lọc theo kỳ ngày chạy (ưu tiên tháng hạch toán theo sheet chuẩn)
   const scopedTrips = useMemo(() => {
@@ -462,16 +439,31 @@ export default function TripsListView({
       if (dateFilter === 'all') return true;
       if (dateFilter.startsWith('month_')) {
         const m = dateFilter.slice(6);
-        return getTripAccountingMonth(trip) === `2026-${m}`;
+        return getTripAccountingMonth(trip) === `${year}-${m}`;
       }
-      if (dateFilter === 'month') return getTripAccountingMonth(trip) === '2026-01';
       if (dateFilter === 'single_day') return date === exactDate;
-      if (dateFilter === 'day_09') return date === '2026-01-09';
-      if (dateFilter === 'day_08') return date === '2026-01-08';
       if (dateFilter === 'range') return date >= rangeStart && date <= rangeEnd;
       return true; // 'all'
     });
-  }, [mappedTrips, dateFilter, exactDate, rangeStart, rangeEnd]);
+  }, [mappedTrips, year, dateFilter, exactDate, rangeStart, rangeEnd]);
+
+  // Cập nhật ngữ cảnh cho Trợ lý Giám đốc (đúng cấu trúc chuẩn startDate/endDate/all)
+  useEffect(() => {
+    const { start_date, end_date } = getYearPeriodRange(dateFilter, year);
+    const period = dateFilter === 'all'
+      ? { startDate: null, endDate: null, all: true, kind: 'all', label: 'Tất cả các năm' }
+      : dateFilter === 'single_day'
+      ? { startDate: exactDate, endDate: exactDate, kind: 'day', label: `Ngày ${exactDate}` }
+      : dateFilter === 'range'
+      ? { startDate: rangeStart, endDate: rangeEnd, kind: 'range', label: `${rangeStart} → ${rangeEnd}` }
+      : { startDate: start_date, endDate: end_date, kind: 'month', label: `Tháng ${dateFilter.slice(6)}/${year}` };
+
+    onAssistantContext?.({
+      module: 'trips',
+      period,
+      totalTrips: scopedTrips.length
+    });
+  }, [year, exactDate, dateFilter, rangeStart, rangeEnd, scopedTrips.length, onAssistantContext]);
 
   // 1b. Danh sách đã lọc theo kỳ, xe và từ khóa (bỏ qua trạng thái và cảnh báo)
   const baseFilteredTrips = useMemo(() => {
@@ -480,9 +472,6 @@ export default function TripsListView({
 
   // Các nhãn số lượng động cho bộ lọc kỳ và bộ lọc trạng thái (không viết cứng số lượng)
   const filterCounts = useMemo(() => {
-    const monthCount = mappedTrips.filter((t) => getTripAccountingMonth(t) === '2026-01').length;
-    const day09Count = mappedTrips.filter((t) => t.trip_date === '2026-01-09').length;
-    const day08Count = mappedTrips.filter((t) => t.trip_date === '2026-01-08').length;
     const allCount = mappedTrips.length;
     const byMonth = {};
     for (let i = 1; i <= 12; i += 1) {
@@ -491,7 +480,7 @@ export default function TripsListView({
     }
     mappedTrips.forEach((t) => {
       const ym = getTripAccountingMonth(t);
-      if (ym && ym.startsWith('2026-')) {
+      if (ym && ym.startsWith(`${year}-`)) {
         const mKey = ym.slice(5, 7);
         if (byMonth[mKey] !== undefined) byMonth[mKey] += 1;
       }
@@ -507,9 +496,6 @@ export default function TripsListView({
     const groupedCount = filterTripsByCriteria(baseFilteredTrips, { warningFilter: 'GROUP' }).length;
 
     return {
-      monthCount,
-      day09Count,
-      day08Count,
       allCount,
       byMonth,
       paidCount,
@@ -520,7 +506,7 @@ export default function TripsListView({
       missingContCount,
       groupedCount,
     };
-  }, [mappedTrips, baseFilteredTrips]);
+  }, [mappedTrips, baseFilteredTrips, year]);
 
   // 2. Lọc theo xe, trạng thái thanh toán, cảnh báo và từ khóa
   const filteredTrips = useMemo(() => {
@@ -693,7 +679,7 @@ export default function TripsListView({
   // Reset về trang 1 khi thay đổi bộ lọc
   useEffect(() => {
     setCurrentPage(1);
-  }, [dateFilter, rangeStart, rangeEnd, vehicleFilter, statusFilter, warningFilter, searchTerm]);
+  }, [year, exactDate, dateFilter, rangeStart, rangeEnd, vehicleFilter, statusFilter, warningFilter, searchTerm]);
 
   // Kiểm tra có điều kiện lọc nào đang hoạt động
   const isFilteringActive =
@@ -799,6 +785,10 @@ export default function TripsListView({
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
             <span>Kỳ chạy:</span>
           </span>
+          <select aria-label="Năm" value={year} onChange={e => setYear(e.target.value)}
+            className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white">
+            {years.map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
 
           <button
             onClick={() => setDateFilter('all')}
@@ -808,13 +798,12 @@ export default function TripsListView({
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
-            Toàn bộ ({filterCounts.allCount} cuốc)
+            Tất cả các năm ({filterCounts.allCount} cuốc)
           </button>
 
           {['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((mKey) => {
             const count = filterCounts.byMonth?.[mKey] ?? 0;
-            const filterVal = mKey === '01' && dateFilter === 'month' ? 'month' : `month_${mKey}`;
-            const isSelected = dateFilter === `month_${mKey}` || (mKey === '01' && dateFilter === 'month');
+            const isSelected = dateFilter === `month_${mKey}`;
             return (
               <button
                 key={mKey}

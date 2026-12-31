@@ -20,22 +20,24 @@ import {
 import { formatVnd, formatTrieuDong, profitColor, signedVnd } from '../data/unifiedBusinessData.js';
 import {
   computeAggregateMetrics,
-  getTripAccountingMonth
+  getTripAccountingMonth,
+  getTripAccountingYear
 } from '../utils/tripFinancials.js';
 
-const MONTHS_2026 = Array.from({ length: 12 }, (_, idx) => {
+const buildMonths = year => Array.from({ length: 12 }, (_, idx) => {
   const m = String(idx + 1).padStart(2, '0');
   return {
     index: idx + 1,
     monthCode: m,
     filterKey: `month_${m}`,
-    ym: `2026-${m}`,
-    label: `Tháng ${m}/2026`,
+    ym: `${year}-${m}`,
+    label: `Tháng ${m}/${year}`,
     shortLabel: `T${idx + 1}`
   };
 });
 
 export default function MonthlyBusinessReportSection({
+  year,
   tripsData = [],
   scopeFilter = 'ALL',
   dateFilter = 'all',
@@ -47,6 +49,7 @@ export default function MonthlyBusinessReportSection({
   onOpenPrintModal,
   onClosePrintModal
 }) {
+  const months = useMemo(() => buildMonths(year), [year]);
   const triggerOpenDrawer = onOpenDrawer || onOpenMonthDrawer;
   const triggerOpenPrintModal = onOpenPrintModal || (() => setPrintModalOpen?.(true));
   const triggerClosePrintModal = onClosePrintModal || (() => setPrintModalOpen?.(false));
@@ -65,7 +68,7 @@ export default function MonthlyBusinessReportSection({
   const printAreaRef = useRef(null);
 
   // Tập chuyến đã lọc theo Scope (Toàn công ty / Đội xe nhà / Xe thuê ngoài)
-  const scopeFilteredTrips = useMemo(() => {
+  const allYearsTrips = useMemo(() => {
     return tripsData.filter((t) => {
       if (scopeFilter === 'XE_NHA') return !t.is_subcontractor;
       if (scopeFilter === 'THUE_NGOAI') return t.is_subcontractor;
@@ -73,9 +76,15 @@ export default function MonthlyBusinessReportSection({
     });
   }, [tripsData, scopeFilter]);
 
+  const allYearsCount = useMemo(() => computeAggregateMetrics(allYearsTrips).completedCount, [allYearsTrips]);
+  const scopeFilteredTrips = useMemo(
+    () => allYearsTrips.filter(t => getTripAccountingYear(t) === year),
+    [allYearsTrips, year]
+  );
+
   // Tính toán đầy đủ thông số cho từng tháng 1 -> 12 và cả năm
   const monthlyReports = useMemo(() => {
-    return MONTHS_2026.map((mInfo) => {
+    return months.map((mInfo) => {
       const monthTrips = scopeFilteredTrips.filter(
         (t) => getTripAccountingMonth(t) === mInfo.ym
       );
@@ -97,9 +106,9 @@ export default function MonthlyBusinessReportSection({
         hasData: monthTrips.length > 0
       };
     });
-  }, [scopeFilteredTrips, tripsData]);
+  }, [scopeFilteredTrips, tripsData, months]);
 
-  // Tổng hợp cả năm 2026 theo đúng scope đang chọn
+  // Tổng hợp cả năm theo đúng phạm vi đang chọn
   const yearlyMetrics = useMemo(() => {
     const metrics = computeAggregateMetrics(scopeFilteredTrips);
     const marginRate =
@@ -149,7 +158,7 @@ export default function MonthlyBusinessReportSection({
 
     const periodTitle = isSingleMonth && targetMonthReport
       ? `${targetMonthReport.label}`
-      : 'CẢ NĂM 2026 (THÁNG 01 – THÁNG 12/2026)';
+      : `CẢ NĂM ${year} (THÁNG 01 – THÁNG 12/${year})`;
 
     // Thống kê đội xe nhà trong kỳ in
     const platesSet = new Set();
@@ -199,7 +208,7 @@ export default function MonthlyBusinessReportSection({
       fleetRows,
       subRows
     };
-  }, [printPeriod, monthlyReports, scopeFilteredTrips, yearlyMetrics]);
+  }, [printPeriod, monthlyReports, scopeFilteredTrips, yearlyMetrics, year]);
 
   // Mở modal in với kỳ mong muốn
   const handleOpenPrintForPeriod = (periodKey = 'all', withTripDetails = false) => {
@@ -312,15 +321,15 @@ export default function MonthlyBusinessReportSection({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
             <Calendar size={14} className="text-blue-700" />
-            <span>Chọn nhanh tháng báo cáo năm 2026:</span>
+            <span>Chọn nhanh tháng báo cáo năm {year}:</span>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() =>
                 handleOpenPrintForPeriod(
-                  dateFilter.startsWith('month_') ? dateFilter : dateFilter === 'month' ? 'month_01' : 'all',
-                  dateFilter.startsWith('month_') || dateFilter === 'month'
+                  dateFilter.startsWith('month_') ? dateFilter : 'all',
+                  dateFilter.startsWith('month_')
                 )
               }
               data-testid="btn-open-print-report"
@@ -345,12 +354,12 @@ export default function MonthlyBusinessReportSection({
                 : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            Cả năm 2026 ({yearlyMetrics.completedCount} cuốc)
+            Tất cả các năm ({allYearsCount} cuốc)
           </button>
 
           {monthlyReports.map((m) => {
             const isActive =
-              dateFilter === m.filterKey || (dateFilter === 'month' && m.monthCode === '01');
+              dateFilter === m.filterKey;
             return (
               <button
                 key={m.filterKey}
@@ -400,7 +409,7 @@ export default function MonthlyBusinessReportSection({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <BarChart3 size={18} className="text-blue-700" />
-                <span>Báo cáo thống kê kinh doanh từng tháng năm 2026 (Tháng 01 – Tháng 12)</span>
+                <span>Báo cáo thống kê kinh doanh từng tháng năm {year} (Tháng 01 – Tháng 12)</span>
               </h2>
               <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-blue-50 text-blue-800 border border-blue-200">
                 Phạm vi: {scopeLabel} ({yearlyMetrics.completedCount} cuốc)
@@ -481,7 +490,7 @@ export default function MonthlyBusinessReportSection({
           <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                <span>Biểu đồ trực quan so sánh 12 tháng năm 2026 (Đơn vị: Triệu đồng)</span>
+                <span>Biểu đồ trực quan so sánh 12 tháng năm {year} (Đơn vị: Triệu đồng)</span>
                 <span className="text-[11px] font-normal text-slate-500">
                   (Bấm vào cột tháng bất kỳ để lọc chi tiết tháng đó)
                 </span>
@@ -505,9 +514,7 @@ export default function MonthlyBusinessReportSection({
             <div className="ha-table-scroll pb-1">
               <div className="min-w-[760px] grid grid-cols-12 gap-2 pt-4 pb-1 px-1">
                 {monthlyReports.map((m) => {
-                  const isSelected =
-                    dateFilter === m.filterKey ||
-                    (dateFilter === 'month' && m.monthCode === '01');
+                  const isSelected = dateFilter === m.filterKey;
                   const revHeight = m.hasData
                     ? Math.max(8, Math.round((m.metrics.totalCuocSauTru17 / maxChartValue) * 120))
                     : 2;
@@ -635,9 +642,7 @@ export default function MonthlyBusinessReportSection({
               </thead>
               <tbody className="divide-y divide-slate-200/70">
                 {visibleMonthlyReports.map((m) => {
-                  const isSelected =
-                    dateFilter === m.filterKey ||
-                    (dateFilter === 'month' && m.monthCode === '01');
+                  const isSelected = dateFilter === m.filterKey;
                   const { metrics: mt } = m;
 
                   return (
@@ -852,14 +857,14 @@ export default function MonthlyBusinessReportSection({
                 })}
               </tbody>
 
-              {/* Dòng Tổng cộng cả năm 2026 & Trung bình tháng */}
+              {/* Dòng tổng cộng cả năm & trung bình tháng */}
               <tfoot>
                 <tr
                   data-testid="monthly-row-year-total"
                   className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900"
                 >
                   <td className="py-3 px-3 uppercase sticky left-0 bg-slate-100 z-10 border-r border-slate-200">
-                    Tổng cả năm 2026
+                    Tổng cả năm {year}
                   </td>
                   <td className="py-3 px-2.5 text-center font-mono text-sm">
                     {yearlyMetrics.completedCount}
@@ -1014,9 +1019,7 @@ export default function MonthlyBusinessReportSection({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {visibleMonthlyReports.map((m) => {
               const { metrics: mt } = m;
-              const isSelected =
-                dateFilter === m.filterKey ||
-                (dateFilter === 'month' && m.monthCode === '01');
+              const isSelected = dateFilter === m.filterKey;
 
               return (
                 <div
@@ -1165,8 +1168,8 @@ export default function MonthlyBusinessReportSection({
                   data-testid="select-print-period"
                   className="bg-slate-800 border border-slate-600 text-white rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                 >
-                  <option value="all">Báo cáo Tổng hợp 12 Tháng Năm 2026</option>
-                  {MONTHS_2026.map((m) => (
+                  <option value="all">Báo cáo Tổng hợp 12 Tháng Năm {year}</option>
+                  {months.map((m) => (
                     <option key={m.filterKey} value={m.filterKey}>
                       Báo cáo Chi tiết {m.label}
                     </option>
@@ -1333,7 +1336,7 @@ export default function MonthlyBusinessReportSection({
               {printIncludeChart && (
                 <div>
                   <div className="print-section-title text-xs font-bold uppercase border-b-2 border-slate-700 pb-1 mb-2">
-                    I. BIỂU ĐỒ TRỰC QUAN SO SÁNH DOANH THU SAU TRỪ 17% & CHÊNH LỆCH 12 THÁNG NĂM 2026
+                    I. BIỂU ĐỒ TRỰC QUAN SO SÁNH DOANH THU SAU TRỪ 17% & CHÊNH LỆCH 12 THÁNG NĂM {year}
                   </div>
                   <div className="print-chart-bars grid grid-cols-12 gap-2 items-end border border-slate-300 rounded-lg p-3 bg-white">
                     {monthlyReports.map((m) => {
@@ -1378,7 +1381,7 @@ export default function MonthlyBusinessReportSection({
               {printIncludeMonthlyTable && (
                 <div>
                   <div className="print-section-title text-xs font-bold uppercase border-b-2 border-slate-700 pb-1 mb-2">
-                    II. BẢNG THỐNG KÊ TẤT CẢ THÔNG SỐ KINH DOANH THEO TỪNG THÁNG NĂM 2026
+                    II. BẢNG THỐNG KÊ TẤT CẢ THÔNG SỐ KINH DOANH THEO TỪNG THÁNG NĂM {year}
                   </div>
                   <div className="ha-table-scroll">
                     <table className="w-full text-[11px] border-collapse border border-slate-300">
@@ -1494,7 +1497,7 @@ export default function MonthlyBusinessReportSection({
                       <tfoot>
                         <tr className="bg-slate-100 font-bold text-slate-900">
                           <td className="border border-slate-300 py-1.5 px-2 uppercase">
-                            TỔNG CẢ NĂM 2026
+                            TỔNG CẢ NĂM {year}
                           </td>
                           <td className="border border-slate-300 py-1.5 px-1.5 text-center font-mono">
                             {yearlyMetrics.completedCount}

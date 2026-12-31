@@ -18,10 +18,10 @@ export const GLOSSARY_TERMS = [
     name: 'Ký hiệu nhận diện VAT trong giá cước',
     category: 'ký_hiệu',
     badge: 'Tài chính & Thuế',
-    shortDesc: 'Quy ước phân loại cước đã bao gồm thuế GTGT hoặc chưa có thuế.',
-    fullDesc: 'Tại WED_HOACHTOAN, mọi chuyến xe đều được gắn cờ ký hiệu VAT rõ ràng: [V] thể hiện giá cước đã bao gồm 8% thuế giá trị gia tăng (VAT); [NV] thể hiện giá cước thuần (Net/chưa VAT). Kế toán và Giám đốc có thể đối chiếu chính xác doanh thu trước và sau thuế mà không bị sai lệch số liệu.',
-    formula: 'Nếu [V]: Thuế VAT = Round((Tổng cước * 8) / 108). Doanh thu thuần = Tổng cước - Thuế VAT.',
-    example: 'Cuốc đóng KCN Bình Xuyên 3.200.000 ₫ gắn cờ [V] -> Tiền thuế VAT = 237.037 ₫, Doanh thu thuần = 2.962.963 ₫.'
+    shortDesc: 'Cước nhập vào web luôn là cước gốc chưa VAT; web tự tính thêm 8% VAT.',
+    fullDesc: 'Cước nhập cho mỗi chuyến là cước gốc, chưa VAT, dù chuyến gắn [V] hay [NV]. Web tính VAT 8% trên cước gốc, làm tròn từng chuyến rồi mới cộng. Khách trả theo cước gốc, nên đã thu, còn phải thu và công nợ đều tính theo cước gốc. VAT và khoản trừ 17% (quy tắc nội bộ) chỉ dùng để tính chênh lệch tạm tính.',
+    formula: 'VAT = làm tròn (cước gốc × 8%). Cước có VAT = cước gốc + VAT. Khoản trừ 17% = làm tròn (cước có VAT × 17%).',
+    example: 'Cước gốc 3.200.000 ₫ -> VAT 256.000 ₫, cước có VAT 3.456.000 ₫, trừ 17% là 587.520 ₫, còn 2.868.480 ₫. Khách trả 3.200.000 ₫.'
   },
   {
     id: 'double_cont',

@@ -22,6 +22,7 @@ import {
   Coins,
   Fuel
 } from 'lucide-react';
+import { useReportPeriod } from '../utils/useReportPeriod.js';
 import { formatVnd, formatTrieuDong, profitColor, signedVnd } from '../data/unifiedBusinessData.js';
 import {
   fetchBusinessTripsApi,
@@ -429,7 +430,7 @@ export function buildCorporatePlRows(metrics, revenueBasis = 'SAU_TRU_17') {
 import { useModalEscape } from '../hooks/useModalEscape.js';
 export default function CorporateFinancialReportView({
   initialTripsData = null,
-  initialYear = '2026',
+  initialYear,
   initialPeriod = 'all',
   onSelectTrip,
   embeddedPeriodLabel,
@@ -445,10 +446,16 @@ export default function CorporateFinancialReportView({
   const requestSeqRef = useRef(0);
 
   // 1. Bộ lọc cấp Tập đoàn (Năm tài chính, Kỳ Năm/Quý/Tháng, Đầu xe, Cơ sở Doanh thu, Từ khóa)
-  const [selectedYear, setSelectedYear] = useState(initialYear);
-  const [localPeriod, setSelectedPeriod] = useState(initialPeriod); // 'all' | 'q_1'..'q_4' | 'month_01'..'month_12'
+  const {
+    year: localYear, years: availableYears, setYear: setSelectedYear,
+    dateFilter: localPeriod, setDateFilter: setSelectedPeriod
+  } = useReportPeriod(tripsData, initialPeriod);
+  const selectedYear = embedded && initialYear != null ? String(initialYear) : localYear;
   const selectedPeriod = embedded ? initialPeriod : localPeriod;
   const [selectedVehicleFilter, setSelectedVehicleFilter] = useState('ALL'); // 'ALL' | 'OWN_FLEET' | 'SUBCONTRACT' | plate
+  const annualLabel = embedded && selectedPeriod !== 'all'
+    ? `Tổng kỳ trong năm ${selectedYear}`
+    : `Cả năm ${selectedYear}`;
   const [revenueBasis, setRevenueBasis] = useState('SAU_TRU_17'); // 'SAU_TRU_17' | 'GOC_CHUA_VAT'
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -565,16 +572,6 @@ export default function CorporateFinancialReportView({
     return () => window.removeEventListener('business-data-changed', refresh);
   }, [embedded, initialTripsData, loadFinancialData]);
 
-  // Danh sách các năm tài chính có trong dữ liệu (mặc định luôn có 2026)
-  const availableYears = useMemo(() => {
-    const yearsSet = new Set(['2026']);
-    tripsData.forEach((t) => {
-      const yr = getTripAccountingYear(t);
-      if (yr) yearsSet.add(yr);
-    });
-    return Array.from(yearsSet).sort().reverse();
-  }, [tripsData]);
-
   // Danh sách biển số xe nhà thực tế trong năm
   const housePlatesList = useMemo(() => {
     const plates = new Set([
@@ -598,12 +595,11 @@ export default function CorporateFinancialReportView({
 
   // Lọc chuyến theo Năm tài chính + Đầu xe + Từ khóa tìm kiếm (Tập nền của cả năm để tính 12 tháng & 4 quý)
   const yearAndFleetFilteredTrips = useMemo(() => {
-    if (embedded) return tripsData;
     const q = searchQuery.trim().toLowerCase();
     return tripsData.filter((t) => {
       const yr = getTripAccountingYear(t);
       if (yr !== selectedYear) return false;
-
+      if (embedded) return true;
       if (selectedVehicleFilter === 'OWN_FLEET' && t.is_subcontractor) return false;
       if (selectedVehicleFilter === 'SUBCONTRACT' && !t.is_subcontractor) return false;
       if (
@@ -631,7 +627,8 @@ export default function CorporateFinancialReportView({
 
   // Lọc tiếp theo Kỳ đang chọn (Cả năm / Quý 1..4 / Tháng 01..12)
   const activePeriodTrips = useMemo(() => {
-    if (embedded || selectedPeriod === 'all') return yearAndFleetFilteredTrips;
+    if (embedded) return tripsData;
+    if (selectedPeriod === 'all') return yearAndFleetFilteredTrips;
     if (selectedPeriod.startsWith('month_')) {
       const mCode = selectedPeriod.slice(6);
       const targetYm = `${selectedYear}-${mCode}`;
@@ -645,7 +642,7 @@ export default function CorporateFinancialReportView({
       return yearAndFleetFilteredTrips.filter((t) => validYms.has(getTripAccountingMonth(t)));
     }
     return yearAndFleetFilteredTrips;
-  }, [embedded, yearAndFleetFilteredTrips, selectedPeriod, selectedYear]);
+  }, [embedded, tripsData, yearAndFleetFilteredTrips, selectedPeriod, selectedYear]);
 
   // Nhãn hiển thị của kỳ đang chọn
   const activePeriodLabel = useMemo(() => {
@@ -860,6 +857,7 @@ export default function CorporateFinancialReportView({
     let isSingleMonth = false;
 
     if (embedded) {
+      targetTrips = activePeriodTrips;
       periodTitle = activePeriodLabel;
     } else if (printReportPeriod.startsWith('month_')) {
       isSingleMonth = true;
@@ -919,7 +917,7 @@ export default function CorporateFinancialReportView({
       topCustomersInPrint
     };
   }, [
-    embedded, activePeriodLabel,
+    embedded, activePeriodLabel, activePeriodTrips,
     printReportPeriod,
     yearAndFleetFilteredTrips,
     selectedYear,
@@ -1023,7 +1021,7 @@ export default function CorporateFinancialReportView({
       'Mã số',
       'Chỉ tiêu Báo cáo Tài chính',
       ...monthlyDataList.map((m) => m.fullLabel),
-      embedded ? activePeriodLabel : `Cả Năm ${selectedYear}`,
+      annualLabel,
       'Tỷ trọng (%)'
     ];
     const csvRows = [headers.join(',')];
@@ -1162,7 +1160,7 @@ export default function CorporateFinancialReportView({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider bg-[#0D9488] text-white">
-                CFO Financial Report • IFRS/VAS
+                Báo cáo quản trị nội bộ
               </span>
               <span className="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-white/10 text-slate-100">
                 Kỳ đang xem: {activePeriodLabel} ({activePeriodMetrics.completedCount} chuyến)
@@ -1217,6 +1215,7 @@ export default function CorporateFinancialReportView({
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-slate-300 font-semibold">Năm tài chính:</label>
             <select
+              aria-label="Năm"
               value={selectedYear}
               onChange={(e) => setSelectedYear(e.target.value)}
               data-testid="cfo-select-year"
@@ -1828,7 +1827,7 @@ export default function CorporateFinancialReportView({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-[#1B365D] uppercase">
-                  Bảng Báo Cáo Kết Quả Hoạt Động Kinh Doanh & Dòng Tiền {embedded ? activePeriodLabel : `Theo Quý và Cả Năm ${selectedYear}`}
+                  Bảng Báo Cáo Kết Quả Hoạt Động Kinh Doanh & Dòng Tiền {embedded ? `${activePeriodLabel} • Năm ${selectedYear}` : `Theo Quý và Cả Năm ${selectedYear}`}
                 </h3>
                 <p className="text-xs text-slate-500">
                   Đơn vị tính: Đồng Việt Nam (VND) • Cấu trúc chuẩn P&L đa tầng (MS.01 – MS.75)
@@ -1875,7 +1874,7 @@ export default function CorporateFinancialReportView({
                     <th className="py-2.5 px-3 text-right">Quý 3/{selectedYear}</th>
                     <th className="py-2.5 px-3 text-right">Quý 4/{selectedYear}</th>
                     <th className="py-2.5 px-3 text-right bg-[#0D9488]">
-                      {embedded ? 'TỔNG KỲ' : `CẢ NĂM ${selectedYear}`}
+                      {annualLabel.toUpperCase()}
                     </th>
                     <th className="py-2.5 px-2.5 text-right w-24">Tỷ trọng (%)</th>
                   </tr>
@@ -2177,7 +2176,7 @@ export default function CorporateFinancialReportView({
                         </th>
                       ))}
                       <th className="py-2.5 px-3 text-right bg-[#0D9488] min-w-[135px]">
-                        {embedded ? 'TỔNG KỲ' : `CẢ NĂM ${selectedYear}`}
+                        {annualLabel.toUpperCase()}
                       </th>
                     </tr>
                   </thead>
@@ -2932,7 +2931,7 @@ export default function CorporateFinancialReportView({
                       <tfoot>
                         <tr className="row-emerald font-bold bg-emerald-50 double-bottom">
                           <td className="border border-slate-300 py-1.5 px-1.5">
-                            TỔNG {embedded ? 'KỲ' : `CẢ NĂM ${selectedYear}`}
+                            {annualLabel.toUpperCase()}
                           </td>
                           <td className="border border-slate-300 py-1.5 px-1.5 text-center font-mono">
                             {annualSummary.metrics.completedCount}

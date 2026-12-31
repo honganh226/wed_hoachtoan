@@ -1021,8 +1021,10 @@ export class ExcelMonthService {
       const mKey = String(i).padStart(2, '0');
       monthTripCounts[mKey] = 0;
     }
+    const yearMonthTripCounts = {}; // đếm tách từng năm: {'2026-01': 77}
     data.rows.forEach(r => {
       const ym = this.getAccountingMonth(r);
+      if (ym) yearMonthTripCounts[ym] = (yearMonthTripCounts[ym] || 0) + 1;
       if (ym && (!filter.start_date || ym.slice(0, 4) === filter.start_date.slice(0, 4))) {
         const mKey = ym.slice(5, 7);
         if (monthTripCounts[mKey] !== undefined) monthTripCounts[mKey] += 1;
@@ -1033,7 +1035,8 @@ export class ExcelMonthService {
       period_stats: {
         total_all_trips: data.rows.length,
         scoped_trips: rows.length,
-        month_trip_counts: monthTripCounts
+        month_trip_counts: monthTripCounts,
+        year_month_trip_counts: yearMonthTripCounts
       },
       receivables: {
         total_receivable: totalReceivable,
