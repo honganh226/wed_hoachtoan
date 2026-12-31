@@ -1,6 +1,6 @@
 # Bàn giao: đăng nhập và Tổng quan theo mẫu A (31/12/2026)
 
-Nhánh `pc/2026-12-30`. **Chưa lên web.** Codex viết, Claude duyệt, sửa thêm và kiểm.
+Nhánh `pc/2026-12-30`. **Đã lên web 31/12/2026, 11:21 KST** (yêu cầu gộp số 6, `main` = `a228faa`). Codex viết, Claude duyệt, sửa thêm và kiểm.
 
 ## Đã đổi (chỉ phần giao diện `client/`)
 - `LoginModal.jsx`, `LoginIllustration.jsx` (mới): trang đăng nhập toàn màn hình có tranh cảng; hộp đổi tài khoản dùng chung biểu mẫu. Mã QR giữ nguyên.
@@ -22,7 +22,8 @@ Không đổi công thức tiền, API, schema hay dữ liệu.
 - Chưa kiểm: điện thoại thật, in, dữ liệu thật.
 
 ## Bước tiếp
-- Chủ dự án xem thử rồi quyết định lên web.
+- Đã lên web: GitHub `verify` đạt, health 200, chưa đăng nhập thì API trả 401, trang đăng nhập mới hiện đúng. Chưa xem web thật sau khi đăng nhập; chủ dự án mở kiểm giúp.
+- Còn lại: đồng bộ các màn khác theo mẫu A nếu chủ dự án chọn.
 
 ## Tóm tắt gửi Codex
 Mẫu A đã ghép. Claude sửa thêm: nút đầu trang bị cắt và vạch 0 của biểu đồ trên điện thoại, mã chuyến dài, ghi chú phạm vi công nợ, ngày dd/mm/yyyy.
