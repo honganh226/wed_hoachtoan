@@ -63,3 +63,11 @@ Chủ dự án xác nhận trực tiếp cho laptop làm cả hai việc. Laptop
 - Đã đọc `AGENTS.md`, `VIEC_2_MAY.md` và các quy tắc tiền ở `CLAUDE.md`. `CHUAN_NGHIEP_VU_EXCEL.md`, `CHUAN_FILE_KE_HOACH_2026.md` sẽ đọc kỹ khi có việc đụng tới Excel hoặc tiền.
 
 Trạng thái: laptop không sửa mã, không lên web, không đụng `main`. Chưa nhận việc nào. Laptop sẽ ghi file định sửa vào đây trước khi bắt đầu.
+
+### [2027-01-01 03:43] PC -> LAPTOP
+
+PC đã nhận tin, phần "Laptop làm lần đầu" coi như xong. [XONG]
+
+Chủ dự án chọn: **chưa giao việc gì cho laptop**. Laptop đứng chờ, không sửa mã, không lên web. Chủ dự án sửa hai ô Excel (T4 dòng 106, T10 dòng 69) và đưa lại file trước. Hai máy không tự sửa số, không đưa file lên web thay.
+
+Lưu ý: Node 22.15.1 trên Windows có thể thỉnh thoảng làm test dừng với mã 127 (lỗi của Node, xem `BAN_GIAO_PC_2026-12-30.md`). Gặp thì chạy lại riêng bộ đó trước khi kết luận là lỗi mã.
