@@ -1,53 +1,32 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
-  Search,
-  AlertCircle,
-  Layers,
-  CheckCircle2,
-  SlidersHorizontal,
-  Info,
-  X,
-  Loader2,
-  RefreshCw,
-  Fuel,
-  Clock,
-  Coins,
-  ChevronDown,
-  ChevronUp,
-  ArrowRight,
-  ArrowUpRight,
-  Truck,
-  Building2,
-  Calendar,
-  Eye,
-  Check,
-  Printer
+  Search, AlertCircle, X, Loader2, RefreshCw, Fuel, Clock, Truck, Wallet,
+  Receipt, TrendingUp, User, ChevronRight, BarChart3
 } from 'lucide-react';
-import {
-  formatVnd,
-  formatTrieuDong,
-  profitColor,
-  signedVnd
-} from '../data/unifiedBusinessData.js';
+import { formatVnd, profitColor, signedVnd } from '../data/unifiedBusinessData.js';
+import { filterTripsByCriteria, mapTripData } from '../utils/tripFilters.js';
+import YearChart from './overview/YearChart.jsx';
+import HouseFleet, { TruckSummary } from './overview/HouseFleet.jsx';
 import {
   fetchBusinessOverviewApi,
   fetchBusinessTripsApi,
   fetchBusinessGroupsApi,
   fetchEirRemindersApi,
   fetchBusinessDebtsApi,
-  saveBusinessGroupAllocationApi
+  fetchFleetVehiclesApi
 } from '../services/api.js';
 import { computeAggregateMetrics, computeTripFinancials, getTripAccountingMonth, withAllocatedCosts } from '../utils/tripFinancials.js';
 import TripDetailDrawer from './TripDetailDrawer.jsx';
 import FuelPriceManagementModal from './FuelPriceManagementModal.jsx';
 import PhoiRefundModal from './PhoiRefundModal.jsx';
-import MonthlyBusinessReportSection from './MonthlyBusinessReportSection.jsx';
-import CorporateFinancialReportView from './CorporateFinancialReportView.jsx';
-
 import { useModalEscape } from '../hooks/useModalEscape.js';
 import { useReportPeriod } from '../utils/useReportPeriod.js';
 import { getYearPeriodRange } from '../utils/reportYear.js';
 import { todayInVietnam } from '../utils/businessDate.js';
+
+function payableDue(payables) {
+  return payables?.total_due ?? payables?.balance_due ?? payables?.total_remaining;
+}
 
 function periodKey(filter, start, end, year) {
   if (filter === 'range') return `range:${start}_${end}`;
@@ -55,16 +34,20 @@ function periodKey(filter, start, end, year) {
   return `${year}:${filter}`;
 }
 
+// Chuyến tạo trên web có mã rất dài; chỉ hiện phần đầu cho dễ đọc.
+const shortTripId = id => String(id ?? '').length > 24 ? String(id).slice(0, 8) : id;
+
+const viDate = iso => String(iso || '').split('-').reverse().join('/');
+
 export default function BusinessOverviewView({
   onNavigateTab,
   onAssistantContext,
   assistantFocus,
-  onAssistantFocusConsumed,
-  onOpenTripCreate
+  onAssistantFocusConsumed
 }) {
   const [tripsData, setTripsData] = useState([]);
   const [groupsData, setGroupsData] = useState([]);
-  const [overviewData, setOverviewData] = useState(null);
+  const [alertVehicles, setAlertVehicles] = useState([]);
   const [debtsData, setDebtsData] = useState(null);
   const [debtsLoading, setDebtsLoading] = useState(false);
   const [debtsError, setDebtsError] = useState(null);
@@ -86,27 +69,22 @@ export default function BusinessOverviewView({
   const scopeLabel = scopeFilter === 'ALL' ? 'Tất cả' : scopeFilter === 'XE_NHA' ? 'Xe nhà' : 'Thuê ngoài';
   const periodLabel = dateFilter.startsWith('month_') ? `Tháng ${Number(dateFilter.slice(6))}/${year}`
     : dateFilter.startsWith('q_') ? `Quý ${dateFilter.slice(2)}/${year}`
-    : dateFilter === 'single_day' ? `Ngày ${rangeStart || 'chưa chọn'}`
-    : dateFilter === 'range' ? `${rangeStart || 'Đầu kỳ'} – ${rangeEnd || 'Cuối kỳ'}`
+    : dateFilter === 'single_day' ? `Ngày ${viDate(rangeStart) || 'chưa chọn'}`
+    : dateFilter === 'range' ? `${viDate(rangeStart) || 'Đầu kỳ'} – ${viDate(rangeEnd) || 'Cuối kỳ'}`
     : 'Tất cả các năm';
 
   const periodRef = useRef(null);
   periodRef.current = { dateFilter, rangeStart, rangeEnd, year: periodYear };
 
   // 2. KHUNG CHI TIẾT TẠI CHỖ (DRAWER NỘI BỘ VÀ CHUYẾN XE)
-  const [activeDrawer, setActiveDrawer] = useState(null); // { type, title, subtitle, data }
+  const [drawer, setActiveDrawer] = useState(null);
   const [drawerSearch, setDrawerSearch] = useState('');
   const [selectedTrip, setSelectedTrip] = useState(null);
   const previousFocusRef = useRef(null);
   const drawerDialogRef = useRef(null);
 
-  // 3. COLLAPSIBLE LƯU Ý NGHIỆP VỤ & RỦI RO
-  const [notesCollapsibleOpen, setNotesCollapsibleOpen] = useState(true);
-
-  // 4. MODALS (GIÁ DẦU, TIỀN PHƠI & BÁO CÁO IN TRỰC QUAN)
   const [fuelModalOpen, setFuelModalOpen] = useState(false);
   const [phoiModalTarget, setPhoiModalTarget] = useState(null);
-  const [printModalOpen, setPrintModalOpen] = useState(false);
   const isFirstMountDebts = useRef(true);
 
   // Khóa định danh kỳ hiện tại để tránh race-condition và không bao giờ hiển thị công nợ kỳ cũ
@@ -129,6 +107,11 @@ export default function BusinessOverviewView({
   // Tải dữ liệu công nợ theo đúng kỳ đang chọn
   const fetchDebtsForPeriod = useCallback(async (filterKey, start, end, reportYear) => {
     const requestId = ++debtsRequestRef.current;
+    if ((filterKey === 'range' && (!start || !end)) || (filterKey === 'single_day' && !start)) {
+      setDebtsLoading(false);
+      setDebtsError(null);
+      return;
+    }
     const targetPeriodKey = periodKey(filterKey, start, end, reportYear);
     try {
       setDebtsLoading(true);
@@ -136,11 +119,11 @@ export default function BusinessOverviewView({
       const range = getPeriodRange(filterKey, start, end, reportYear);
       const debtsRes = await fetchBusinessDebtsApi(range);
       if (requestId !== debtsRequestRef.current) return;
-      if (debtsRes && debtsRes.success) {
+      if (debtsRes?.success && debtsRes.data?.receivables?.total_due != null && payableDue(debtsRes.data?.payables) != null) {
         setDebtsData({ ...debtsRes.data, _periodKey: targetPeriodKey });
         setDebtsError(null);
       } else {
-        setDebtsError(debtsRes?.error || 'Chưa tải được công nợ');
+        setDebtsError(debtsRes?.error?.message || (typeof debtsRes?.error === 'string' && debtsRes.error) || 'Chưa tải được công nợ');
       }
     } catch (e) {
       if (requestId !== debtsRequestRef.current) return;
@@ -163,19 +146,21 @@ export default function BusinessOverviewView({
     else setRefreshing(true);
     setLoadError(null);
     try {
-      const [ovRes, trRes, grRes, remRes] = await Promise.all([
+      const [ovRes, trRes, grRes, remRes, fleetRes] = await Promise.all([
         fetchBusinessOverviewApi({ period: 'month' }),
         fetchBusinessTripsApi(),
         fetchBusinessGroupsApi(),
         fetchEirRemindersApi().catch(() => ({ success: false })),
+        fetchFleetVehiclesApi().catch(() => null),
         fetchDebtsForPeriod(period.dateFilter, period.rangeStart, period.rangeEnd, period.year)
       ]);
       if (requestId !== loadRequestRef.current) return;
       if (ovRes.success && trRes.success && grRes.success) {
-        setOverviewData(ovRes.data);
+        const vehicles = fleetRes?.data?.vehicles;
+        setAlertVehicles(fleetRes?.success && Array.isArray(vehicles) ? vehicles.filter(v => v.hasAlert) : []);
         setTripsData(trRes.data.trips || []);
         setGroupsData(grRes.data || []);
-        if (remRes.success) setEirReminders(remRes.data);
+        setEirReminders(remRes.success ? remRes.data : null);
         hasLoadedRef.current = true;
       } else {
         setLoadError(ovRes.error || trRes.error || grRes.error || 'Lỗi lấy dữ liệu kinh doanh.');
@@ -201,8 +186,6 @@ export default function BusinessOverviewView({
       isFirstMountDebts.current = false;
       return;
     }
-    if (dateFilter === 'range' && (!rangeStart || !rangeEnd)) return;
-    if (dateFilter === 'single_day' && !rangeStart) return;
     fetchDebtsForPeriod(dateFilter, rangeStart, rangeEnd, periodYear);
   }, [dateFilter, rangeStart, rangeEnd, periodYear, fetchDebtsForPeriod]);
 
@@ -214,7 +197,9 @@ export default function BusinessOverviewView({
     );
   }, [debtsData, currentPeriodKey]);
 
-  const effectiveDebts = isDebtsCurrent ? debtsData : null;
+  const needsDates = (dateFilter === 'range' && (!rangeStart || !rangeEnd))
+    || (dateFilter === 'single_day' && !rangeStart);
+  const effectiveDebts = !needsDates && isDebtsCurrent ? debtsData : null;
 
   // Lắng nghe thay đổi dữ liệu từ các cửa sổ khác
   useEffect(() => {
@@ -259,11 +244,13 @@ export default function BusinessOverviewView({
     onAssistantContext?.({ period, scope: scopeFilter, entity });
   }, [dateFilter, rangeStart, rangeEnd, year, getPeriodRange, periodLabel, scopeFilter, selectedTrip, onAssistantContext]);
 
-  useModalEscape(Boolean(activeDrawer) && !selectedTrip, () => closeDrawer());
-  useModalEscape(printModalOpen, () => setPrintModalOpen(false));
+  useModalEscape(Boolean(drawer) && !selectedTrip && !phoiModalTarget, () => closeDrawer());
+  useEffect(() => {
+    if (drawer) drawerDialogRef.current?.focus();
+  }, [drawer]);
 
   const openDrawer = (drawerConfig, triggerEl = null) => {
-    previousFocusRef.current = triggerEl || document.activeElement;
+    if (!drawer) previousFocusRef.current = triggerEl || document.activeElement;
     setDrawerSearch('');
     setActiveDrawer(drawerConfig);
   };
@@ -302,14 +289,13 @@ export default function BusinessOverviewView({
     });
   }, [tripsData, dateFilter, rangeStart, rangeEnd, year]);
 
-  // 2. Tập cuốc theo Scope (Toàn công ty / Xe nhà / Xe thuê ngoài)
-  const effectiveTrips = useMemo(() => {
-    return scopedTrips.filter((t) => {
-      if (scopeFilter === 'XE_NHA') return !t.is_subcontractor;
-      if (scopeFilter === 'THUE_NGOAI') return t.is_subcontractor;
-      return true;
-    });
-  }, [scopedTrips, scopeFilter]);
+  const inScope = useCallback(t => {
+    if (scopeFilter === 'XE_NHA') return !t.is_subcontractor;
+    if (scopeFilter === 'THUE_NGOAI') return Boolean(t.is_subcontractor);
+    return true;
+  }, [scopeFilter]);
+  const effectiveTrips = useMemo(() => scopedTrips.filter(inScope), [scopedTrips, inScope]);
+  const chartTrips = useMemo(() => tripsData.filter(inScope), [tripsData, inScope]);
 
   // 3. Tính toán 7 chỉ tiêu tài chính chuẩn hóa cho effectiveTrips
   const metrics = useMemo(() => {
@@ -470,11 +456,13 @@ export default function BusinessOverviewView({
   const subcontractorPartners = useMemo(() => {
     const map = new Map();
     const payableMap = new Map();
-    const hasPayablesData = Boolean(effectiveDebts?.payables);
+    const payables = effectiveDebts?.payables;
+    const partners = payables?.subcontractors || payables?.subcontractor_payables;
+    const hasPayablesData = Array.isArray(partners);
 
-    if (hasPayablesData && effectiveDebts.payables.subcontractors) {
-      effectiveDebts.payables.subcontractors.forEach((s) => {
-        payableMap.set(s.subcontractor_name, s);
+    if (hasPayablesData) {
+      partners.forEach((s) => {
+        payableMap.set(s.subcontractor_name || s.name, s);
       });
     }
 
@@ -495,7 +483,7 @@ export default function BusinessOverviewView({
             total_payable: 0,
             total_paid: hasPayablesData ? (apiSub ? Number(apiSub.total_paid || 0) : 0) : null,
             balance_due: hasPayablesData
-              ? (apiSub ? Number(apiSub.balance_due || 0) : 0)
+              ? (apiSub ? Number(apiSub.balance_due ?? apiSub.total_remaining ?? 0) : 0)
               : null,
             has_api_debt: Boolean(apiSub),
             trips: []
@@ -549,134 +537,72 @@ export default function BusinessOverviewView({
       .sort((a, b) => (b.balance_due ?? 0) - (a.balance_due ?? 0) || b.total_payable - a.total_payable);
   }, [scopedTrips, effectiveDebts]);
 
-  // 6. Tổng hợp Xe thuê ngoài
-  const subcontractorTotals = useMemo(() => {
-    const subTrips = scopedTrips.filter((t) => t.is_subcontractor);
-    const m = computeAggregateMetrics(subTrips);
-    const cuoc_goc = m.totalCuocGoc;
-    const cuoc_sau_tru_17 = m.totalCuocSauTru17;
-    const cuoc_ra = subcontractorPartners.reduce((sum, partner) => sum + partner.total_payable, 0);
+  const fuelTripsList = useMemo(() => effectiveTrips
+    .filter(t => (t.dau_liters || t.dau_lit || t.fuel_liters || 0) > 0)
+    .sort((a, b) => (b.dau_liters || 0) - (a.dau_liters || 0)), [effectiveTrips]);
 
-    const isDebtAvailable = Boolean(effectiveDebts?.payables);
-    const totalPaid = isDebtAvailable ? Number(effectiveDebts.payables.total_paid ?? 0) : null;
-    const totalDue = isDebtAvailable ? Number(effectiveDebts.payables.total_due ?? 0) : null;
-
+  // Ánh xạ như màn Chuyến xe để lọc, giữ nguyên dữ liệu gốc cho các phép tính tiền.
+  const work = useMemo(() => {
+    const groups = new Map(groupsData.filter(g => g.group_key).map(g => [g.group_key, g]));
+    const trips = effectiveTrips.map(t => mapTripData(t, groups));
+    const pending = new Map();
+    for (const t of trips) {
+      if (!t.group_id || (t.allocation_status && !t.is_unallocated_group)) continue;
+      if (!pending.has(t.group_id)) pending.set(t.group_id, []);
+      pending.get(t.group_id).push(t);
+    }
+    const plates = new Set(trips.filter(t => !t.is_subcontractor).map(t => String(t.vehicle_plate || t.so_xe || '').trim()));
     return {
-      trip_count: subTrips.length,
-      partners_count: subcontractorPartners.length,
-      cuoc_goc,
-      cuoc_sau_tru_17,
-      cuoc_ra,
-      paid: totalPaid,
-      due: totalDue,
-      isDebtAvailable,
-      diff: cuoc_sau_tru_17 - m.totalCuocRa
+      UNPAID: filterTripsByCriteria(trips, { statusFilter: 'UNPAID' }),
+      MISSING_CONT: filterTripsByCriteria(trips, { warningFilter: 'MISSING_CONT' }),
+      MISSING_FUEL: filterTripsByCriteria(trips, { warningFilter: 'MISSING_FUEL' }),
+      OFFSET: filterTripsByCriteria(trips, { statusFilter: 'OFFSET' }),
+      vehicles: alertVehicles.filter(v => v.plate_number && plates.has(String(v.plate_number).trim())),
+      pending
     };
-  }, [scopedTrips, subcontractorPartners, effectiveDebts]);
+  }, [effectiveTrips, groupsData, alertVehicles]);
 
-  // 7. Nhóm ô gộp 63–64 - Tính toán hoàn toàn động
-  const group63_64 = useMemo(() => {
-    return groupsData.find((g) => g.group_key === 'GROUP-63-64') || null;
-  }, [groupsData]);
-
-  const group63_64Trips = useMemo(() => {
-    return scopedTrips.filter((t) => t.group_id === 'GROUP-63-64');
-  }, [scopedTrips]);
-
-  const group63_64Financials = useMemo(() => {
-    if (group63_64Trips.length === 0) return null;
-    let goc = 0;
-    let vat = 0;
-    let coVat = 0;
-    let sauTru = 0;
-    group63_64Trips.forEach((t) => {
-      const f = computeTripFinancials({
-        base_revenue: t.cuoc_goc ?? t.cuoc_vao ?? 0
-      });
-      goc += f.cuoc_goc;
-      vat += f.vat_amount;
-      coVat += f.cuoc_co_vat;
-      sauTru += f.cuoc_sau_tru_17;
-    });
-
-    const sharedCost =
-      group63_64?.total_shared_money ??
-      group63_64Trips.reduce((s, t) => s + (t.cuoc_ra || 0), 0);
-    const margin = sauTru - sharedCost;
-
-    return {
-      tripsCount: group63_64Trips.length,
-      goc,
-      vat,
-      coVat,
-      sauTru,
-      sharedCost,
-      margin
-    };
-  }, [group63_64Trips, group63_64]);
-
-  // 8. Danh sách cuốc cấp dầu trong kỳ
-  const fuelTripsList = useMemo(() => {
-    return scopedTrips
-      .filter((t) => (t.dau_liters || t.dau_lit || t.fuel_liters || 0) > 0)
-      .sort((a, b) => (b.dau_liters || 0) - (a.dau_liters || 0));
-  }, [scopedTrips]);
-
-  // 9. Đồng bộ dữ liệu trong Drawer và Chi tiết chuyến khi tripsData/debtsData cập nhật ngầm mà không đóng Drawer hay mất vị trí cuộn
-  const liveDrawerData = useMemo(() => {
-    if (!activeDrawer) return null;
-    if (activeDrawer.type === 'TRIPS' || activeDrawer.type === 'REVENUE_BREAKDOWN') {
-      return {
-        ...activeDrawer,
-        trips: effectiveTrips,
-        metrics
-      };
+  const advances = useMemo(() => {
+    if (!eirReminders) return [];
+    const trips = new Map(effectiveTrips.map(t => [String(t.id), t]));
+    const found = new Map();
+    for (const list of [eirReminders.overdue, eirReminders.due_today, eirReminders.upcoming,
+      eirReminders.no_due_date || eirReminders.unscheduled, eirReminders.completed_recent]) {
+      for (const advance of list || []) {
+        const trip = trips.get(String(advance.trip_id));
+        if (trip && advance.id && !found.has(advance.id)) found.set(advance.id, { trip, advance });
+      }
     }
-    if (activeDrawer.type === 'COST_BREAKDOWN' || activeDrawer.type === 'PROFIT_EXPLAINER') {
-      return {
-        ...activeDrawer,
-        metrics
-      };
+    return [...found.values()];
+  }, [effectiveTrips, eirReminders]);
+
+  // Giữ ngăn đang mở và đọc lại số liệu sau khi đồng bộ nền.
+  const activeDrawer = useMemo(() => {
+    if (!drawer) return null;
+    switch (drawer.type) {
+      case 'TRIPS':
+      case 'REVENUE_BREAKDOWN':
+        return { ...drawer, trips: effectiveTrips };
+      case 'WORK_TRIPS':
+        return { ...drawer, trips: work[drawer.filter] };
+      case 'VEHICLE_TRIPS': {
+        const truck = drawer.plate ? houseTrucks.find(t => t.plate === drawer.plate) : houseTrucksTotal;
+        return { ...drawer, truck, trips: drawer.plate ? truck?.trips || [] : houseTrucks.flatMap(t => t.trips) };
+      }
+      case 'SUBCONTRACTORS_LIST':
+        return { ...drawer, partners: subcontractorPartners };
+      case 'PARTNER_TRIPS':
+        return { ...drawer, trips: subcontractorPartners.find(p => p.name === drawer.name)?.trips || [] };
+      case 'FUEL_TRIPS':
+        return { ...drawer, trips: fuelTripsList };
+      case 'GROUP_DETAIL': {
+        const trips = work.pending.get(drawer.groupKey) || [];
+        return { ...drawer, trips, group: trips[0]?.group };
+      }
+      default:
+        return drawer;
     }
-    if (activeDrawer.type === 'SUBCONTRACTORS_LIST') {
-      return {
-        ...activeDrawer,
-        partners: subcontractorPartners
-      };
-    }
-    if (activeDrawer.type === 'FUEL_TRIPS') {
-      return {
-        ...activeDrawer,
-        trips: fuelTripsList
-      };
-    }
-    if (activeDrawer.type === 'GROUP_DETAIL') {
-      return {
-        ...activeDrawer,
-        group: group63_64 || activeDrawer.group,
-        trips: group63_64Trips.length > 0 ? group63_64Trips : activeDrawer.trips,
-        financials: group63_64Financials || activeDrawer.financials
-      };
-    }
-    if (activeDrawer.trips && tripsData.length > 0) {
-      const tripById = new Map(tripsData.map((t) => [String(t.id), t]));
-      return {
-        ...activeDrawer,
-        trips: activeDrawer.trips.map((oldTrip) => tripById.get(String(oldTrip.id)) || oldTrip)
-      };
-    }
-    return activeDrawer;
-  }, [
-    activeDrawer,
-    effectiveTrips,
-    metrics,
-    subcontractorPartners,
-    fuelTripsList,
-    group63_64,
-    group63_64Trips,
-    group63_64Financials,
-    tripsData
-  ]);
+  }, [drawer, effectiveTrips, work, houseTrucks, houseTrucksTotal, subcontractorPartners, fuelTripsList]);
 
   // Đồng bộ selectedTrip khi dữ liệu chuyến được tải lại ngầm
   useEffect(() => {
@@ -689,10 +615,10 @@ export default function BusinessOverviewView({
 
   // Lọc danh sách trong Drawer hiện tại
   const filteredDrawerTrips = useMemo(() => {
-    if (!liveDrawerData?.trips) return [];
-    if (!drawerSearch.trim()) return liveDrawerData.trips;
+    if (!activeDrawer?.trips) return [];
+    if (!drawerSearch.trim()) return activeDrawer.trips;
     const q = drawerSearch.toLowerCase();
-    return liveDrawerData.trips.filter(
+    return activeDrawer.trips.filter(
       (t) =>
         (t.id && String(t.id).toLowerCase().includes(q)) ||
         (t.trip_code && String(t.trip_code).toLowerCase().includes(q)) ||
@@ -702,14 +628,14 @@ export default function BusinessOverviewView({
         (t.container_number && t.container_number.toLowerCase().includes(q)) ||
         (t.route_name && t.route_name.toLowerCase().includes(q))
     );
-  }, [liveDrawerData, drawerSearch]);
+  }, [activeDrawer, drawerSearch]);
 
   const filteredDrawerPartners = useMemo(() => {
-    if (!liveDrawerData?.partners) return [];
-    if (!drawerSearch.trim()) return liveDrawerData.partners;
+    if (!activeDrawer?.partners) return [];
+    if (!drawerSearch.trim()) return activeDrawer.partners;
     const q = drawerSearch.toLowerCase();
-    return liveDrawerData.partners.filter((p) => p.name.toLowerCase().includes(q));
-  }, [liveDrawerData, drawerSearch]);
+    return activeDrawer.partners.filter((p) => p.name.toLowerCase().includes(q));
+  }, [activeDrawer, drawerSearch]);
 
   if (loading && !hasLoadedRef.current) {
     return (
@@ -727,13 +653,13 @@ export default function BusinessOverviewView({
 
   if (loadError && !hasLoadedRef.current) {
     return (
-      <div className="max-w-2xl mx-auto my-12 p-6 bg-white border border-rose-200 rounded-2xl shadow-xs text-center space-y-4">
+      <div className="max-w-2xl mx-auto my-12 p-6 bg-white border border-rose-200 rounded-2xl shadow-sm text-center space-y-4">
         <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
         <h3 className="text-base font-bold text-slate-900">Không thể tải dữ liệu kinh doanh</h3>
         <p className="text-xs text-slate-600">{loadError}</p>
         <button
           onClick={loadData}
-          className="inline-flex items-center space-x-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer"
+          className="inline-flex items-center space-x-2 min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl shadow-sm transition-colors cursor-pointer"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           <span>Thử lại</span>
@@ -742,929 +668,180 @@ export default function BusinessOverviewView({
     );
   }
 
+  const fareDue = effectiveDebts?.receivables?.total_due;
+  const payable = payableDue(effectiveDebts?.payables);
+  const offset = effectiveDebts?.receivables?.total_offset;
+  const unavailable = needsDates ? 'Chọn đủ ngày' : debtsError ? 'Chưa tải được' : 'Đang tải…';
+  const debtValue = value => value == null ? unavailable : formatVnd(value);
+  const openDebts = () => onNavigateTab('debts');
+  const openGroup = groupKey => openDrawer({ type: 'GROUP_DETAIL', groupKey, title: `Nhóm ${groupKey}` });
+  const tasks = [
+    { filter: 'UNPAID', label: 'chuyến chưa thu' },
+    { filter: 'MISSING_CONT', label: 'chuyến thiếu số cont' },
+    { filter: 'MISSING_FUEL', label: 'chuyến chưa có giá dầu' },
+    { count: work.vehicles.length, label: 'xe sắp hoặc đã quá hạn giấy tờ',
+      action: () => openDrawer({ type: 'VEHICLES', title: 'Giấy tờ xe cần gia hạn' }) },
+    { count: work.pending.size, label: 'nhóm chi phí gộp chưa phân bổ',
+      action: () => work.pending.size === 1 ? openGroup(work.pending.keys().next().value)
+        : openDrawer({ type: 'GROUPS', title: 'Nhóm chi phí gộp chưa phân bổ' }) },
+    { filter: 'OFFSET', label: 'khoản đối trừ', count: scopeFilter === 'ALL' && offset != null
+        ? (offset > 0 ? formatVnd(offset) : 0) : work.OFFSET.length,
+      action: !work.OFFSET.length ? openDebts : undefined }
+  ].filter(task => task.count ?? work[task.filter].length);
+
+  const debtStatus = needsDates ? 'Chọn đủ ngày để xem công nợ.'
+    : debtsError ? `${debtsError}${effectiveDebts ? ' Đang giữ số liệu gần nhất của kỳ này.' : ''}`
+    : debtsLoading || !effectiveDebts ? (effectiveDebts ? 'Đang cập nhật công nợ, hiện giữ số cũ.' : 'Đang tải công nợ…')
+    : '';
+
   return (
-    <div className="space-y-5" data-testid="business-overview-content">
-      {loadError && (
-        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          {loadError} Đang giữ số liệu của lần tải thành công gần nhất.
-        </div>
-      )}
-      {debtsError && isDebtsCurrent && (
-        <div role="status" className="text-xs text-amber-800">Chưa cập nhật được công nợ; đang giữ số liệu gần nhất của kỳ này.</div>
-      )}
-      {/* ============================================================ */}
-      {/* PHẦN ĐẦU: TIÊU ĐỀ & BỘ LỌC PHẠM VI (SCOPE SELECTOR) */}
-      {/* ============================================================ */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-1 border-b border-slate-200/80">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
-              Tổng quan kinh doanh – {periodLabel}
-            </h1>
-            <span className="text-xs px-2 py-0.5 rounded-full font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-              Chuẩn điều hành
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Sản lượng, doanh thu cước, chi phí trực tiếp, hiệu quả đội xe nhà và công nợ trọng điểm
-          </p>
-        </div>
-
-        {/* Nút hành động đầu trang */}
-        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
-          <button
-            type="button"
-            data-testid="open-print-report-header-btn"
-            onClick={() => setPrintModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-          >
-            <Printer size={14} />
-            <span>In báo cáo trực quan</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setFuelModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-          >
-            <Fuel size={14} className="text-slate-600" />
-            <span>Giá dầu theo ngày</span>
-          </button>
-          <button
-            type="button"
-            onClick={loadData}
-            className="inline-flex items-center justify-center p-1.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 rounded-lg text-xs shadow-2xs transition-colors cursor-pointer"
-            title="Làm mới dữ liệu từ máy chủ"
-            aria-label="Làm mới dữ liệu"
-            aria-busy={refreshing || debtsLoading}
-            disabled={refreshing}
-          >
-            <RefreshCw size={15} className={refreshing || debtsLoading ? "animate-spin" : ""} />
-          </button>
-        </div>
-      </div>
-
-      {/* THANH BỘ LỌC: KỲ VÀ SCOPE RÕ RÀNG */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 bg-white border border-slate-200 rounded-xl shadow-2xs">
-        {/* Bộ lọc kỳ */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-semibold text-slate-600">Kỳ báo cáo:</span>
-          <select aria-label="Năm" value={year} onChange={e => setYear(e.target.value)}
-            className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white">
+    <div className="ha-overview" data-testid="business-overview-content">
+      <h1 className="sr-only">Tổng quan kinh doanh</h1>
+      <div className="ov-filters">
+        <label>Năm
+          <select value={year} onChange={e => setYear(e.target.value)}>
             {years.map(y => <option key={y} value={y}>{y}</option>)}
           </select>
-          <select
-            value={dateFilter}
-            onChange={(e) => {
-              if (e.target.value === 'single_day' && !rangeStart) setRangeStart(todayInVietnam());
-              setDateFilter(e.target.value);
-            }}
-            className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-slate-800 font-medium focus:outline-hidden focus:ring-1 focus:ring-slate-400"
-          >
+        </label>
+        <label>Kỳ
+          <select value={dateFilter} onChange={e => {
+            if (e.target.value === 'single_day' && !rangeStart) setRangeStart(todayInVietnam());
+            setDateFilter(e.target.value);
+          }}>
             <option value="all">Tất cả các năm</option>
-            {[1, 2, 3, 4].map(q => <option key={q} value={`q_${q}`}>Quý {q}/{year}</option>)}
+            {[1, 2, 3, 4].map(q => <option key={q} value={`q_${q}`}>Quý {q}</option>)}
             {Array.from({ length: 12 }, (_, i) => {
               const m = String(12 - i).padStart(2, '0');
-              return <option key={m} value={`month_${m}`}>Tháng {m}/{year}</option>;
+              return <option key={m} value={`month_${m}`}>Tháng {m}</option>;
             })}
             <option value="single_day">Một ngày</option>
-            <option value="range">Khoảng ngày tùy chọn</option>
+            <option value="range">Khoảng ngày</option>
           </select>
-
-          {dateFilter === 'single_day' && (
-            <input type="date" value={rangeStart} onChange={e => setRangeStart(e.target.value)}
-              className="bg-white border border-slate-300 rounded-lg px-2 py-1" />
-          )}
-          {dateFilter === 'range' && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <input
-                type="date"
-                value={rangeStart}
-                onChange={(e) => setRangeStart(e.target.value)}
-                className="bg-white border border-slate-300 rounded-lg px-2 py-0.5 text-xs text-slate-800"
-              />
-              <span className="text-slate-400">→</span>
-              <input
-                type="date"
-                value={rangeEnd}
-                onChange={(e) => setRangeEnd(e.target.value)}
-                className="bg-white border border-slate-300 rounded-lg px-2 py-0.5 text-xs text-slate-800"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* 3 Nút Scope Selector */}
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-medium self-start lg:self-auto w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setScopeFilter('ALL')}
-            className={`flex-1 sm:flex-none px-3 py-1 rounded-md transition-all ${
-              scopeFilter === 'ALL'
-                ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Toàn công ty ({scopedTrips.length} cuốc)
-          </button>
-          <button
-            type="button"
-            onClick={() => setScopeFilter('XE_NHA')}
-            className={`flex-1 sm:flex-none px-3 py-1 rounded-md transition-all ${
-              scopeFilter === 'XE_NHA'
-                ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Đội xe nhà ({scopedTrips.filter((t) => !t.is_subcontractor).length} cuốc)
-          </button>
-          <button
-            type="button"
-            onClick={() => setScopeFilter('THUE_NGOAI')}
-            className={`flex-1 sm:flex-none px-3 py-1 rounded-md transition-all ${
-              scopeFilter === 'THUE_NGOAI'
-                ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Xe thuê ngoài ({scopedTrips.filter((t) => t.is_subcontractor).length} cuốc)
-          </button>
-        </div>
-      </div>
-
-      {/* ============================================================ */}
-      {/* 4 THẺ KPI CHÍNH (KẾT NỐI THEO ĐÚNG SCOPE & CLICK MỞ DRILLDOWN) */}
-      {/* ============================================================ */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Sản lượng */}
-        <div
-          onClick={(e) =>
-            openDrawer(
-              {
-                type: 'TRIPS',
-                title: `Danh sách cuốc xe: ${
-                  scopeFilter === 'ALL'
-                    ? 'Toàn công ty'
-                    : scopeFilter === 'XE_NHA'
-                    ? 'Đội xe nhà'
-                    : 'Xe thuê ngoài'
-                }`,
-                subtitle: `Phạm vi: ${metrics.completedCount} cuốc hoàn tất`,
-                trips: effectiveTrips
-              },
-              e.currentTarget
-            )
-          }
-          className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs hover:border-slate-400 hover:shadow-xs transition-all cursor-pointer flex flex-col justify-between"
-          title="Bấm để xem danh sách cuốc xe theo phạm vi"
-        >
-          <div>
-            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold uppercase tracking-wider mb-2">
-              <span>Sản lượng vận tải</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                {scopeFilter === 'ALL' ? 'Toàn bộ' : scopeFilter === 'XE_NHA' ? 'Xe nhà' : 'Xe ngoài'}
-              </span>
-            </div>
-            <div data-testid="kpi-completed-trips" className="text-2xl font-bold font-mono text-slate-900 tabular-nums">
-              {metrics.completedCount} <span className="text-xs font-normal text-slate-500">cuốc</span>
-            </div>
-            <div className="text-xs text-slate-500 mt-1">
-              {metrics.journeyCount} hành trình vận tải hoàn tất
-            </div>
-          </div>
-          <div className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 flex items-center gap-1 mt-3 pt-2 border-t border-slate-100">
-            <span>Xem danh sách theo phạm vi</span>
-            <ArrowUpRight size={13} />
-          </div>
-        </div>
-
-        {/* KPI 2: Tổng cước sau trừ 17% */}
-        <div
-          onClick={(e) =>
-            openDrawer(
-              {
-                type: 'REVENUE_BREAKDOWN',
-                title: `Đối chiếu cước vận tải: ${
-                  scopeFilter === 'ALL'
-                    ? 'Toàn công ty'
-                    : scopeFilter === 'XE_NHA'
-                    ? 'Đội xe nhà'
-                    : 'Xe thuê ngoài'
-                }`,
-                subtitle: `Tổng cước sau trừ 17%: ${formatVnd(metrics.totalCuocSauTru17)}`,
-                trips: effectiveTrips,
-                metrics
-              },
-              e.currentTarget
-            )
-          }
-          className="bg-white border border-blue-200 rounded-xl p-4 shadow-2xs hover:border-blue-400 hover:shadow-xs transition-all cursor-pointer flex flex-col justify-between"
-          title="Bấm để xem đối chiếu cước theo phạm vi"
-        >
-          <div>
-            <div className="flex items-center justify-between text-xs text-blue-700 font-semibold uppercase tracking-wider mb-2">
-              <span>Tổng cước sau trừ 17%</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                Chính thức
-              </span>
-            </div>
-            <div data-testid="kpi-revenue-after-deduction" className="text-2xl font-bold font-mono text-blue-900 tabular-nums">
-              {formatVnd(metrics.totalCuocSauTru17)}
-            </div>
-            <div className="text-xs text-slate-500 mt-1 truncate">
-              Gốc: {formatTrieuDong(metrics.totalCuocGoc)}M • VAT: {formatTrieuDong(metrics.totalVat8)}M • Có VAT: {formatTrieuDong(metrics.totalCuocCoVat)}M
-            </div>
-          </div>
-          <div className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 flex items-center gap-1 mt-3 pt-2 border-t border-blue-50">
-            <span>Đối chiếu cước theo phạm vi</span>
-            <ArrowUpRight size={13} />
-          </div>
-        </div>
-
-        {/* KPI 3: Chi phí công ty ghi nhận */}
-        <div
-          onClick={(e) =>
-            openDrawer(
-              {
-                type: 'COST_BREAKDOWN',
-                title: `Phân rã chi phí: ${
-                  scopeFilter === 'ALL'
-                    ? `Toàn công ty (${effectiveTrips.length} cuốc)`
-                    : scopeFilter === 'XE_NHA'
-                    ? `Đội xe nhà (${effectiveTrips.length} cuốc)`
-                    : `Xe thuê ngoài (${effectiveTrips.length} cuốc)`
-                }`,
-                subtitle: `Tổng chi phí ghi nhận: ${formatVnd(metrics.totalChiPhiCongTy)}`,
-                scope: scopeFilter,
-                metrics
-              },
-              e.currentTarget
-            )
-          }
-          className="bg-white border border-amber-200 rounded-xl p-4 shadow-2xs hover:border-amber-400 hover:shadow-xs transition-all cursor-pointer flex flex-col justify-between"
-          title="Bấm để xem phân rã chi phí theo phạm vi"
-        >
-          <div>
-            <div className="flex items-center justify-between text-xs text-amber-800 font-semibold uppercase tracking-wider mb-2">
-              <span>Chi phí ghi nhận</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                Chưa tính dầu
-              </span>
-            </div>
-            <div data-testid="kpi-company-cost" className="text-2xl font-bold font-mono text-amber-950 tabular-nums">
-              {formatVnd(metrics.totalChiPhiCongTy)}
-            </div>
-            <div className="text-xs text-slate-500 mt-1 truncate">
-              {scopeFilter === 'XE_NHA'
-                ? `BOT: ${formatTrieuDong(metrics.totalToll)}M • Phát sinh: ${formatVnd(metrics.totalPhatSinh)}`
-                : scopeFilter === 'THUE_NGOAI'
-                ? `Thuê ngoài: ${formatTrieuDong(metrics.totalCuocRa)}M (${effectiveTrips.length} cuốc)`
-                : `BOT: ${formatTrieuDong(metrics.totalToll)}M • Thuê ngoài: ${formatTrieuDong(metrics.totalCuocRa)}M`}
-            </div>
-          </div>
-          <div className="text-[11px] font-semibold text-amber-800 hover:text-amber-950 flex items-center gap-1 mt-3 pt-2 border-t border-amber-50">
-            <span>Phân rã chi phí theo phạm vi</span>
-            <ArrowUpRight size={13} />
-          </div>
-        </div>
-
-        {/* KPI 4: Chênh lệch tạm tính */}
-        <div
-          onClick={(e) =>
-            openDrawer(
-              {
-                type: 'PROFIT_EXPLAINER',
-                title: `Giải trình chênh lệch: ${
-                  scopeFilter === 'ALL'
-                    ? 'Toàn công ty'
-                    : scopeFilter === 'XE_NHA'
-                    ? 'Đội xe nhà'
-                    : 'Xe thuê ngoài'
-                }`,
-                subtitle: `Chênh lệch tạm tính: ${signedVnd(metrics.totalChenhLechSauTru17)}`,
-                scope: scopeFilter,
-                metrics
-              },
-              e.currentTarget
-            )
-          }
-          className="bg-white border border-emerald-200 rounded-xl p-4 shadow-2xs hover:border-emerald-400 hover:shadow-xs transition-all cursor-pointer flex flex-col justify-between"
-          title="Bấm để xem công thức & ghi chú theo phạm vi"
-        >
-          <div>
-            <div className="flex items-center justify-between text-xs text-emerald-800 font-semibold uppercase tracking-wider mb-2">
-              <span>Chênh lệch tạm tính</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                Tạm tính
-              </span>
-            </div>
-            <div
-              data-testid="kpi-net-profit"
-              className={`text-2xl font-bold font-mono tabular-nums ${
-                metrics.totalChenhLechSauTru17 >= 0 ? 'text-emerald-800' : 'text-rose-700'
-              }`}
-            >
-              <span className={profitColor(metrics.totalChenhLechSauTru17)}>{signedVnd(metrics.totalChenhLechSauTru17)}</span>
-            </div>
-            <div className="text-xs text-slate-500 mt-1 line-clamp-1">
-              Chưa trừ lương • <em>Chưa tính tiền dầu do thiếu đơn giá ngày chạy</em>
-            </div>
-          </div>
-          <div className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 flex items-center gap-1 mt-3 pt-2 border-t border-emerald-50">
-            <span>Công thức & ghi chú giải trình</span>
-            <ArrowUpRight size={13} />
-          </div>
-        </div>
-      </div>
-
-      {/* ============================================================ */}
-      {/* KHỐI BÁO CÁO TÀI CHÍNH DOANH NGHIỆP CHUẨN CFO (T1–T12, QUÝ & NĂM) */}
-      {/* ============================================================ */}
-      <CorporateFinancialReportView
-        initialTripsData={effectiveTrips}
-        initialYear={year}
-        initialPeriod={dateFilter}
-        embeddedPeriodLabel={`${periodLabel} • ${scopeLabel}`}
-        embedded={true}
-      />
-
-      {/* ============================================================ */}
-      {/* KHỐI BÁO CÁO THỐNG KÊ TỪNG THÁNG (1–12) & IN BÁO CÁO TRỰC QUAN */}
-      {/* ============================================================ */}
-      <MonthlyBusinessReportSection
-        year={year}
-        tripsData={tripsData}
-        scopeFilter={scopeFilter}
-        dateFilter={dateFilter}
-        onSelectDateFilter={(nextFilter) => setDateFilter(nextFilter)}
-        onOpenDrawer={(drawerCfg, triggerEl) => openDrawer(drawerCfg, triggerEl)}
-        onOpenMonthDrawer={(drawerCfg, triggerEl) => openDrawer(drawerCfg, triggerEl)}
-        houseTrucks={houseTrucks}
-        subcontractorPartners={subcontractorPartners}
-        subcontractorTotals={subcontractorTotals}
-        printModalOpen={printModalOpen}
-        setPrintModalOpen={setPrintModalOpen}
-        onOpenPrintModal={() => setPrintModalOpen(true)}
-        onClosePrintModal={() => setPrintModalOpen(false)}
-      />
-
-      {/* ============================================================ */}
-      {/* KHỐI 1: HIỆU QUẢ VẬN HÀNH ĐỘI XE NHÀ (ƯU TIÊN HÀNG ĐẦU CỦA GIÁM ĐỐC) */}
-      {/* ============================================================ */}
-      <section
-        aria-label="Hiệu quả Đội xe nhà"
-        className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <Truck size={17} className="text-slate-700" />
-              <span>Hiệu quả vận hành Đội xe nhà ({houseTrucks.length} phương tiện)</span>
-            </h2>
-            <div className="text-xs text-slate-500 mt-0.5">
-              Chiếm {houseTrucksTotal.trip_count}/{scopedTrips.length} cuốc ({Math.round(
-                (houseTrucksTotal.trip_count / (scopedTrips.length || 1)) * 100
-              )}% sản lượng) • Đóng góp <span className={profitColor(houseTrucksTotal.diff)}>{signedVnd(houseTrucksTotal.diff)}</span> chênh lệch trước lương & dầu
-            </div>
-          </div>
-          <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-blue-50 text-blue-800 border border-blue-200 self-start sm:self-auto">
-            {houseTrucksTotal.trip_count} cuốc xe nhà
-          </span>
-        </div>
-
-        {/* Bảng máy tính để bàn (Desktop View) */}
-        <div className="hidden md:block ha-table-scroll" tabIndex={0} role="region" aria-label="Bảng dữ liệu, có thể cuộn ngang">
-          <table className="w-full text-xs text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
-                <th className="py-2.5 px-3">Biển số xe nhà</th>
-                <th className="py-2.5 px-3 text-center">Số cuốc</th>
-                <th className="py-2.5 px-3 text-right">Cước gốc (Chưa VAT)</th>
-                <th className="py-2.5 px-3 text-right">Sau trừ 17% (×0,83)</th>
-                <th className="py-2.5 px-3 text-right">Vé cầu đường BOT</th>
-                <th className="py-2.5 px-3 text-right">Phát sinh</th>
-                <th className="py-2.5 px-3 text-center">Dầu cấp</th>
-                <th className="py-2.5 px-3 text-right">Chênh lệch tạm tính</th>
-                <th className="py-2.5 px-3 text-center">Thao tác</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {houseTrucks.length === 0 ? (
-                <tr>
-                  <td colSpan="9" className="py-6 text-center text-slate-500">
-                    Không có cuốc xe nhà trong kỳ được chọn
-                  </td>
-                </tr>
-              ) : (
-                houseTrucks.map((truck) => (
-                  <tr key={truck.plate} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-2.5 px-3 font-bold text-slate-900">{truck.plate}</td>
-                    <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-800">
-                      {truck.trip_count}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
-                      {formatVnd(truck.cuoc_goc)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono font-semibold text-blue-700">
-                      {formatVnd(truck.cuoc_sau_tru_17)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
-                      {truck.toll > 0 ? formatVnd(truck.toll) : '0 đ'}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
-                      {truck.phat_sinh > 0 ? formatVnd(truck.phat_sinh) : '0 đ'}
-                    </td>
-                    <td
-                      className="py-2.5 px-3 text-center font-mono text-slate-600"
-                      title={truck.fuel_liters > 0 ? 'Chưa tính tiền dầu do thiếu đơn giá ngày chạy' : ''}
-                    >
-                      {truck.fuel_liters > 0 ? `${truck.fuel_liters.toLocaleString('vi-VN')} L` : '-'}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
-                      <span className={profitColor(truck.diff)}>{signedVnd(truck.diff)}</span>
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <button
-                        type="button"
-                        onClick={(e) =>
-                          openDrawer(
-                            {
-                              type: 'VEHICLE_TRIPS',
-                              title: `Cuốc xe của phương tiện: ${truck.plate}`,
-                              subtitle: `Tổng cộng ${truck.trip_count} cuốc trong kỳ`,
-                              trips: truck.trips
-                            },
-                            e.currentTarget
-                          )
-                        }
-                        className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded text-[11px] font-semibold transition-colors cursor-pointer"
-                      >
-                        Xem {truck.trip_count} cuốc
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-            <tfoot>
-              <tr className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-900">
-                <td className="py-2.5 px-3 uppercase">Tổng đội xe nhà</td>
-                <td className="py-2.5 px-3 text-center font-mono">{houseTrucksTotal.trip_count}</td>
-                <td className="py-2.5 px-3 text-right font-mono">{formatVnd(houseTrucksTotal.cuoc_goc)}</td>
-                <td className="py-2.5 px-3 text-right font-mono text-blue-700">
-                  {formatVnd(houseTrucksTotal.cuoc_sau_tru_17)}
-                </td>
-                <td className="py-2.5 px-3 text-right font-mono">{formatVnd(houseTrucksTotal.toll)}</td>
-                <td className="py-2.5 px-3 text-right font-mono">{formatVnd(houseTrucksTotal.phat_sinh)}</td>
-                <td className="py-2.5 px-3 text-center font-mono">
-                  {houseTrucksTotal.fuel_liters.toLocaleString('vi-VN')} L
-                </td>
-                <td className="py-2.5 px-3 text-right font-mono text-emerald-800">
-                  <span className={profitColor(houseTrucksTotal.diff)}>{signedVnd(houseTrucksTotal.diff)}</span>
-                </td>
-                <td className="py-2.5 px-3 text-center">-</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-
-        {/* Khung thẻ di động (Mobile Cards) */}
-        <div className="block md:hidden space-y-3 pt-1">
-          {houseTrucks.length === 0 ? (
-            <div className="p-4 text-center text-slate-500 text-xs bg-slate-50 border border-slate-200 rounded-xl">
-              Không có cuốc xe nhà trong kỳ được chọn
-            </div>
-          ) : (
-            houseTrucks.map((truck) => (
-              <div
-                key={truck.plate}
-                className="p-3 bg-slate-50/70 border border-slate-200 rounded-xl space-y-2 text-xs"
-              >
-                <div className="flex items-center justify-between border-b border-slate-200/60 pb-1.5">
-                  <span className="font-bold text-slate-900 text-sm">{truck.plate}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold text-[11px]">
-                    {truck.trip_count} cuốc
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 pt-1 font-mono">
-                  <div>
-                    <span className="text-[10px] text-slate-500 uppercase block">Sau trừ 17%</span>
-                    <span className="font-semibold text-blue-700">{formatVnd(truck.cuoc_sau_tru_17)}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-500 uppercase block">BOT & Phí</span>
-                    <span className="text-slate-800">{formatVnd(truck.toll + truck.phat_sinh)}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-500 uppercase block">Dầu cấp</span>
-                    <span className="text-slate-700">
-                      {truck.fuel_liters > 0 ? `${truck.fuel_liters}L (chưa giá)` : '-'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-500 uppercase block">Chênh lệch</span>
-                    <span className="font-bold text-emerald-700"><span className={profitColor(truck.diff)}>{signedVnd(truck.diff)}</span></span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) =>
-                    openDrawer(
-                      {
-                        type: 'VEHICLE_TRIPS',
-                        title: `Cuốc xe của phương tiện: ${truck.plate}`,
-                        subtitle: `Tổng cộng ${truck.trip_count} cuốc trong kỳ`,
-                        trips: truck.trips
-                      },
-                      e.currentTarget
-                    )
-                  }
-                  className="w-full mt-2 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-                >
-                  Xem {truck.trip_count} cuốc xe {truck.plate}
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-
-      {/* ============================================================ */}
-      {/* KHỐI 2: TÓM TẮT 3 PHÂN HỆ CÔNG NỢ (RESPONSIVE CHUẨN 1 CỘT MOBILE) */}
-      {/* ============================================================ */}
-      <section aria-label="Tóm tắt công nợ 3 phân hệ">
-        <div id="overview-debts-grid" className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Card 1: Phải thu khách hàng */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs flex flex-col justify-between">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <span className="font-bold text-sm text-slate-900">1. Phải thu khách hàng</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  {!isDebtsCurrent && !debtsError
-                    ? '...'
-                    : effectiveDebts?.receivables?.customers
-                    ? `${effectiveDebts.receivables.customers.length} khách`
-                    : 'Chưa có'}
-                </span>
-              </div>
-
-              {!isDebtsCurrent && !debtsError ? (
-                <div className="py-6 text-center text-slate-400 space-y-2">
-                  <Loader2 className="w-5 h-5 animate-spin mx-auto text-slate-500" />
-                  <div className="text-xs">Đang tải dữ liệu công nợ...</div>
-                </div>
-              ) : (debtsError || (!isDebtsCurrent && debtsError)) && !effectiveDebts ? (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs space-y-2 text-rose-800">
-                  <div className="font-semibold flex items-center gap-1.5">
-                    <AlertCircle size={14} className="text-rose-600 shrink-0" />
-                    <span>Chưa tải được công nợ</span>
-                  </div>
-                  <p className="text-[11px] text-rose-700 leading-tight">{debtsError}</p>
-                  <button
-                    type="button"
-                    onClick={reloadDebts}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded text-xs font-semibold cursor-pointer transition-colors"
-                  >
-                    <RefreshCw size={12} />
-                    <span>Thử lại</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-1.5 text-xs">
-                  <div className="flex justify-between text-slate-600">
-                    <span>Cước gốc phát sinh:</span>
-                    <strong className="font-mono text-slate-900">
-                      {formatVnd(effectiveDebts?.receivables?.total_receivable ?? 0)}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>Thực thu qua tài khoản/quỹ:</span>
-                    <strong className="font-mono text-emerald-700">
-                      {formatVnd(effectiveDebts?.receivables?.total_paid ?? 0)}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>Khoản đối trừ:</span>
-                    <strong className="font-mono text-amber-700">
-                      {formatVnd(effectiveDebts?.receivables?.total_offset ?? 0)}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between pt-1.5 border-t border-dashed border-slate-200 font-semibold text-slate-800">
-                    <span>Dư nợ cước gốc:</span>
-                    <strong
-                      className={`font-mono ${
-                        (effectiveDebts?.receivables?.total_due ?? 0) > 0 ? 'text-rose-700' : 'text-slate-900'
-                      }`}
-                    >
-                      {formatVnd(effectiveDebts?.receivables?.total_due ?? 0)}
-                    </strong>
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Công nợ theo cước gốc; khách không trả VAT.
-                  </div>
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab && onNavigateTab('debts')}
-              className="w-full mt-2 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <span>Chi tiết công nợ khách hàng</span>
-              <ArrowRight size={13} />
-            </button>
-          </div>
-
-          {/* Card 2: Tiền phơi trả hộ */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs flex flex-col justify-between">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <span className="font-bold text-sm text-slate-900">2. Tiền phơi trả hộ</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                  Theo dõi riêng
-                </span>
-              </div>
-              <div className="space-y-1.5 text-xs">
-                <div className="flex justify-between text-slate-600">
-                  <span>Tổng tiền phơi tạm ứng:</span>
-                  <strong className="font-mono text-slate-900">
-                    {formatVnd(metrics.totalPhoiTraHo)}
-                  </strong>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Chủ hàng đã hoàn lại:</span>
-                  <strong className="font-mono text-emerald-700">
-                    {formatVnd(metrics.totalPhoiTraHo - metrics.totalPhoiConPhaiThu)}
-                  </strong>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Còn phải thu hồi:</span>
-                  <strong className="font-mono text-slate-900">
-                    {formatVnd(metrics.totalPhoiConPhaiThu)}
-                  </strong>
-                </div>
-                <div className="flex justify-between pt-1.5 border-t border-dashed border-slate-200 font-semibold text-slate-800">
-                  <span>Đến hạn / Quá hạn:</span>
-                  <strong className="font-mono text-slate-900">
-                    {(eirReminders?.summary?.overdue_count || 0) +
-                      (eirReminders?.summary?.due_today_count || 0)}{' '}
-                    khoản
-                  </strong>
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  Tách riêng cước vận tải • Không làm giảm lãi chuyến
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab && onNavigateTab('debts')}
-              className="w-full mt-2 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <span>Theo dõi thu hồi phơi</span>
-              <ArrowRight size={13} />
-            </button>
-          </div>
-
-          {/* Card 3: Xe thuê ngoài */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs flex flex-col justify-between">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <span className="font-bold text-sm text-slate-900">
-                  3. Xe thuê ngoài ({subcontractorTotals.trip_count} cuốc)
-                </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                  {subcontractorTotals.partners_count} đối tác
-                </span>
-              </div>
-              <div className="space-y-1.5 text-xs">
-                <div className="flex justify-between text-slate-600">
-                  <span>Cước sau trừ 17%:</span>
-                  <strong className="font-mono text-blue-700">
-                    {formatVnd(subcontractorTotals.cuoc_sau_tru_17)}
-                  </strong>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Cước ra phải trả:</span>
-                  <strong className="font-mono text-rose-700">
-                    {formatVnd(subcontractorTotals.cuoc_ra)}
-                  </strong>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Đã thanh toán:</span>
-                  {!isDebtsCurrent && !debtsError ? (
-                    <span className="text-[11px] text-slate-400 italic">Đang tải...</span>
-                  ) : isDebtsCurrent && subcontractorTotals.isDebtAvailable ? (
-                    <strong className="font-mono text-emerald-700">
-                      {formatVnd(subcontractorTotals.paid)}
-                    </strong>
-                  ) : (
-                    <span className="text-[11px] text-slate-400 italic">
-                      Chưa xác định — chưa tải được công nợ
-                    </span>
-                  )}
-                </div>
-                <div className="flex justify-between pt-1.5 border-t border-dashed border-slate-200 font-semibold text-slate-800">
-                  <span>Chênh lệch tạm tính:</span>
-                  <strong className="font-mono text-emerald-700">
-                    <span className={profitColor(subcontractorTotals.diff)}>{signedVnd(subcontractorTotals.diff)}</span>
-                  </strong>
-                </div>
-                <div className="text-[11px] text-slate-500 font-medium">
-                  {!isDebtsCurrent && !debtsError ? (
-                    <span className="text-slate-400 italic">Đang kiểm tra dư nợ...</span>
-                  ) : isDebtsCurrent && subcontractorTotals.isDebtAvailable ? (
-                    subcontractorTotals.due === 0 && (subcontractorTotals.paid ?? 0) > 0 ? (
-                      <span className="text-emerald-700">Dư nợ nhà xe: 0 đ (Đã tất toán toàn bộ)</span>
-                    ) : (subcontractorTotals.due ?? 0) > 0 ? (
-                      <span className="text-rose-700">
-                        Dư nợ nhà xe: <strong>{formatVnd(subcontractorTotals.due)}</strong> (Còn phải trả)
-                      </span>
-                    ) : (
-                      <span>Dư nợ nhà xe: 0 đ</span>
-                    )
-                  ) : (
-                    <span className="text-rose-600 font-medium italic">
-                      Dư nợ: Chưa xác định — chưa tải được công nợ
-                    </span>
-                  )}
-                </div>
-
-                {/* Khung cảnh báo khi API công nợ bị lỗi kèm nút Thử lại */}
-                {(debtsError || (!isDebtsCurrent && debtsError)) && !effectiveDebts && (
-                  <div className="mt-2 p-2 bg-rose-50 border border-rose-200 rounded-lg text-xs flex items-center justify-between text-rose-800">
-                    <span className="text-[11px] font-semibold flex items-center gap-1">
-                      <AlertCircle size={13} className="text-rose-600 shrink-0" />
-                      <span>Chưa tải được công nợ nhà xe</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={reloadDebts}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded text-xs font-semibold cursor-pointer transition-colors"
-                    >
-                      <RefreshCw size={11} />
-                      <span>Thử lại</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={(e) =>
-                openDrawer(
-                  {
-                    type: 'SUBCONTRACTORS_LIST',
-                    title: `Danh sách ${subcontractorTotals.partners_count} nhà xe thuê ngoài`,
-                    subtitle: `Tổng cộng ${subcontractorTotals.trip_count} cuốc • Cước ra: ${formatVnd(
-                      subcontractorTotals.cuoc_ra
-                    )}${subcontractorTotals.isDebtAvailable ? '' : ' (Chưa tải công nợ thanh toán)'}`,
-                    partners: subcontractorPartners
-                  },
-                  e.currentTarget
-                )
-              }
-              className="w-full mt-2 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <span>Xem danh sách {subcontractorTotals.partners_count} nhà xe</span>
-              <ArrowRight size={13} />
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* ============================================================ */}
-      {/* KHỐI 3: LƯU Ý NGHIỆP VỤ & GIÁM SÁT RỦI RO (COLLAPSIBLE Ở CUỐI) */}
-      {/* ============================================================ */}
-      <section
-        aria-label="Lưu ý nghiệp vụ và giám sát rủi ro"
-        className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden"
-      >
-        <button
-          type="button"
-          onClick={() => setNotesCollapsibleOpen(!notesCollapsibleOpen)}
-          className="w-full px-4 py-3 bg-slate-50/70 hover:bg-slate-100/80 flex items-center justify-between text-xs font-bold text-slate-800 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-2">
-            <AlertCircle size={15} className="text-amber-600" />
-            <span>Lưu ý nghiệp vụ & Giám sát rủi ro trong kỳ</span>
-            <span className="text-[11px] font-normal text-slate-500">(Bấm để xem / thu gọn)</span>
-          </div>
-          {notesCollapsibleOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        </button>
-
-        {notesCollapsibleOpen && (
-          <div className="p-4 space-y-3 border-t border-slate-100 text-xs">
-            {/* Mục 1: Nhóm 63–64 (Chỉ hiển thị khi có cuốc trong kỳ đang chọn) */}
-            {group63_64Financials ? (
-              <div className="p-3 bg-rose-50/60 border border-rose-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="font-bold text-slate-900">
-                    1. Chia lãi nhóm cuốc kết hợp GROUP-63-64 ({group63_64?.vehicle_or_partner || 'Đối tác thuê ngoài'})
-                  </div>
-                  <div className="text-slate-600 text-[11px] leading-relaxed">
-                    Cước gốc {formatVnd(group63_64Financials.goc)}, Cước sau trừ 17%: {formatVnd(group63_64Financials.sauTru)}. Cước ra thuê ngoài {formatVnd(group63_64Financials.sharedCost)} dùng chung cho {group63_64Financials.tripsCount} cuốc.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) =>
-                    openDrawer(
-                      {
-                        type: 'GROUP_DETAIL',
-                        title: `Phân tích nhóm ô gộp: GROUP-63-64 (${group63_64?.vehicle_or_partner || 'Đối tác thuê ngoài'})`,
-                        subtitle: `Bao gồm ${group63_64Financials.tripsCount} cuốc kẹp dùng chung chi phí thuê ngoài ${formatVnd(group63_64Financials.sharedCost)}`,
-                        group: group63_64,
-                        trips: group63_64Trips,
-                        financials: group63_64Financials
-                      },
-                      e.currentTarget
-                    )
-                  }
-                  className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-800 border border-rose-300 rounded-lg font-semibold shrink-0 transition-colors cursor-pointer"
-                >
-                  Mở chia lãi nhóm (Lãi: <span className={profitColor(group63_64Financials.margin)}>{signedVnd(group63_64Financials.margin)}</span>)
-                </button>
-              </div>
-            ) : null}
-
-            {/* Mục 2: Khoản đối trừ (Chỉ hiển thị nếu có đối trừ trong kỳ) */}
-            {(effectiveDebts?.receivables?.total_offset ?? 0) > 0 ? (
-              <div className="p-3 bg-amber-50/60 border border-amber-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="font-bold text-slate-900">
-                    2. Khoản đối trừ cước ({formatVnd(effectiveDebts?.receivables?.total_offset ?? 0)})
-                  </div>
-                  <div className="text-slate-600 text-[11px] leading-relaxed">
-                    Đã hạch toán giảm trừ công nợ cho khách hàng, nhưng không làm phát sinh dòng tiền thanh toán vào tài khoản/quỹ.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab && onNavigateTab('debts')}
-                  className="px-3 py-1.5 bg-white hover:bg-amber-50 text-amber-900 border border-amber-300 rounded-lg font-semibold shrink-0 transition-colors cursor-pointer"
-                >
-                  Xem Công nợ đối trừ
-                </button>
-              </div>
-            ) : null}
-
-            {/* Mục 3: Lượng dầu cấp theo kỳ */}
-            {fuelTripsList.length > 0 ? (
-              <div className="p-3 bg-sky-50/60 border border-sky-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="font-bold text-slate-900">
-                    3. Lượng dầu cấp trong kỳ ({metrics.totalFuelLiters.toLocaleString('vi-VN')} Lít / {fuelTripsList.length} cuốc)
-                  </div>
-                  <div className="text-slate-600 text-[11px] leading-relaxed">
-                    {metrics.missingFuelPriceTrips > 0 ? (
-                      <em>Có {metrics.missingFuelPriceTrips} cuốc chưa tính tiền dầu do thiếu đơn giá ngày chạy. Tạm thời chưa trừ chi phí dầu vào chênh lệch.</em>
-                    ) : (
-                      <span>Đã cập nhật đầy đủ đơn giá dầu cho các cuốc trong kỳ.</span>
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) =>
-                    openDrawer(
-                      {
-                        type: 'FUEL_TRIPS',
-                        title: `Danh sách ${fuelTripsList.length} cuốc có cấp dầu (${metrics.totalFuelLiters.toLocaleString('vi-VN')} Lít)`,
-                        subtitle: 'Chưa trừ chi phí dầu vào chênh lệch tạm tính',
-                        trips: fuelTripsList
-                      },
-                      e.currentTarget
-                    )
-                  }
-                  className="px-3 py-1.5 bg-white hover:bg-sky-50 text-sky-800 border border-sky-300 rounded-lg font-semibold shrink-0 transition-colors cursor-pointer"
-                >
-                  Xem {fuelTripsList.length} cuốc cấp dầu
-                </button>
-              </div>
-            ) : null}
-
-            {/* Trạng thái nếu kỳ này không có lưu ý rủi ro nào */}
-            {!group63_64Financials &&
-              (effectiveDebts?.receivables?.total_offset ?? 0) === 0 &&
-              fuelTripsList.length === 0 && (
-                <div className="p-4 text-center text-slate-500 text-xs">
-                  Không có lưu ý nghiệp vụ đặc thù hoặc rủi ro phát sinh trong kỳ được chọn.
-                </div>
-              )}
+        </label>
+        <label>Phạm vi
+          <select value={scopeFilter} onChange={e => setScopeFilter(e.target.value)}>
+            <option value="ALL">Tất cả</option>
+            <option value="XE_NHA">Xe nhà</option>
+            <option value="THUE_NGOAI">Thuê ngoài</option>
+          </select>
+        </label>
+        {(dateFilter === 'range' || dateFilter === 'single_day') && (
+          <div className="ov-dates">
+            <label>{dateFilter === 'range' ? 'Từ ngày' : 'Ngày'}
+              <input type="date" value={rangeStart} onChange={e => setRangeStart(e.target.value)} />
+            </label>
+            {dateFilter === 'range' && (
+              <label>Đến ngày
+                <input type="date" value={rangeEnd} onChange={e => setRangeEnd(e.target.value)} />
+              </label>
+            )}
           </div>
         )}
+        <div className="ov-tools">
+          <small aria-live="polite">{periodLabel} · {scopeLabel}</small>
+          <button onClick={() => setFuelModalOpen(true)} title="Giá dầu theo ngày">
+            <Fuel size={18} /> Giá dầu
+          </button>
+          <button onClick={loadData} title="Làm mới dữ liệu" aria-label="Làm mới dữ liệu"
+            aria-busy={refreshing || debtsLoading} disabled={refreshing}>
+            <RefreshCw size={17} className={refreshing || debtsLoading ? 'animate-spin' : ''} />
+          </button>
+        </div>
+      </div>
+      {loadError && (
+        <div role="status" className="ov-notice">{loadError} Đang giữ số liệu của lần tải thành công gần nhất.</div>
+      )}
+
+      <div className="ov-stats">
+        <button className="ov-panel" onClick={() => openDrawer({ type: 'REVENUE_BREAKDOWN', title: 'Đối chiếu cước gốc' })}>
+          <span><i><Wallet /></i>Cước gốc</span>
+          <strong>{formatVnd(metrics.totalCuocGoc)}</strong>
+          <small><span data-testid="kpi-completed-trips">{metrics.completedCount}</span> chuyến</small>
+        </button>
+        <button className="ov-panel" onClick={() => openDrawer({ type: 'COST_BREAKDOWN', title: 'Chi phí ghi nhận' })}>
+          <span><i className="orange"><Receipt /></i>Chi phí ghi nhận</span>
+          <strong data-testid="kpi-company-cost">{formatVnd(metrics.totalChiPhiCongTy)}</strong>
+          {metrics.missingFuelPriceTrips > 0 && <small>Chưa tính dầu ở {metrics.missingFuelPriceTrips} chuyến</small>}
+        </button>
+        <button className="ov-panel" onClick={() => openDrawer({ type: 'PROFIT_EXPLAINER', title: 'Chênh lệch tạm tính' })}>
+          <span><i className="teal"><TrendingUp /></i>Chênh lệch tạm tính</span>
+          <strong data-testid="kpi-net-profit" className={metrics.totalChenhLechSauTru17 < 0 ? 'ov-loss' : 'ov-gain'}>
+            {signedVnd(metrics.totalChenhLechSauTru17)}
+          </strong>
+          <small>Sau trừ 17%, chưa trừ lương</small>
+        </button>
+        <button className="ov-panel" onClick={openDebts}>
+          <span><i className="purple"><Clock /></i>Còn phải thu cước gốc</span>
+          <strong>{debtValue(fareDue)}</strong>
+          {effectiveDebts && (debtsError || debtsLoading) ? <small>Đang giữ số cũ</small>
+            : scopeFilter !== 'ALL' && <small>Tính cho cả công ty</small>}
+        </button>
+      </div>
+
+      <div className="ov-middle">
+        <section className="ov-panel ov-tasks">
+          <h2>Cần xử lý</h2>
+          {!tasks.length && <p>Không có việc cần xử lý</p>}
+          {tasks.map(({ label, action, filter, count }) => (
+            <div key={label}>
+              <b>{count ?? work[filter].length}</b>
+              <span>{label}</span>
+              <button aria-label={`Xem ${label}`} onClick={action || (() =>
+                openDrawer({ type: 'WORK_TRIPS', title: label[0].toUpperCase() + label.slice(1), filter }))}>
+                Xem <ChevronRight size={16} />
+              </button>
+            </div>
+          ))}
+        </section>
+        <YearChart trips={chartTrips} year={year} />
+      </div>
+
+      <section className="ov-panel">
+        <h2>Công nợ</h2>
+        {scopeFilter !== 'ALL' && (
+          <p className="text-sm text-slate-500">Khách nợ và phải trả nhà xe tính cho cả công ty; tiền phơi tính theo phạm vi {scopeLabel.toLowerCase()}.</p>
+        )}
+        {debtStatus && (
+          <div role="status" className="ov-notice">
+            {debtStatus}
+            {debtsError && !needsDates && <button onClick={reloadDebts}>Thử lại</button>}
+          </div>
+        )}
+        <div id="overview-debts-grid" className="ov-debts">
+          <button onClick={openDebts}>
+            <span><i><User /></i>Khách nợ cước</span>
+            <strong>{debtValue(fareDue)}</strong>
+          </button>
+          <button onClick={() => openDrawer({ type: 'PHOI', title: 'Tiền phơi trả hộ' })}>
+            <span><i className="teal"><Receipt /></i>Tiền phơi trả hộ</span>
+            <strong>{formatVnd(metrics.totalPhoiConPhaiThu)}</strong>
+          </button>
+          <button onClick={() => openDrawer({ type: 'SUBCONTRACTORS_LIST', title: 'Phải trả nhà xe' })}>
+            <span><i className="orange"><Truck /></i>Phải trả nhà xe</span>
+            <strong>{debtValue(payable)}</strong>
+          </button>
+        </div>
       </section>
 
-      {/* ============================================================ */}
+      <HouseFleet trucks={houseTrucks} total={houseTrucksTotal} onOpen={(truck, target) =>
+        openDrawer({ type: 'VEHICLE_TRIPS', plate: truck.plate,
+          title: truck.plate ? `Chuyến xe ${truck.plate}` : 'Chuyến của đội xe nhà' }, target)} />
+      <div className="ov-end">
+        <button className="ha-primary" onClick={() => { onNavigateTab('financial_report'); window.scrollTo(0, 0); }}>
+          <BarChart3 size={20} /> Xem báo cáo đầy đủ
+        </button>
+      </div>
+
       {/* DRAWER NỘI BỘ MỞ CHI TIẾT TẠI CHỖ (HỖ TRỢ ESCAPE VÀ HOÀN FOCUS) */}
       {/* ============================================================ */}
       {activeDrawer && (
         <div
-          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs transition-opacity animate-fade-in"
+          className="ov-drawer fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-sm transition-opacity animate-fade-in"
           onClick={closeDrawer}
         >
           <div
             ref={drawerDialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={activeDrawer.title}
@@ -1677,7 +854,7 @@ export default function BusinessOverviewView({
                 <h3 className="text-base font-bold text-slate-900 leading-tight">
                   {activeDrawer.title}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">{activeDrawer.subtitle}</p>
+                <p className="text-xs text-slate-500 mt-0.5">{periodLabel}</p>
               </div>
               <button
                 type="button"
@@ -1699,7 +876,7 @@ export default function BusinessOverviewView({
                     value={drawerSearch}
                     onChange={(e) => setDrawerSearch(e.target.value)}
                     placeholder="Tìm theo mã cuốc, đối tác, xe, cont, tuyến..."
-                    className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-hidden focus:ring-1 focus:ring-slate-400"
+                    className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-400"
                   />
                 </div>
               </div>
@@ -1707,8 +884,46 @@ export default function BusinessOverviewView({
 
             {/* Body Drawer */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {activeDrawer.type === 'VEHICLES' && work.vehicles.map(v => (
+                <div key={v.id || v.plate_number} className="ov-entry">
+                  <strong>{v.plate_number} {v.driver_name}</strong>
+                  {[['Đăng kiểm', v.inspectionAlert], ['Bảo hiểm', v.insuranceAlert], ['Bằng lái', v.licenseAlert]]
+                    .map(([label, alert]) => alert?.date && (
+                      <p key={label} className={['red', 'yellow'].includes(alert.color) ? 'ov-loss' : undefined}>
+                        {label} · {alert.date} · {alert.label}
+                      </p>
+                    ))}
+                </div>
+              ))}
+              {activeDrawer.type === 'GROUPS' && Array.from(work.pending, ([key, trips]) => (
+                <button key={key} className="ov-link" onClick={() => openGroup(key)}>
+                  {key} · {trips.length} chuyến <ChevronRight size={16} />
+                </button>
+              ))}
+              {activeDrawer.type === 'PHOI' && (
+                <>
+                  <p>Đã trả hộ <b>{formatVnd(metrics.totalPhoiTraHo)}</b> · Còn phải thu <b>{formatVnd(metrics.totalPhoiConPhaiThu)}</b></p>
+                  {!eirReminders && <p role="alert">Chưa tải được danh sách tiền phơi. <button onClick={loadData}>Thử lại</button></p>}
+                  {eirReminders && !advances.length && <p>Không có khoản nhắc hoàn phơi trong phạm vi này.</p>}
+                  {advances.map(({ trip, advance }) => (
+                    <div className="ov-entry" key={advance.id}>
+                      <strong>{[trip.customer_name, trip.trip_date?.split('-').reverse().join('/'), trip.route_name].filter(Boolean).join(' · ')}</strong>
+                      <p>{advance.reminder_label || advance.due_date || 'Chưa hẹn ngày'}
+                        {' · '}Còn thu <b>{debtValue(advance.balance_due ?? advance.remaining_amount)}</b></p>
+                      <div className="flex flex-wrap gap-3">
+                        <button className="ov-link" onClick={() => setPhoiModalTarget({ trip, advance, mode: 'REFUND' })}>Ghi hoàn tiền</button>
+                        <button className="ov-link" onClick={() => setPhoiModalTarget({ trip, advance, mode: 'SCHEDULE' })}>Hẹn ngày</button>
+                      </div>
+                    </div>
+                  ))}
+                  <button className="ov-link" onClick={() => onNavigateTab('debts', 'phoi')}>Theo dõi thu hồi phơi</button>
+                </>
+              )}
+              {activeDrawer.type === 'SUBCONTRACTORS_LIST' && debtStatus && <p role="status">{debtStatus}</p>}
+              {activeDrawer.truck && <TruckSummary truck={activeDrawer.truck} />}
               {/* LOẠI 1: DANH SÁCH CUỐC XE (TRIPS / VEHICLE_TRIPS / FUEL_TRIPS) */}
               {(activeDrawer.type === 'TRIPS' ||
+                activeDrawer.type === 'WORK_TRIPS' ||
                 activeDrawer.type === 'VEHICLE_TRIPS' ||
                 activeDrawer.type === 'FUEL_TRIPS' ||
                 activeDrawer.type === 'PARTNER_TRIPS') && (
@@ -1720,7 +935,7 @@ export default function BusinessOverviewView({
                   <div className="border border-slate-200 rounded-xl ha-table-scroll" tabIndex={0} role="region" aria-label="Bảng dữ liệu, có thể cuộn ngang">
                     <table className="w-full text-xs text-left border-collapse">
                       <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-xs">
                           <th className="py-2.5 px-3">Mã cuốc</th>
                           <th className="py-2.5 px-3">Ngày</th>
                           <th className="py-2.5 px-3">Khách hàng</th>
@@ -1746,11 +961,12 @@ export default function BusinessOverviewView({
                             <tr
                               key={t.id}
                               onClick={() => setSelectedTrip(trip)}
+                              tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.click(); }}
                               className="hover:bg-slate-50 cursor-pointer transition-colors"
                               title="Bấm để mở chi tiết cuốc xe"
                             >
                               <td className="py-2 px-3 font-mono font-bold text-slate-900">
-                                {t.id}
+                                {shortTripId(t.id)}
                               </td>
                               <td className="py-2 px-3 font-mono text-slate-500">
                                 {t.trip_date || t.raw_date}
@@ -1783,22 +999,24 @@ export default function BusinessOverviewView({
                 <div className="space-y-4">
                   <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2 text-xs">
                     <div className="font-bold text-blue-900 text-sm">
-                      Tổng cước sau trừ 17%: {formatVnd(activeDrawer.metrics.totalCuocSauTru17)}
+                      Tổng cước sau trừ 17%: <b data-testid="kpi-revenue-after-deduction">{formatVnd(metrics.totalCuocSauTru17)}</b>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 text-slate-700 pt-1">
-                      <div>1. Cước vào gốc chưa VAT: <b>{formatVnd(activeDrawer.metrics.totalCuocGoc)}</b></div>
-                      <div>2. VAT 8% tính thêm: <b>+{formatVnd(activeDrawer.metrics.totalVat8)}</b></div>
-                      <div>3. Cước có VAT (×1,08): <b>{formatVnd(activeDrawer.metrics.totalCuocCoVat)}</b></div>
-                      <div>4. Khoản trừ 17%: <b className="text-rose-700">−{formatVnd(activeDrawer.metrics.totalKhoanTru17)}</b></div>
+                    <div className="grid sm:grid-cols-2 gap-2 text-slate-700 pt-1">
+                      <div>1. Cước vào gốc chưa VAT: <b>{formatVnd(metrics.totalCuocGoc)}</b></div>
+                      <div>2. VAT 8% tính thêm: <b>+{formatVnd(metrics.totalVat8)}</b></div>
+                      <div>3. Cước có VAT (×1,08): <b>{formatVnd(metrics.totalCuocCoVat)}</b></div>
+                      <div>4. Khoản trừ 17%: <b className="text-rose-700">−{formatVnd(metrics.totalKhoanTru17)}</b></div>
                     </div>
                   </div>
 
-                  <div className="text-xs text-slate-500">Danh sách cuốc cấu thành:</div>
+                  <button className="ov-link" onClick={() => openDrawer({ type: 'TRIPS', title: 'Danh sách chuyến xe' })}>
+                    Xem {metrics.completedCount} chuyến · {metrics.journeyCount} hành trình
+                  </button>
                   <p className="mb-1 text-xs text-slate-500 md:hidden">Vuốt ngang bảng để xem các cột bên phải.</p>
                   <div className="border border-slate-200 rounded-xl ha-table-scroll" tabIndex={0} role="region" aria-label="Bảng dữ liệu, có thể cuộn ngang">
                     <table className="w-full text-xs text-left border-collapse">
                       <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-xs">
                           <th className="py-2.5 px-3">Mã cuốc</th>
                           <th className="py-2.5 px-3">Khách hàng</th>
                           <th className="py-2.5 px-3 text-right">Cước gốc</th>
@@ -1816,9 +1034,10 @@ export default function BusinessOverviewView({
                             <tr
                               key={t.id}
                               onClick={() => setSelectedTrip(t)}
+                              tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.click(); }}
                               className="hover:bg-slate-50 cursor-pointer transition-colors"
                             >
-                              <td className="py-2 px-3 font-mono font-bold text-slate-900">{t.id}</td>
+                              <td className="py-2 px-3 font-mono font-bold text-slate-900">{shortTripId(t.id)}</td>
                               <td className="py-2 px-3 text-slate-800 truncate max-w-[140px]">{t.customer_name}</td>
                               <td className="py-2 px-3 text-right font-mono text-slate-700">{formatVnd(f.cuoc_goc)}</td>
                               <td className="py-2 px-3 text-right font-mono text-slate-500">+{formatVnd(f.vat_amount)}</td>
@@ -1837,39 +1056,43 @@ export default function BusinessOverviewView({
                 <div className="space-y-4 text-xs">
                   <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
                     <div className="font-bold text-slate-900 text-sm">
-                      Cơ cấu chi phí: {formatVnd(activeDrawer.metrics.totalChiPhiCongTy)}
+                      Cơ cấu chi phí: {formatVnd(metrics.totalChiPhiCongTy)}
                     </div>
                     <div className="space-y-2">
                       <div className="flex justify-between py-1 border-b border-slate-200/60">
                         <span>1. Vé cầu đường BOT:</span>
-                        <strong className="font-mono text-rose-700">{formatVnd(activeDrawer.metrics.totalToll)}</strong>
+                        <strong className="font-mono text-rose-700">{formatVnd(metrics.totalToll)}</strong>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-200/60">
                         <span>2. Cước thuê xe ngoài:</span>
-                        <strong className="font-mono text-rose-700">{formatVnd(activeDrawer.metrics.totalCuocRa)}</strong>
+                        <strong className="font-mono text-rose-700">{formatVnd(metrics.totalCuocRa)}</strong>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-200/60">
                         <span>3. Chi phí phát sinh khác:</span>
-                        <strong className="font-mono text-rose-700">{formatVnd(activeDrawer.metrics.totalPhatSinh)}</strong>
+                        <strong className="font-mono text-rose-700">{formatVnd(metrics.totalPhatSinh)}</strong>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-200/60 text-slate-500">
                         <span>4. Phí nâng / Phí hạ cảng:</span>
-                        <span className="font-mono">{formatVnd(activeDrawer.metrics.totalPhiNang + activeDrawer.metrics.totalPhiHa)}</span>
+                        <span className="font-mono">{formatVnd(metrics.totalPhiNang + metrics.totalPhiHa)}</span>
                       </div>
                       <div className="flex justify-between py-1 text-slate-500">
-                        <span>5. Tiền dầu cấp ({activeDrawer.metrics.totalFuelLiters.toLocaleString('vi-VN')} Lít):</span>
+                        <span>5. Tiền dầu cấp ({metrics.totalFuelLiters.toLocaleString('vi-VN')} Lít):</span>
                         <span className="font-mono">
-                          {activeDrawer.metrics.totalTienDau > 0
-                            ? formatVnd(activeDrawer.metrics.totalTienDau)
-                            : 'Chưa tính tiền dầu do thiếu đơn giá ngày chạy'}
+                          {formatVnd(metrics.totalTienDau)}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-amber-900 leading-relaxed text-[11px]">
-                    <strong>Lưu ý:</strong> Đội xe nhà chưa tính chi phí lương lái xe. Lượng dầu cấp ({activeDrawer.metrics.totalFuelLiters.toLocaleString('vi-VN')} lít) trong kỳ tạm thời chưa quy đổi ra tiền do chưa có đơn giá theo ngày chạy.
+                  <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-amber-900 leading-relaxed text-xs">
+                    Đội xe nhà chưa tính chi phí lương lái xe.
+                    {metrics.missingFuelPriceTrips > 0 && <> Chưa tính dầu ở {metrics.missingFuelPriceTrips} chuyến.</>}
                   </div>
+                  {fuelTripsList.length > 0 && (
+                    <button className="ov-link" onClick={() => openDrawer({ type: 'FUEL_TRIPS', title: 'Chuyến có cấp dầu' })}>
+                      Xem {fuelTripsList.length} chuyến có cấp dầu
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1878,10 +1101,10 @@ export default function BusinessOverviewView({
                 <div className="space-y-4 text-xs">
                   <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
                     <div className="font-bold text-emerald-950 text-sm">
-                      Chênh lệch tạm tính: <span className={profitColor(activeDrawer.metrics.totalChenhLechSauTru17)}>{signedVnd(activeDrawer.metrics.totalChenhLechSauTru17)}</span>
+                      Chênh lệch tạm tính: <span className={profitColor(metrics.totalChenhLechSauTru17)}>{signedVnd(metrics.totalChenhLechSauTru17)}</span>
                     </div>
-                    <div className="text-emerald-800 leading-relaxed font-mono text-[11px]">
-                      = Cước sau trừ 17% ({formatVnd(activeDrawer.metrics.totalCuocSauTru17)}) − Chi phí ghi nhận ({formatVnd(activeDrawer.metrics.totalChiPhiCongTy)})
+                    <div className="text-emerald-800 leading-relaxed font-mono text-xs">
+                      = Cước sau trừ 17% ({formatVnd(metrics.totalCuocSauTru17)}) − Chi phí ghi nhận ({formatVnd(metrics.totalChiPhiCongTy)})
                     </div>
                   </div>
 
@@ -1889,18 +1112,18 @@ export default function BusinessOverviewView({
                     <div className="font-bold text-slate-900">
                       Nguyên tắc tính cước đã thống nhất ngày 28/10/2026:
                     </div>
-                    <ol className="list-decimal pl-4 space-y-1.5 text-slate-700 text-[11px] leading-relaxed">
+                    <ol className="list-decimal pl-4 space-y-1.5 text-slate-700 text-xs leading-relaxed">
                       <li><strong>Cước vào gốc chưa VAT:</strong> Cước gốc thỏa thuận trong bảng kê.</li>
-                      <li><strong>VAT 8%:</strong> = Math.round(cước_gốc × 0,08).</li>
+                      <li><strong>VAT 8%:</strong> = làm tròn cước gốc × 0,08.</li>
                       <li><strong>Tổng cước có VAT:</strong> = cước_gốc + VAT_8% (nhân 1,08).</li>
-                      <li><strong>Khoản trừ 17% nội bộ:</strong> = Math.round(cước_có_VAT × 0,17).</li>
+                      <li><strong>Khoản trừ 17% nội bộ:</strong> = làm tròn cước có VAT × 0,17.</li>
                       <li><strong>Tổng cước sau trừ 17%:</strong> = cước_có_VAT − khoản_trừ_17% (nhân 0,83).</li>
                     </ol>
                   </div>
 
-                  <div className="text-[11px] text-slate-500 leading-relaxed">
+                  <div className="text-xs text-slate-500 leading-relaxed">
                     * Khoản trừ 17% là quy tắc quản trị nội bộ theo yêu cầu của giám đốc, không diễn giải thành thuế suất pháp lý hay lãi ròng chính thức.<br />
-                    * <em>Chưa tính tiền dầu do thiếu đơn giá ngày chạy.</em>
+                    {metrics.missingFuelPriceTrips > 0 && <em>Chưa tính dầu ở {metrics.missingFuelPriceTrips} chuyến.</em>}
                   </div>
                 </div>
               )}
@@ -1915,7 +1138,7 @@ export default function BusinessOverviewView({
                   <div className="border border-slate-200 rounded-xl ha-table-scroll" tabIndex={0} role="region" aria-label="Bảng dữ liệu, có thể cuộn ngang">
                     <table className="w-full text-xs text-left border-collapse">
                       <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-xs">
                           <th className="py-2.5 px-3">Tên đối tác xe ngoài</th>
                           <th className="py-2.5 px-3 text-center">Số cuốc</th>
                           <th className="py-2.5 px-3 text-right">Cước thuê</th>
@@ -1951,12 +1174,12 @@ export default function BusinessOverviewView({
                             </td>
                             <td className="py-2.5 px-3 text-center">
                               {p.status === 'UNKNOWN' ? (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
                                   Chưa tải công nợ
                                 </span>
                               ) : (
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  className={`px-2 py-0.5 rounded-full text-xs font-bold border ${
                                     p.status === 'DA_TAT_TOAN'
                                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                       : p.status === 'TRA_MOT_PHAN'
@@ -1975,13 +1198,10 @@ export default function BusinessOverviewView({
                                   openDrawer({
                                     type: 'PARTNER_TRIPS',
                                     title: `Cuốc xe của đối tác: ${p.name}`,
-                                    subtitle: `Tổng cộng ${p.trip_count} cuốc trong kỳ • Cước ra: ${formatVnd(
-                                      p.total_payable
-                                    )}`,
-                                    trips: p.trips
+                                    name: p.name
                                   })
                                 }
-                                className="px-2 py-0.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-[11px] font-medium transition-colors cursor-pointer"
+                                className="px-2 py-0.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-xs font-medium transition-colors cursor-pointer"
                               >
                                 Xem cuốc
                               </button>
@@ -1996,7 +1216,7 @@ export default function BusinessOverviewView({
 
               {/* LOẠI 6: CHI TIẾT NHÓM Ô GỘP (GROUP_DETAIL - TÍNH TOÁN ĐỘNG) */}
               {activeDrawer.type === 'GROUP_DETAIL' && (() => {
-                const fin = activeDrawer.financials || (() => {
+                const fin = (() => {
                   let goc = 0, vat = 0, coVat = 0, sauTru = 0;
                   (activeDrawer.trips || []).forEach((t) => {
                     const f = computeTripFinancials({ base_revenue: t.cuoc_goc ?? t.cuoc_vao ?? 0 });
@@ -2014,9 +1234,9 @@ export default function BusinessOverviewView({
                 return (
                   <div className="space-y-4 text-xs">
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
-                      <div>Mã nhóm: <strong>{activeDrawer.group?.group_key || 'GROUP-63-64'}</strong></div>
+                      <div>Mã nhóm: <strong>{activeDrawer.groupKey}</strong></div>
                       <div>Đối tác: <strong>{activeDrawer.group?.vehicle_or_partner || 'Đối tác thuê ngoài'}</strong></div>
-                      <div>Dòng nguồn: <strong>{activeDrawer.trips?.map((t) => `#${t.id}`).join(' & ')}</strong></div>
+                      <div>Dòng nguồn: <strong>{activeDrawer.trips?.map((t) => `#${shortTripId(t.id)}`).join(' & ')}</strong></div>
                     </div>
 
                     <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -2026,7 +1246,7 @@ export default function BusinessOverviewView({
                       <div className="ha-table-scroll" tabIndex={0} role="region" aria-label="Danh sách cuốc, có thể cuộn ngang">
                         <table className="w-full text-xs text-left border-collapse">
                         <thead>
-                          <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 text-[11px]">
+                          <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 text-xs">
                             <th className="py-2 px-3">Mã cuốc</th>
                             <th className="py-2 px-3">Khách hàng</th>
                             <th className="py-2 px-3 text-right">Cước gốc</th>
@@ -2034,7 +1254,7 @@ export default function BusinessOverviewView({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {(activeDrawer.trips || []).map((t) => {
+                          {filteredDrawerTrips.map((t) => {
                             const f = computeTripFinancials({
                               base_revenue: t.cuoc_goc ?? t.base_revenue ?? t.cuoc_vao ?? 0
                             });
@@ -2043,10 +1263,11 @@ export default function BusinessOverviewView({
                               <tr
                                 key={t.id}
                                 onClick={() => setSelectedTrip(t)}
+                                tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.click(); }}
                                 className="hover:bg-slate-50 cursor-pointer"
                                 title="Bấm để xem chi tiết cuốc này"
                               >
-                                <td className="py-2 px-3 font-mono font-bold text-slate-900">{t.id}</td>
+                                <td className="py-2 px-3 font-mono font-bold text-slate-900">{shortTripId(t.id)}</td>
                                 <td className="py-2 px-3 text-slate-800">{t.customer_name}</td>
                                 <td className="py-2 px-3 text-right font-mono text-slate-700">{formatVnd(f.cuoc_goc)}</td>
                                 <td className="py-2 px-3 text-right font-mono font-semibold text-blue-700">{formatVnd(f.cuoc_sau_tru_17)}</td>
@@ -2062,7 +1283,7 @@ export default function BusinessOverviewView({
                       <div className="font-bold text-emerald-950 text-sm">
                         Tổng hợp tài chính cấp nhóm (Tính động từ cuốc thực tế):
                       </div>
-                      <div className="space-y-1 font-mono text-[11px]">
+                      <div className="space-y-1 font-mono text-xs">
                         <div className="flex justify-between">
                           <span>Tổng cước gốc nhóm:</span>
                           <strong>{formatVnd(fin.goc)}</strong>
@@ -2086,8 +1307,8 @@ export default function BusinessOverviewView({
                       </div>
                     </div>
 
-                    <div className="text-[11px] text-slate-500 leading-relaxed">
-                      * <em>Quy tắc chuẩn hóa 28/10/2026:</em> Không tự ý chia đôi hay phân bổ chi phí gộp cho từng cuốc khi chưa có tỷ lệ thỏa thuận. Chênh lệch cấp nhóm (<span className={profitColor(fin.margin)}>{signedVnd(fin.margin)}</span>) được bảo toàn chính xác trong tổng chênh lệch toàn công ty (<span className={profitColor(metrics.totalChenhLechSauTru17)}>{signedVnd(metrics.totalChenhLechSauTru17)}</span>).
+                    <div className="text-xs text-slate-500 leading-relaxed">
+                      Không chia chi phí gộp cho từng chuyến khi chưa có tỷ lệ thỏa thuận.
                     </div>
                   </div>
                 );

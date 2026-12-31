@@ -1,32 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  QrCode,
-  Server, 
-  Database, 
-  ShieldCheck, 
-  Download, 
-  RefreshCw, 
-  AlertTriangle, 
-  CheckCircle2, 
-  HardDrive,
-  Truck,
-  Users,
-  Layers,
-  KeyRound,
-  FileSpreadsheet,
-  Coins,
-  MapPin,
-  Calendar
+import {
+  QrCode, Server, Database, ShieldCheck, Download, RefreshCw, AlertTriangle, CheckCircle2,
+  HardDrive, Truck, Users, LogOut, UserCheck, Wallet, BarChart3, BookOpen, Sparkles,
+  ChevronDown, MoreHorizontal, LayoutGrid, User, Plus, X
 } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { TransportBrand } from './components/LoginIllustration.jsx';
+import { useModalEscape } from './hooks/useModalEscape.js';
 import { 
   fetchHealth, 
   fetchBackupStats, 
   fetchBackupList, 
   triggerBackup, 
   resetDatabase,
-  fetchDataSummary,
-  triggerSeed,
-  fetchVehicles,
   fetchTrips,
   getStoredUser,
   getAuthToken,
@@ -34,7 +19,6 @@ import {
   setAuthToken,
   fetchMeApi,
   logoutApi,
-  loginApi,
   getBackupDownloadUrl
 } from './services/api.js';
 import LoginModal from './components/LoginModal.jsx';
@@ -68,35 +52,62 @@ import DirectorDebtsView from './components/DirectorDebtsView.jsx';
 import TripsListView from './components/TripsListView.jsx';
 import CorporateFinancialReportView from './components/CorporateFinancialReportView.jsx';
 import { useRealtimePL } from './hooks/useRealtimePL.js';
-import { 
-  LogIn, 
-  LogOut, 
-  Crown, 
-  Calculator, 
-  ShieldAlert, 
-  UserCheck, 
-  Lock, 
-  PlusCircle, 
-  Copy, 
-  Wallet, 
-  Receipt, 
-  Camera, 
-  Clock, 
-  Target, 
-  Image as ImageIcon, 
-  TrendingUp, 
-  BarChart3, 
-  CreditCard,
-  BookOpen,
-  Sparkles,
-  MessageSquare,
-  ChevronDown,
-  Check,
-  Menu,
-  SlidersHorizontal,
-  FolderOpen
-} from 'lucide-react';
 import { todayInVietnam } from './utils/businessDate.js';
+
+function MainNavigation({ items, activeModule, onSelect }) {
+  const [expanded, setExpanded] = useState(false);
+  const more = useRef(null);
+  const toggle = useRef(null);
+  const overflow = items.length > 5 ? items.slice(4) : [];
+
+  useModalEscape(expanded, () => {
+    setExpanded(false);
+    toggle.current?.focus();
+  });
+  useEffect(() => {
+    if (!expanded) return;
+    const dismiss = e => {
+      if (!more.current?.contains(e.target)) setExpanded(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [expanded]);
+
+  const renderItem = ({ id, label, icon: Icon }, index) => (
+    <button key={id} aria-current={activeModule === id ? 'page' : undefined}
+      className={overflow.length && index >= 4 ? 'ha-desktop-tab' : undefined}
+      data-testid={id === 'financial_report' ? 'nav-tab-financial-report' : undefined}
+      onClick={() => {
+        setExpanded(false);
+        onSelect(id);
+        window.scrollTo(0, 0);
+      }}>
+      <Icon size={20} aria-hidden="true" /> {label}
+    </button>
+  );
+
+  return (
+    <nav data-navigation="two-level" aria-label="Điều hướng chính" className="ha-main-navigation">
+      <div className="ha-primary-tabs">
+        {items.map(renderItem)}
+        {overflow.length > 0 && (
+          <div ref={more} className="ha-more">
+            <button ref={toggle} aria-expanded={expanded} aria-controls={expanded ? 'ha-extra' : undefined}
+              className={overflow.some(item => item.id === activeModule) ? 'ha-selected' : undefined}
+              onClick={() => setExpanded(!expanded)}>
+              <MoreHorizontal size={20} /> Thêm
+            </button>
+            {expanded && <div id="ha-extra">{overflow.map(renderItem)}</div>}
+          </div>
+        )}
+      </div>
+    </nav>
+  );
+}
 
 export default function App() {
   const [directorAnalyticsState, setDirectorAnalyticsState] = useState(INITIAL_ANALYTICS_STATE);
@@ -105,8 +116,6 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [stats, setStats] = useState(null);
   const [backups, setBackups] = useState([]);
-  const [dataSummary, setDataSummary] = useState(null);
-  const [vehicles, setVehicles] = useState([]);
   const [sampleTrips, setSampleTrips] = useState([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -123,7 +132,7 @@ export default function App() {
   const roleLabel = isDriver ? 'Lái xe' : isAreaManager ? `Quản lý khu (${currentUser?.area_id || 'Tuân'})` : isSecretary ? 'Thư ký' : isAccountant ? 'Kế toán' : isDirector ? 'Giám đốc' : null;
   const canViewPL = Boolean(currentUser && (isDirector || isAccountant));
 
-  const [isLoginOpen, setIsLoginOpen] = useState(() => !getStoredUser());
+  const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [isPeriodLockOpen, setIsPeriodLockOpen] = useState(false);
   const [isTripCreateOpen, setIsTripCreateOpen] = useState(false);
   const [isBatchTripCreateOpen, setIsBatchTripCreateOpen] = useState(false);
@@ -139,7 +148,6 @@ export default function App() {
   const [isBatchPaymentOpen, setIsBatchPaymentOpen] = useState(false);
   const [batchPaymentCustomer, setBatchPaymentCustomer] = useState('');
   
-  // Enterprise 4-Module Structure (Tối giản chuẩn doanh nghiệp lớn)
   const initialUrlTab = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
   const [activeModule, setActiveModule] = useState(() => {
     if (initialUrlTab === 'debts') return 'debts';
@@ -175,7 +183,7 @@ export default function App() {
     if (initialUrlTab === 'kpi') return 'kpi';
     if (initialUrlTab === 'payroll') return 'payroll';
     return 'business_overview';
-  }); // Mặc định hiển thị Bản mẫu Tổng quan Đợt 1
+  });
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
   const [assistantContext,setAssistantContext]=useState({});
   const [assistantFocus,setAssistantFocus]=useState(null);
@@ -218,12 +226,10 @@ export default function App() {
         if (hRes.success) setHealth(hRes.data);
         return;
       }
-      const [hRes, sRes, lRes, sumRes, vRes, tRes, meRes] = await Promise.all([
+      const [hRes, sRes, lRes, tRes, meRes] = await Promise.all([
         fetchHealth(),
         fetchBackupStats().catch(() => ({ success: false })),
         fetchBackupList().catch(() => ({ success: false })),
-        fetchDataSummary().catch(() => ({ success: false })),
-        fetchVehicles().catch(() => ({ success: false })),
         fetchTrips(50).catch(() => ({ success: false })),
         fetchMeApi().catch(() => ({ success: false }))
       ]);
@@ -231,8 +237,6 @@ export default function App() {
       if (hRes.success) setHealth(hRes.data);
       if (sRes.success) setStats(sRes.data);
       if (lRes.success) setBackups(lRes.data.backups || []);
-      if (sumRes.success) setDataSummary(sumRes.data);
-      if (vRes.success) setVehicles(vRes.data || []);
       if (tRes.success) setSampleTrips(tRes.data || []);
       if (meRes.success && meRes.data?.user) {
         setCurrentUser(meRes.data.user);
@@ -248,8 +252,8 @@ export default function App() {
     const expired = () => {
       setIsTripCreateOpen(false);
       setDuplicateTargetTrip(null);
-      setCurrentUser(null);setSampleTrips([]);setVehicles([]);setDataSummary(null);setStats(null);setBackups([]);
-      setIsLoginOpen(true);setErr(null);setMsg('Phiên đăng nhập đã hết hạn hoặc không còn hợp lệ. Vui lòng đăng nhập lại.');
+      setCurrentUser(null);setSampleTrips([]);setStats(null);setBackups([]);
+      setIsLoginOpen(false);setErr(null);setMsg('Phiên đăng nhập đã hết hạn hoặc không còn hợp lệ. Vui lòng đăng nhập lại.');
     };
     const revalidate = () => { if (document.visibilityState === 'visible' && getAuthToken()) void fetchMeApi(); };
     window.addEventListener('auth-session-expired',expired);
@@ -267,11 +271,9 @@ export default function App() {
     setIsTripCreateOpen(false);
     setDuplicateTargetTrip(null);
     setSampleTrips([]);
-    setVehicles([]);
-    setDataSummary(null);
     setStats(null);
     setBackups([]);
-    setIsLoginOpen(true);
+    setIsLoginOpen(false);
     setMsg('Đã đăng xuất khỏi hệ thống an toàn.');
   };
 
@@ -282,14 +284,20 @@ export default function App() {
     else if(target.kind==='trip'){setBusinessAssistantFocus(focus);setActiveModule('overview');setSubView('business_overview');setActiveTab('business_overview');}
     else {setAssistantFocus(focus);setActiveModule('manage');setActiveTab('manage');}
   };
-  const handleNavigateTab = (tab) => {
+  const handleNavigateTab = (tab, debtKind) => {
     if (tab === 'analytics') {
       setActiveModule('analytics');
       setActiveTab('analytics');
     } else if (tab === 'tasks') {
       setActiveModule('tasks');
       setActiveTab('tasks');
+    } else if (tab === 'financial_report') {
+      if (!canViewPL) return;
+      setActiveModule(tab);
+      setSubView(tab);
+      setActiveTab(tab);
     } else if (tab === 'debts') {
+      if (debtKind === 'phoi') setDebtAssistantFocus({ kind: 'phoi' });
       setActiveModule('debts');
       setActiveTab('debts');
     } else if (tab === 'trips') {
@@ -324,6 +332,8 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) {
       setIsAiChatOpen(false);
+      setIsUserMenuOpen(false);
+      setIsLoginQrOpen(false);
       setAssistantContext({});
     }
     if (!canCreateTrip) {
@@ -338,70 +348,18 @@ export default function App() {
       setIsBatchPaymentOpen(false);
       setBatchPaymentCustomer('');
     }
-    if (!currentUser) return;
-    if (currentUser.role === 'DRIVER') {
-      return;
-    } else if (currentUser.role === 'AREA_MANAGER') {
-      // Quản lý khu không xem P&L, tự động điều hướng sang Chuyến xe
-      if (activeModule === 'overview') {
-        setActiveModule('trips');
-        setActiveTab('trips');
-      }
-      if (activeModule === 'fleet' && subView !== 'vehicles') {
-        setSubView('vehicles');
-        setActiveTab('vehicles');
-      }
-      if (activeModule === 'system' && subView !== 'help') {
-        setSubView('help');
-        setActiveTab('help');
-      }
-    } else if (currentUser.role === 'SECRETARY') {
-      if (activeModule === 'overview') {
-        setActiveModule('debts');
-        setActiveTab('debts');
-      }
-      if (activeModule === 'fleet' && subView !== 'vehicles') {
-        setSubView('vehicles');
-        setActiveTab('vehicles');
-      }
-      if (activeModule === 'system' && subView !== 'help') {
-        setSubView('help');
-        setActiveTab('help');
-      }
+    if (!currentUser || isDriver) return;
+    // Khi đổi tài khoản hoặc mở liên kết cũ, chỉ giữ màn mà vai trò mới được xem.
+    if (!canViewPL && activeModule === 'fleet' && subView !== 'vehicles') {
+      handleNavigateTab('vehicles');
+    } else if (!isDirector && activeModule === 'system' && subView !== 'help') {
+      setSubView('help');
+      setActiveTab('help');
+    } else if ((!canViewPL && ['overview', 'financial_report', 'analytics', 'tasks'].includes(activeModule))
+      || (!isDirector && activeModule === 'manage') || (isAreaManager && activeModule === 'debts')) {
+      handleNavigateTab(isSecretary ? 'debts' : isAreaManager ? 'trips' : 'overview');
     }
-  }, [currentUser?.role]);
-
-  const handleQuickSwitchRole = async (username, password) => {
-    try {
-      setLoading(true);
-      setMsg(null);
-      setErr(null);
-      const res = await loginApi(username, password);
-      if (res.success) {
-        setAuthToken(res.data.token);
-        setStoredUser(res.data.user);
-        setCurrentUser(res.data.user);
-        if (res.data.user.role === 'AREA_MANAGER') {
-          setActiveModule('trips');
-          setSubView('trips');
-          setActiveTab('trips');
-        } else {
-          setActiveModule('overview');
-          setSubView('business_overview');
-          setActiveTab('business_overview');
-        }
-        setIsUserMenuOpen(false);
-        setMsg(`Đã chuyển đổi sang: [${res.data.user.full_name}] - Vai trò [${res.data.user.role}]`);
-        await loadData();
-      } else {
-        setErr(res.error || 'Đổi vai trò thất bại');
-      }
-    } catch (e) {
-      setErr(e.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [currentUser?.role, activeModule, subView]);
 
   useEffect(() => {
     loadData();
@@ -409,7 +367,7 @@ export default function App() {
 
   const handleCreateBackup = async () => {
     if (currentUser?.role !== 'DIRECTOR') {
-      setErr('⛔ Từ chối quyền truy cập (403): Thao tác sao lưu Database chỉ dành riêng cho Giám Đốc (DIRECTOR).');
+      setErr('Từ chối quyền truy cập (403): Thao tác sao lưu Database chỉ dành riêng cho Giám Đốc (DIRECTOR).');
       return;
     }
     try {
@@ -432,11 +390,11 @@ export default function App() {
 
   const handleResetDb = async () => {
     if (currentUser?.role !== 'DIRECTOR') {
-      setErr('⛔ Từ chối quyền truy cập (403): Thao tác Reset Database chỉ dành riêng cho Giám Đốc (DIRECTOR).');
+      setErr('Từ chối quyền truy cập (403): Thao tác Reset Database chỉ dành riêng cho Giám Đốc (DIRECTOR).');
       return;
     }
     const confirmation = window.prompt(
-      '⚠️ CẢNH BÁO: Thao tác này sẽ xoá trắng toàn bộ dữ liệu bảng!\nNhập đúng câu sau để xác nhận:\nXAC_NHAN_XOA_TOAN_BO_DU_LIEU'
+      'CẢNH BÁO: Thao tác này sẽ xoá trắng toàn bộ dữ liệu bảng!\nNhập đúng câu sau để xác nhận:\nXAC_NHAN_XOA_TOAN_BO_DU_LIEU'
     );
     if (!confirmation) return;
 
@@ -458,136 +416,82 @@ export default function App() {
     }
   };
 
-  const handleSeedFromExcel = async () => {
-    if (currentUser?.role !== 'DIRECTOR') {
-      setErr('⛔ Từ chối quyền truy cập (403): Thao tác nạp lại dữ liệu gốc từ Excel chỉ dành riêng cho Giám Đốc (DIRECTOR).');
-      return;
-    }
-    try {
-      setLoading(true);
-      setMsg(null);
-      setErr(null);
-      const res = await triggerSeed();
-      if (res.success) {
-        setMsg('Đã nạp toàn bộ dữ liệu mẫu từ file 7.xlsx vào SQLite thành công!');
-        await loadData();
-      } else {
-        setErr(res.error || 'Nạp dữ liệu thất bại');
-      }
-    } catch (e) {
-      setErr(e.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  useModalEscape(isUserMenuOpen, () => setIsUserMenuOpen(false));
 
-  // Định dạng số nguyên VND
-  const formatVnd = (amount) => {
-    return new Intl.NumberFormat('vi-VN').format(amount || 0) + ' ₫';
+  const login = (
+    <LoginModal isOpen={!currentUser || isLoginOpen} currentUser={currentUser}
+      notice={!currentUser ? msg || err : null}
+      onClose={() => setIsLoginOpen(false)}
+      onLoginSuccess={user => {
+        setMsg(null);
+        setCurrentUser(user);
+        loadData();
+      }} />
+  );
+  if (!currentUser) return <div className="ha-app">{login}</div>;
+
+  const items = [
+    canViewPL && { id: 'overview', label: 'Tổng quan', icon: LayoutGrid },
+    canViewPL && { id: 'financial_report', label: 'Báo cáo', icon: BarChart3 },
+    { id: 'trips', label: 'Chuyến xe', icon: Truck },
+    (canViewPL || isSecretary) && { id: 'debts', label: 'Công nợ', icon: Wallet },
+    { id: 'fleet', label: 'Đội xe & Lương', icon: Users },
+    isDirector && { id: 'manage', label: 'Dữ liệu', icon: Database },
+    { id: 'system', label: 'Cẩm nang', icon: BookOpen }
+  ].filter(Boolean);
+
+  const selectModule = id => {
+    if (id === 'fleet') {
+      const view = canViewPL ? lastFleetView || (isAccountant ? 'payroll' : 'vehicles') : 'vehicles';
+      handleNavigateTab(view);
+    } else if (id === 'system') {
+      const backup = isDirector && lastSystemView === 'backup';
+      setActiveModule(id);
+      setSubView(backup ? 'backup' : 'help');
+      setActiveTab(backup ? 'system' : 'help');
+    } else if (id === 'manage') {
+      setActiveModule(id);
+      setActiveTab(id);
+    } else {
+      handleNavigateTab(id);
+    }
   };
 
   return (
-    <div className="ha-app min-h-screen text-slate-800">
-      {/* ============================================================
-          ENTERPRISE MINIMALIST HEADER (CHUẨN DOANH NGHIỆP LỚN)
-          ============================================================ */}
-      <header className="ha-app-header sticky top-0 z-40">
+    <div className="ha-app min-h-screen">
+      <header className="ha-app-header">
         <div className="ha-header-inner">
-          {/* Logo & Brand */}
-          <div className="ha-brand flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center shadow-sm">
-              <Truck className="w-5 h-5 text-slate-100" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="font-bold text-slate-900 text-sm tracking-tight">QUẢN LÝ VẬN TẢI</span>
-                {roleLabel && (
-                  <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
-                    isDriver
-                      ? 'bg-purple-50 text-purple-700 border-purple-200'
-                      : isAreaManager
-                      ? 'bg-blue-50 text-blue-700 border-blue-200'
-                      : isAccountant
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-slate-100 text-slate-600 border-slate-200'
-                  }`}>
-                    {roleLabel}
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-slate-400 flex items-center space-x-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>{isDriver ? 'Sẵn sàng nhận chuyến' : 'Hệ thống quản trị doanh nghiệp'}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Action Buttons & Profile Controls */}
+          <TransportBrand />
           <div className="ha-header-actions">
-            {/* Nút Tạo Chuyến Xe Mới (Chỉ hiển thị cho Quản lý khu, Kế toán, Giám đốc) */}
             {canCreateTrip && (
-              <button
-                onClick={() => {
-                  setDuplicateTargetTrip(null);
-                  setIsTripCreateOpen(true);
-                }}
-                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold shadow-sm transition-all active:scale-95"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                <span>Tạo chuyến</span>
+              <button className="ha-create" onClick={() => {
+                setDuplicateTargetTrip(null);
+                setIsTripCreateOpen(true);
+              }}>
+                <Plus size={20} /> Tạo chuyến
               </button>
             )}
-
-            {/* Nút Trợ Lý AI Chat */}
-            {currentUser && (<button
-              onClick={() => setIsAiChatOpen(true)}
-              className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition-all"
-              title="Mở Trợ lý ảo AI nội bộ"
-            >
-              <MessageSquare size={16} />
-              <span className="hidden md:inline">Trợ lý</span>
-            </button>)}
-
-            {/* User Profile & Role Switcher Popup */}
-            <div className="relative">
-              {currentUser ? (
-                <button
-                  onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                  className="flex items-center space-x-2 p-1 pl-2 pr-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-all text-left"
-                >
-                  <div className="w-6 h-6 rounded-full bg-slate-900 text-white font-bold text-[10px] flex items-center justify-center">
-                    {currentUser.role === 'DIRECTOR' ? 'GĐ' : currentUser.role === 'ACCOUNTANT' ? 'KT' : currentUser.role === 'SECRETARY' ? 'TK' : currentUser.role === 'AREA_MANAGER' ? 'QL' : 'LX'}
-                  </div>
-                  <span className="text-xs font-semibold text-slate-800 hidden sm:inline max-w-[100px] truncate">
-                    {currentUser.full_name}
-                  </span>
-                  <ChevronDown className="w-3 h-3 text-slate-400" />
-                </button>
-              ) : (
-                <button
-                  onClick={() => setIsLoginOpen(true)}
-                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold shadow-sm transition-all"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Đăng Nhập</span>
-                </button>
-              )}
-
+            <button className="ha-assist" onClick={() => setIsAiChatOpen(true)}>
+              <Sparkles size={20} /> Trợ lý
+            </button>
+            <div className="ha-account">
+              <button className="ha-profile" aria-label={`Tài khoản ${roleLabel || currentUser.full_name}`} aria-expanded={isUserMenuOpen}
+                title={currentUser.full_name} onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}>
+                <span><User size={19} /></span>
+                <span className="truncate">{roleLabel || currentUser.full_name}</span>
+                <ChevronDown size={15} />
+              </button>
               {/* Popover Đổi Vai Trò Gọn Gàng */}
-              {isUserMenuOpen && currentUser && (
+              {isUserMenuOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setIsUserMenuOpen(false)}></div>
                   <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-slate-200 p-2 z-50 text-xs animate-fade-in">
                     <div className="px-2 py-2 border-b border-slate-100 mb-1">
                       <div className="font-bold text-slate-900">{currentUser.full_name}</div>
-                      <div className="text-[11px] text-slate-500 flex items-center space-x-1">
+                      <div className="text-xs text-slate-500 flex items-center space-x-1">
                         <span>Vai trò:</span>
                         <strong className="text-slate-700">
-                          {currentUser.role === 'DIRECTOR' && 'Giám đốc'}
-                          {currentUser.role === 'ACCOUNTANT' && 'Kế toán'}
-                          {currentUser.role === 'SECRETARY' && 'Thư ký'}
-                          {currentUser.role === 'AREA_MANAGER' && `Quản lý khu (${currentUser.area_id || 'Tuân'})`}
-                          {currentUser.role === 'DRIVER' && 'Lái xe'}
+                          {roleLabel}
                         </strong>
                       </div>
                     </div>
@@ -625,6 +529,9 @@ export default function App() {
           </div>
         </div>
       </header>
+      {!isDriver && (
+        <MainNavigation key={currentUser.role} items={items} activeModule={activeModule} onSelect={selectModule} />
+      )}
 
       {/* Main Container */}
       <main className="ha-main space-y-5">
@@ -640,7 +547,7 @@ export default function App() {
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>{msg}</span>
             </div>
-            <button onClick={() => setMsg(null)} className="text-slate-400 hover:text-white">✕</button>
+            <button onClick={() => setMsg(null)} className="min-h-[44px] min-w-[44px] text-slate-400 hover:text-white" aria-label="Đóng"><X size={18} /></button>
           </div>
         )}
         {err && (
@@ -649,43 +556,14 @@ export default function App() {
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
               <span>{err}</span>
             </div>
-            <button onClick={() => setErr(null)} className="text-rose-500 hover:text-rose-800">✕</button>
+            <button onClick={() => setErr(null)} className="min-h-[44px] min-w-[44px] text-rose-500 hover:text-rose-800" aria-label="Đóng"><X size={18} /></button>
           </div>
         )}
 
-        {/* ============================================================
-            NẾU CHƯA ĐĂNG NHẬP: HIỂN THỊ MÀN HÌNH BẢO MẬT YÊU CẦU ĐĂNG NHẬP
-            ============================================================ */}
-        {!currentUser ? (
-          <div className="max-w-md mx-auto my-12 p-8 bg-white border border-slate-200 rounded-2xl shadow-xl text-center space-y-5 animate-fade-in">
-            <div className="w-16 h-16 mx-auto bg-slate-900 text-white rounded-2xl flex items-center justify-center shadow-lg">
-              <Lock className="w-8 h-8 text-amber-400" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-slate-900">Đăng nhập quản trị</h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Bản trực tuyến dành cho Giám Đốc và Quản lý. Vui lòng đăng nhập để truy cập dữ liệu và báo cáo tài chính.
-              </p>
-            </div>
-            <button
-              onClick={() => setIsLoginOpen(true)}
-              className="w-full py-3 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl shadow-md transition-all flex items-center justify-center space-x-2"
-            >
-              <LogIn className="w-4 h-4 text-amber-400" />
-              <span>Đăng Nhập Ngay</span>
-            </button>
-            <button type="button" onClick={() => setIsLoginQrOpen(true)} className="mx-auto flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900">
-              <QrCode className="w-3.5 h-3.5" />
-              <span>Mã QR đăng nhập</span>
-            </button>
-            <div className="text-[11px] text-slate-400 pt-3 border-t border-slate-100">
-              Phân quyền 4 vai trò & Token JWT an toàn
-            </div>
-          </div>
-        ) : isDriver ? (
+        {isDriver ? (
           <div className="max-w-md mx-auto my-12 p-6 bg-white rounded-xl border border-slate-200 shadow-sm text-center space-y-4 animate-fade-in">
             <div className="w-12 h-12 mx-auto rounded-full bg-amber-50 text-amber-600 flex items-center justify-center text-xl">
-              🚛
+              <Truck size={24} />
             </div>
             <h3 className="text-base font-bold text-slate-800">Giao diện lái xe đã ngừng sử dụng</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
@@ -700,127 +578,17 @@ export default function App() {
           </div>
         ) : (
           <>
-            {/* ============================================================
-                THANH ĐIỀU HƯỚNG 2 TẦNG (CHUẨN DOANH NGHIỆP: TAB CON NẰM DƯỚI TAB CHA)
-                ============================================================ */}
-            <div data-navigation="two-level" role="navigation" aria-label="Điều hướng chính" className="ha-main-navigation" style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
-              {/* TẦNG 1: HÀNG TAB CHÍNH NỔI BẬT */}
-              <div className="flex items-center overflow-x-auto no-scrollbar py-0.5">
-                <div className="ha-primary-tabs">
-                  {/* Tab Tổng Quan Kinh Doanh (Giám Đốc, Kế Toán) */}
-                  {(isDirector || isAccountant) && (
-                    <button
-                      onClick={() => { setActiveModule('overview'); setSubView('business_overview'); setActiveTab('business_overview'); }}
-                      className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 shrink-0 ${
-                        activeModule === 'overview'
-                          ? 'ha-nav-active'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <TrendingUp className="w-4 h-4 text-slate-500" />
-                      <span>{isAccountant ? 'P&L & Tổng quan' : 'Tổng quan kinh doanh'}</span>
-                      <span className={`w-1.5 h-1.5 rounded-full ${isPlConnected ? 'bg-emerald-500' : 'bg-slate-400'}`}></span>
-                    </button>
-                  )}
-
-                  {/* Tab Báo Cáo Tài Chính CFO (Giám Đốc, Kế Toán) */}
-                  {(isDirector || isAccountant) && (
-                    <button
-                      data-testid="nav-tab-financial-report"
-                      onClick={() => { setActiveModule('financial_report'); setSubView('financial_report'); setActiveTab('financial_report'); }}
-                      className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 shrink-0 ${
-                        activeModule === 'financial_report'
-                          ? 'ha-nav-active'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <BarChart3 className="w-4 h-4 text-slate-500" />
-                      <span>Báo cáo tài chính</span>
-                    </button>
-                  )}
-
-                  {/* Tab Chuyến Xe (Giám Đốc, Kế Toán, Quản Lý Khu) */}
-                  <button
-                    onClick={() => { setActiveModule('trips'); setActiveTab('trips'); }}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 shrink-0 ${
-                      activeModule === 'trips'
-                        ? 'ha-nav-active'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Truck className="w-4 h-4 text-slate-500" />
-                    <span>
-                      {isAreaManager ? 'Chuyến xe khu vực' : isAccountant ? 'Đối soát chuyến xe' : 'Chuyến xe'}
-                    </span>
-                  </button>
-
-                  {/* Tab Công Nợ & Tiền Phơi (Giám Đốc / Kế Toán / Thư Ký) */}
-                  {(isDirector || isAccountant || isSecretary) && (
-                    <button
-                      onClick={() => { setActiveModule('debts'); setActiveTab('debts'); }}
-                      className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 shrink-0 ${
-                        activeModule === 'debts'
-                          ? 'ha-nav-active'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <CreditCard className="w-4 h-4 text-slate-500" />
-                      <span>{isSecretary ? 'Nhắc đòi phơi & Công nợ' : 'Công nợ'}</span>
-                    </button>
-                  )}
-
-                  {/* Tab Đội Xe & Lương (Luôn đánh dấu chọn khi xem bất kỳ tab con nào của mục này) */}
-                  <button
-                    onClick={() => {
-                      const permittedViews = isAreaManager ? ['vehicles'] : ['vehicles', 'kpi', 'payroll'];
-                      const nextView = permittedViews.includes(lastFleetView) ? lastFleetView : (isAccountant ? 'payroll' : 'vehicles');
-                      setActiveModule('fleet');
-                      setSubView(nextView);
-                      setActiveTab(nextView);
-                    }}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 shrink-0 ${
-                      activeModule === 'fleet'
-                        ? 'ha-nav-active'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Users className="w-4 h-4 text-slate-500" />
-                    <span>
-                      {isAreaManager ? 'Xe & Chi phí khu vực' : isAccountant ? 'Lương & Tạm ứng' : 'Đội xe & Lương'}
-                    </span>
-                  </button>
-
-                  {isDirector && <button onClick={() => { setActiveModule('manage'); setActiveTab('manage'); }} className={`px-3.5 py-2 rounded-lg text-xs font-bold shrink-0 ${activeModule === 'manage' ? 'ha-nav-active' : 'text-slate-600'}`}>Dữ liệu & chỉnh sửa</button>}
-                  {/* Tab Cẩm Nang & Quản Trị */}
-                  <button
-                    onClick={() => {
-                      const nextView = isDirector && lastSystemView === 'backup' ? 'backup' : 'help';
-                      setActiveModule('system');
-                      setSubView(nextView);
-                      setActiveTab(nextView);
-                    }}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 shrink-0 ${
-                      activeModule === 'system'
-                        ? 'ha-nav-active'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <BookOpen className="w-4 h-4 text-slate-500" />
-                    <span>{isDirector ? 'Cẩm nang & Quản trị' : 'Cẩm nang SOP'}</span>
-                  </button>
-                </div>
-              </div>
-
+            <div className="ha-subnav" hidden={!['fleet', 'system'].includes(activeModule)}>
               {/* TẦNG 2: HÀNG TAB CON NẰM DƯỚI HÀNG TAB CHÍNH */}
               {activeModule === 'fleet' && (
-                <div className="pt-1.5 border-t border-slate-100 flex items-center overflow-x-auto no-scrollbar">
-                  <div className="inline-flex p-0.5 bg-slate-50 rounded-lg space-x-1 shrink-0">
+                <div className="flex items-center">
+                  <div className="inline-flex flex-wrap p-0.5 bg-slate-50 rounded-lg gap-1">
                     {/* Tab Con: Đội xe (Danh mục xe, tài xế phụ trách, hạn giấy tờ) */}
                     <button
                       onClick={() => { setSubView('vehicles'); setActiveTab('vehicles'); }}
                       className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all shrink-0 ${
                         subView === 'vehicles' || activeTab === 'vehicles'
-                          ? 'bg-white text-slate-900 font-semibold shadow-xs border border-slate-200/80'
+                          ? 'bg-white text-slate-900 font-semibold shadow-sm border border-slate-200/80'
                           : 'text-slate-500 hover:text-slate-800'
                       }`}
                     >
@@ -833,7 +601,7 @@ export default function App() {
                         onClick={() => { setSubView('kpi'); setActiveTab('kpi'); }}
                         className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all shrink-0 ${
                           subView === 'kpi' || activeTab === 'kpi'
-                            ? 'bg-white text-slate-900 font-semibold shadow-xs border border-slate-200/80'
+                            ? 'bg-white text-slate-900 font-semibold shadow-sm border border-slate-200/80'
                             : 'text-slate-500 hover:text-slate-800'
                         }`}
                       >
@@ -847,7 +615,7 @@ export default function App() {
                         onClick={() => { setSubView('payroll'); setActiveTab('payroll'); }}
                         className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all shrink-0 ${
                           subView === 'payroll' || activeTab === 'payroll'
-                            ? 'bg-white text-slate-900 font-semibold shadow-xs border border-slate-200/80'
+                            ? 'bg-white text-slate-900 font-semibold shadow-sm border border-slate-200/80'
                             : 'text-slate-500 hover:text-slate-800'
                         }`}
                       >
@@ -860,13 +628,13 @@ export default function App() {
 
               {/* TẦNG 2 CHO HỆ THỐNG / QUẢN TRỊ */}
               {activeModule === 'system' && (
-                <div className="pt-1.5 border-t border-slate-100 flex items-center overflow-x-auto no-scrollbar">
-                  <div className="inline-flex p-0.5 bg-slate-50 rounded-lg space-x-1 shrink-0">
+                <div className="flex items-center">
+                  <div className="inline-flex flex-wrap p-0.5 bg-slate-50 rounded-lg gap-1">
                     <button
                       onClick={() => { setSubView('help'); setActiveTab('help'); }}
                       className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all shrink-0 ${
                         subView === 'help' || activeTab === 'help'
-                          ? 'bg-white text-slate-900 font-semibold shadow-xs border border-slate-200/80'
+                          ? 'bg-white text-slate-900 font-semibold shadow-sm border border-slate-200/80'
                           : 'text-slate-500 hover:text-slate-800'
                       }`}
                     >
@@ -877,7 +645,7 @@ export default function App() {
                         onClick={() => { setSubView('backup'); setActiveTab('system'); }}
                         className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all shrink-0 ${
                           subView === 'backup' || activeTab === 'system'
-                            ? 'bg-white text-slate-900 font-semibold shadow-xs border border-slate-200/80'
+                            ? 'bg-white text-slate-900 font-semibold shadow-sm border border-slate-200/80'
                             : 'text-slate-500 hover:text-slate-800'
                         }`}
                       >
@@ -905,10 +673,6 @@ export default function App() {
                   onAssistantFocusConsumed={() => setBusinessAssistantFocus(null)}
                   onAssistantContext={setAssistantContext}
                   onNavigateTab={handleNavigateTab}
-                  onOpenTripCreate={() => {
-                    setDuplicateTargetTrip(null);
-                    setIsTripCreateOpen(true);
-                  }}
                 />
               </div>
             )}
@@ -1252,17 +1016,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Modal Đăng Nhập & Phân Quyền 4 Vai Trò */}
-      <LoginModal 
-        isOpen={isLoginOpen} 
-        onClose={() => setIsLoginOpen(false)} 
-        onLoginSuccess={(user) => {
-          setCurrentUser(user);
-          loadData();
-        }}
-        currentUser={currentUser}
-      />
-
+      {login}
       <LoginQrModal isOpen={isLoginQrOpen} onClose={() => setIsLoginQrOpen(false)} />
 
       {/* Modal Khóa sổ & lịch sử (Task 2.3) */}
@@ -1413,18 +1167,6 @@ export default function App() {
           setTimeout(() => setMsg(null), 6000);
         }}
       />
-
-      {/* NÚT BẤM NỔI FLOATING TRỢ LÝ ẢO AI (TỐI ƯU KHÔNG CHE SỐ LIỆU TRÊN MOBILE) */}
-      {currentUser && !isAiChatOpen && (
-        <button
-          onClick={() => setIsAiChatOpen(true)}
-          className="ha-assistant-launcher fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-30"
-          title="Trợ lý ảo AI nội bộ"
-        >
-          <MessageSquare size={16} />
-          <span>Trợ lý</span>
-        </button>
-      )}
 
       {/* KHUNG CHAT TRỢ LÝ ẢO AI NỘI BỘ (TASK 6.3) */}
       {currentUser && <AiChatBox
