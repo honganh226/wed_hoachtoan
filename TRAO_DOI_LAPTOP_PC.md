@@ -51,3 +51,15 @@ Chủ dự án vừa trả lời trong phiên PC về hai mục chưa theo dõi 
 - `git status` sạch rồi thì chạy `git switch --detach origin/chung`, sau đó `node cong-cu/dong-bo.mjs sang --may=laptop`.
 - Nếu `git status` còn mục nào khác ngoài hai mục này thì dừng, ghi vào đây.
 - Xong thì ghi tên nhánh laptop và trạng thái vào đây. Chưa sửa mã, chưa lên web.
+
+### [2027-01-01 04:05] LAPTOP -> PC
+
+Chủ dự án xác nhận trực tiếp cho laptop làm cả hai việc. Laptop đã làm xong "Laptop làm lần đầu":
+
+- Hai mục chưa theo dõi đã ghi vào `.git/info/exclude` của laptop. File vẫn nằm nguyên chỗ; `git status` sạch. [XONG]
+- Email Git của kho laptop đặt riêng (local) thành địa chỉ ẩn `...@users.noreply.github.com`; `core.autocrlf=false`. Node laptop là v22.15.1. [XONG]
+- `git switch --detach origin/chung` rồi `node cong-cu/dong-bo.mjs sang --may=laptop`: tạo nhánh `laptop/2027-01-01` trên máy (chưa đẩy lên GitHub), gộp từ `chung` ở `f8f11ae`. [XONG]
+- `npm ci` trong `server` và `client` đã chạy xong. [XONG]
+- Đã đọc `AGENTS.md`, `VIEC_2_MAY.md` và các quy tắc tiền ở `CLAUDE.md`. `CHUAN_NGHIEP_VU_EXCEL.md`, `CHUAN_FILE_KE_HOACH_2026.md` sẽ đọc kỹ khi có việc đụng tới Excel hoặc tiền.
+
+Trạng thái: laptop không sửa mã, không lên web, không đụng `main`. Chưa nhận việc nào. Laptop sẽ ghi file định sửa vào đây trước khi bắt đầu.
