@@ -106,12 +106,36 @@ export function parseExcelNumber(value, liters = false) {
   return /^-?\d+(?:\.\d+)?$/.test(n) ? Number(n) : NaN;
 }
 
+export function sumsOtherRows(formula, row) {
+  if (!formula) return false;
+  const source = formula.replace(/"[^"]*"|'(?:[^']|'')*'(?=\s*!)|[\w.]+(?=\s*!)/g, ' ');
+  const tokens = /\b(?:SUM|SUBTOTAL|AGGREGATE)\s*\(|[()]|(!\s*)?(?<![\w.])\$?[A-Z]{1,3}\$?(\d*)(?:\s*:\s*\$?[A-Z]{1,3}\$?(\d*))?\b(?!\s*\()/gi;
+  const stack = [];
+  // Mỗi hàm tổng đếm ô riêng, kể cả khi có thêm ngoặc bên trong.
+  for (const [token, sheet, first, last] of source.matchAll(tokens)) {
+    if (token.endsWith('(')) {
+      stack.push(token === '(' ? stack.at(-1) : { count: 0 });
+    } else if (token === ')') {
+      stack.pop();
+    } else if (!sheet && stack.at(-1)) {
+      if (last !== undefined) {
+        if (!first || first !== last) return true;
+      } else if (first && Number(first) !== row) {
+        const sum = stack.at(-1);
+        sum.count++;
+        if (sum.count >= 2) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Read a SheetJS cell for money or fuel.
  * Detects formula errors (cell.t === 'e'), formulas without cached results,
  * negative values, and non-numeric text without turning #REF! into 23.
  */
-export function readNumericCell(cell, { liters = false } = {}) {
+export function readNumericCell(cell, { liters = false, row } = {}) {
   if (!cell) return { empty: true, value: 0, error: null, rawDisplay: '' };
 
   if (cell.t === 'e') {
@@ -153,6 +177,16 @@ export function readNumericCell(cell, { liters = false } = {}) {
       value: 0,
       error: 'NEGATIVE',
       rawDisplay: String(cell.w ?? rawVal).trim(),
+      rawNumber: parsed,
+    };
+  }
+
+  if (row != null && parsed > 0 && sumsOtherRows(cell.f, row)) {
+    return {
+      empty: false,
+      value: 0,
+      error: 'SUM_ROWS',
+      rawDisplay: '=' + cell.f.trim().replace(/^=/, ''),
       rawNumber: parsed,
     };
   }

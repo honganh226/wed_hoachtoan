@@ -450,6 +450,8 @@ export class ExcelImportService {
           pushIssue('LOI', field, colKey, res.rawDisplay, `${lbl} có công thức "${res.rawDisplay}" nhưng không có kết quả.`, null);
         } else if (res.error === 'NEGATIVE') {
           pushIssue('LOI', field, colKey, res.rawNumber, `${lbl} ghi số âm (${res.rawDisplay}), không hợp lệ.`, null);
+        } else if (res.error === 'SUM_ROWS') {
+          pushIssue('LOI', field, colKey, res.rawNumber, `${lbl} là công thức cộng nhiều dòng (${res.rawDisplay}), ra ${formatVnd(res.rawNumber)}. Đây là số tổng, không phải số của chuyến này. Gõ thẳng số của chuyến vào ô, không có thì xóa trắng.`, null);
         } else if (res.error === 'TEXT') {
           const suggest = liters ? null : suggestMoney(res.rawDisplay);
           const unitText = liters ? 'lượng dầu' : 'số tiền';
@@ -561,7 +563,7 @@ export class ExcelImportService {
       const parseLift = (placeKey, feeKey, feeField, placeFallback, feeFallback) => {
         let location = null;
         let fee = 0;
-        const placeRes = readNumericCell(getCell(placeKey, r), { liters: false });
+        const placeRes = readNumericCell(getCell(placeKey, r), { row: r });
         if (!placeRes.empty) {
           if (placeRes.error === 'TEXT') {
             location = placeRes.rawDisplay;
@@ -571,7 +573,7 @@ export class ExcelImportService {
             fee = placeRes.value;
           }
         }
-        const feeRes = readNumericCell(getCell(feeKey, r), { liters: false });
+        const feeRes = readNumericCell(getCell(feeKey, r), { row: r });
         if (!feeRes.empty) {
           if (feeRes.error) {
             reportCellError(feeRes, feeKey, feeField, feeFallback);
@@ -588,7 +590,7 @@ export class ExcelImportService {
       let phoiAdvanceAmount = 0;
       let phoiRawSource = '';
       let phoiIsNonFinancial = false;
-      const phoiRes = readNumericCell(getCell('phoi_nang_ha', r), { liters: false });
+      const phoiRes = readNumericCell(getCell('phoi_nang_ha', r), { row: r });
       if (!phoiRes.empty) {
         if (phoiRes.error === 'TEXT') {
           phoiRawSource = phoiRes.rawDisplay;
@@ -609,7 +611,7 @@ export class ExcelImportService {
       }
 
       // 6. DẦU (Lít) & Tiền dầu theo ngày chạy
-      const fuelRes = readNumericCell(getCell('fuel_liters', r), { liters: true });
+      const fuelRes = readNumericCell(getCell('fuel_liters', r), { liters: true, row: r });
       if (fuelRes.error) reportCellError(fuelRes, 'fuel_liters', 'dau_liters', 'DẦU', { liters: true });
       // Một chuyến không thể đổ hơn 1.000 lít: thường là gõ tiền vào cột DẦU (31/12/2026)
       if (!fuelRes.error && fuelRes.value > 1000) {
@@ -622,7 +624,7 @@ export class ExcelImportService {
       const fuelCalc = calculateFuelCost(fuelLiters, dailyFuelPrice);
 
       // 7. TIỀN ĐƯỜNG (BOT)
-      const tollRes = readNumericCell(getCell('toll_fee', r), { liters: false });
+      const tollRes = readNumericCell(getCell('toll_fee', r), { row: r });
       if (tollRes.error) reportCellError(tollRes, 'toll_fee', 'tien_duong', 'TIỀN ĐƯỜNG');
       const tollFee = tollRes.value;
 
@@ -630,7 +632,7 @@ export class ExcelImportService {
       const lachHuyen = String(getCell('lach_huyen', r)?.v || '').trim();
       const nxNgoai = String(getCell('subcontractor_name', r)?.v || '').trim().toUpperCase();
 
-      const phatSinhRes = readNumericCell(getCell('other_costs', r), { liters: false });
+      const phatSinhRes = readNumericCell(getCell('other_costs', r), { row: r });
       let phatSinhTien = 0;
       let nxPaidNote = '';
       if (!phatSinhRes.empty) {
@@ -650,7 +652,7 @@ export class ExcelImportService {
         }
       }
 
-      const cuocRaRes = readNumericCell(getCell('subcontractor_cost', r), { liters: false });
+      const cuocRaRes = readNumericCell(getCell('subcontractor_cost', r), { row: r });
       let cuocRa = 0;
       let cuocRaDaTt = false;
       if (!cuocRaRes.empty) {
@@ -667,7 +669,7 @@ export class ExcelImportService {
       }
 
       // 9. CƯỚC VÀO GỐC (Chưa VAT -> +8% VAT -> -17% nội bộ)
-      const cuocVaoRes = readNumericCell(getCell('base_revenue', r), { liters: false });
+      const cuocVaoRes = readNumericCell(getCell('base_revenue', r), { row: r });
       if (cuocVaoRes.empty) {
         pushIssue('NHAC', 'cuoc_goc', 'base_revenue', '', `${cellLabel('base_revenue', 'CƯỚC VÀO')} để trống cước vào.`, null);
       } else if (cuocVaoRes.error) {

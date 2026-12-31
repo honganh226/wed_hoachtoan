@@ -1079,6 +1079,12 @@ export function planSheet(parsed, { choices = {}, webContext = null, fileCatalog
     // Ghép với chuyến web đang hoạt động
     versions.set(matchedTrip.id, matchedTrip._version);
     addWebTotals(webTotals, matchedTrip);
+    for (const issue of row.issues) {
+      if (issue.level !== 'LOI' || !SYNC_FIELDS.includes(issue.field) || !Number.isFinite(issue.value)) continue;
+      if (sameFieldValue(issue.field, issue.value, webFieldValue(matchedTrip, issue.field))) {
+        issue.web_same = true;
+      }
+    }
     // Tên trong Excel không đổi so với web thì không nhắc lại chuyện viết khác ở mỗi lần đưa file.
     row.issues = row.issues.filter(i => !(i.naming && sameFieldValue(i.field, excelVals[i.field], webFieldValue(matchedTrip, i.field))));
 

@@ -240,6 +240,25 @@ await nhom("M9. Cột địa điểm và phí", async () => {
   await ghi(s, [{ ...a, "NÂNG": 9e5 }], ngan);
   ok("M9 NÂNG là tiền", cont(a["SỐ CONT"]).lift_on_fee === 9e5);
 });
+await nhom("Ô cộng tổng: giữ lại, sửa lại và hoàn tác", async () => {
+  const s = "T7-26", rieng = i => ({ "TUYẾN": "TUYẾN TỔNG " + i, BKS: "15C-222.2" + i });
+  const x = dong(11, 7, { ...rieng(1), "TIỀN ĐƯỜNG": 184e5 }), y = dong(12, 7, rieng(2)), z = dong(13, 7, rieng(3));
+  await ghi(s, [x]);
+  const so = x["SỐ CONT"], tongO = sh => {
+    sh.I2 = { t: "n", v: 184e5, f: "SUBTOTAL(9,I10:I40)" };
+    sh.I3 = { t: "n", v: 9e5, f: "SUM(I10:I40)" };
+  };
+  const rows = [{ ...x, "PHÁT SINH": 3e5 }, y, z];
+  const p = await xem(s, rows, H, tongO), loi = c => p.items.find(i => i.issues?.some(v => v.level === "LOI" && v.cell === c));
+  ok("Cộng tổng: báo web đang ghi số này", loi("I2")?.issues.some(v => v.web_same === true) && loi("I3")?.kind === "HELD", p.items);
+  const r = await ap(kt, p, s);
+  ok("Cộng tổng: ô tốt vẫn ghi, ô tổng giữ nguyên", cont(so).other_costs === 3e5 && cont(so).tien_duong === 184e5 && !cont(y["SỐ CONT"]) && Boolean(cont(z["SỐ CONT"])), r);
+  const u = await hoan(r.data.batch_id);
+  ok("Cộng tổng: hoàn tác đợt có ô bị giữ", u.ma === 200 && !cont(so).other_costs && cont(so).tien_duong === 184e5 && !cont(z["SỐ CONT"]), u);
+  const sua = await ghi(s, [{ ...x, "TIỀN ĐƯỜNG": null }]);
+  ok("Cộng tổng: xóa trắng thì web sửa theo", cont(so).tien_duong === 0 && !sua.items.some(i => i.kind === "CONFLICT"), sua);
+  ok("Cộng tổng: hoàn tác lần sửa", (await hoan(sua.batch_id)).ma === 200 && cont(so).tien_duong === 184e5);
+});
 await nhom("M10. Chờ chọn phơi", async () => {
   const s = "T8-26", a = dong(1, 8, { "NÂNG HẠ": 12e5, "TƯƠI": null });
   const p = await xem(s, [a]), r = await ap(kt, p, s);

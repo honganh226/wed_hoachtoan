@@ -1209,6 +1209,8 @@ export default function ExcelSyncModal({
           list.push({
             id: `${item.key}-loi-${idx}`,
             held: item.kind === 'HELD',
+            label: item.label,
+            web_same: iss.web_same,
             sheet: item.sheet,
             row: item.row,
             field: iss.field || '',
@@ -1223,6 +1225,7 @@ export default function ExcelSyncModal({
         list.push({
           id: `${item.key}-held`,
           held: true,
+          label: item.label,
           sheet: item.sheet,
           row: item.row,
           cell: item.row ? `Dòng ${item.row}` : 'trống',
@@ -2398,6 +2401,11 @@ export default function ExcelSyncModal({
                             <span className="text-slate-500 font-medium">{item.header}</span>
                           )}
                         </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                          <span>Ngày: <strong>{formatDateVN(item.label?.trip_date)}</strong></span>
+                          <span>· Khách: <strong>{formatRawValue(item.label?.customer_name)}</strong></span>
+                          <span>· Tuyến: <strong>{formatRawValue(item.label?.route_name)}</strong></span>
+                        </div>
                         <div className="text-xs sm:text-sm text-slate-800 break-words">
                           <span className="text-slate-500">Đang ghi trong Excel: </span>
                           <span className="font-semibold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded">
@@ -2415,7 +2423,9 @@ export default function ExcelSyncModal({
                         <p className="text-xs text-slate-600">
                           {item.held
                             ? 'Chuyến này chưa vào web, chờ bạn sửa ô.'
-                            : 'Chuyến này đã có trên web, số trên web giữ nguyên.'}
+                            : item.web_same
+                              ? 'Trên web cũng đang ghi số này. Sửa ô trong Excel rồi đưa lại cả file, web sẽ sửa theo.'
+                              : 'Chuyến này đã có trên web, số trên web giữ nguyên.'}
                         </p>
                       </div>
                     ))}
