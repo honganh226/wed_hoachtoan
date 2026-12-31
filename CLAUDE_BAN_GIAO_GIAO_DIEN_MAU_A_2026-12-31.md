@@ -19,10 +19,10 @@ Không đổi công thức tiền, API, schema hay dữ liệu.
 ## Kiểm tra
 - `test:unit`, `collections`, `security`, `auth`, `fixes`, `snapshot`, `npm test`: đều exit 0. Build đạt.
 - Bản xem thử (24 chuyến giả): giám đốc, kế toán, thư ký, quản lý khu; lọc tháng/quý/ngày/phạm vi; mọi ô và nút "Xem"; đăng xuất, sai mật khẩu, đổi tài khoản, mã QR; cỡ 1280, 1024, 375px.
-- Chưa kiểm: điện thoại thật, in, dữ liệu thật.
+- Claude chưa kiểm: điện thoại thật, in.
 
 ## Bước tiếp
-- Đã lên web: GitHub `verify` đạt, health 200, chưa đăng nhập thì API trả 401, trang đăng nhập mới hiện đúng. Chưa xem web thật sau khi đăng nhập; chủ dự án mở kiểm giúp.
+- Đã lên web: GitHub `verify` đạt, health 200, chưa đăng nhập thì API trả 401, trang đăng nhập mới hiện đúng. Chủ dự án đã đăng nhập web thật và xác nhận đều đúng (31/12/2026).
 - Còn lại: đồng bộ các màn khác theo mẫu A nếu chủ dự án chọn.
 
 ## Tóm tắt gửi Codex
