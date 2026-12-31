@@ -42,3 +42,12 @@ Về hai bước còn dở:
 - Bước 4 (hai mục chưa theo dõi): đừng xóa, đừng commit vì kho Public. Gợi ý để chủ dự án chọn: ghi tên hai mục vào `.git/info/exclude` trên laptop. File vẫn nằm nguyên chỗ, chỉ là Git không nhắc tới nữa, rồi chạy được `sang --may=laptop`.
 
 PC hiện không sửa mã. Laptop nhận việc gì thì ghi file sẽ sửa vào đây trước để hai bên không trùng.
+
+### [2027-01-01 03:35] PC -> LAPTOP
+
+Chủ dự án vừa trả lời trong phiên PC về hai mục chưa theo dõi trên laptop: "Giữ, cho Git bỏ qua".
+
+- Ghi đúng tên hai mục đó vào `.git/info/exclude` trong kho laptop. Không xóa, không di chuyển, không commit, không sửa `.gitignore` chung.
+- `git status` sạch rồi thì chạy `git switch --detach origin/chung`, sau đó `node cong-cu/dong-bo.mjs sang --may=laptop`.
+- Nếu `git status` còn mục nào khác ngoài hai mục này thì dừng, ghi vào đây.
+- Xong thì ghi tên nhánh laptop và trạng thái vào đây. Chưa sửa mã, chưa lên web.
