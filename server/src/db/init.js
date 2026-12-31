@@ -642,6 +642,7 @@ export function initDatabase() {
   }
 
   normalizeSourceSheetNames();
+  removeTestHistory();
   console.log('[DB INIT] Hoàn tất khởi tạo 23 bảng dữ liệu và chỉ mục SQLite thành công!');
 }
 
@@ -673,6 +674,46 @@ export function normalizeSourceSheetNames() {
   } catch (err) {
     console.warn('[DB INIT] Không chuẩn hóa được tên sheet nguồn:', err.message);
     return { trips: 0, batches: 0, overlays: 0 };
+  }
+}
+
+const TEST_HISTORY_ROWS = [{
+  entity: 'trips',
+  reason: 'Kiểm thử cách lưu mới (delta), không đổi giá trị',
+  from: '2026-11-28T00:00:00',
+  to: '2026-11-29T00:00:00'
+}];
+
+export function removeTestHistory() {
+  try {
+    const hasHistory = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='director_history'").get();
+    if (!hasHistory) return { removed: 0 };
+
+    const removed = db.transaction(() => {
+      const find = db.prepare(`
+        SELECT id FROM director_history
+        WHERE entity = ? AND reason = ? AND created_at >= ? AND created_at < ?
+        LIMIT 2
+      `);
+      const ids = [];
+      for (const { entity, reason, from, to } of TEST_HISTORY_ROWS) {
+        const rows = find.all(entity, reason, from, to);
+        if (rows.length > 1) {
+          console.warn('[DB INIT] Nhiều dòng khớp lịch sử kiểm thử, bỏ qua việc xóa.');
+          return 0;
+        }
+        if (rows.length) ids.push(rows[0].id);
+      }
+      const remove = db.prepare('DELETE FROM director_history WHERE id = ?');
+      let count = 0;
+      for (const id of ids) count += remove.run(id).changes;
+      return count;
+    })();
+    if (removed) console.log(`[DB INIT] Đã xóa ${removed} dòng lịch sử kiểm thử.`);
+    return { removed };
+  } catch (err) {
+    console.warn('[DB INIT] Không xóa được lịch sử kiểm thử:', err.message);
+    return { removed: 0 };
   }
 }
 
