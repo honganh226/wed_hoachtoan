@@ -7,5 +7,5 @@ Nhánh `pc/2026-12-30`. **Đã lên web 31/12/2026** (yêu cầu gộp số 7, `
 - Khi lên web: dòng này mất ngay lúc khởi động; trong kho Supabase mất ở lần gộp delta kế tiếp; bản sao lưu ngày cũ còn giữ tới khi hết 30 ngày.
 - Kiểm trên web thật (build1 xem bằng phiên giám đốc, chỉ đọc, 12:24 KST): dòng thử đã mất; vẫn 1.065 chuyến, cước gốc 5.676.255.000. Chưa kiểm kho Supabase.
 - Lưu ý khi theo dõi lên web: nếu `client/` không đổi thì tên file và `last-modified` của web giữ nguyên (Docker dùng lại lớp dựng cũ), không dùng làm dấu hiệu bản mới được.
-- Bước tiếp: chuyến `C20261107-003` chưa ai xác nhận là thử, không đụng.
+- Chuyến `C20261107-003`: chủ dự án xác nhận là chuyến THẬT (31/12/2026), không xóa. Đợt này không còn việc mở.
 - Tóm tắt gửi Codex: bản vá đã ghép nguyên vẹn, không sửa thêm.
